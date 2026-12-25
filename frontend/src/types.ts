@@ -1,0 +1,136 @@
+export interface RobotTelemetry {
+  robot_id: string;
+  robot_profile: string;
+  state: string;
+  x: number;
+  y: number;
+  yaw: number;
+  linear_vel: number;
+  angular_vel: number;
+  battery_pct: number;
+  battery_voltage: number;
+  is_charging: boolean;
+  has_payload: boolean;
+  payload_id: string;
+  current_task_id: string;
+  task_progress: number;
+  nav_state: string;
+  localization_ok: boolean;
+  connected: boolean;
+  software_stopped: boolean;
+  error_message: string;
+  current_waypoint: string;
+  destination_station: string;
+  route_waypoints: string[];
+  distance_traveled_m: number;
+  waiting_time_s: number;
+}
+
+export interface TaskInfo {
+  task_id: string;
+  parcel_id: string;
+  pickup_station: string;
+  dropoff_station: string;
+  priority: number;
+  status: string;
+  assigned_robot: string;
+  progress: number;
+  created_time: number;
+  started_time: number;
+  completed_time: number;
+  estimated_duration: number;
+  source: string;
+  error_message: string;
+}
+
+export interface TrafficConflict {
+  robot_a: string;
+  robot_b: string;
+  conflict_type: string;
+  location: string;
+  resolved_by: string;
+}
+
+export interface TrafficSnapshot {
+  vertex_locks: Record<string, string>;
+  mutex_owners: Record<string, string>;
+  blocked_zones: Record<string, string>;
+  active_conflicts: TrafficConflict[];
+  deadlock_count: number;
+  collision_count: number;
+  active_conflict_count: number;
+}
+
+export interface ChargerInfo {
+  x: number;
+  y: number;
+  occupied_by: string;
+  status: string;
+}
+
+export interface EventLog {
+  timestamp: number;
+  level: string;
+  category: string;
+  message: string;
+  robot_id?: string;
+  task_id?: string;
+}
+
+export interface FleetSnapshot {
+  timestamp: number;
+  fleet_name: string;
+  profile_name: string;
+  fleet_stopped: boolean;
+  rmf_adapter_active: boolean;
+  ros_bridge_ready: boolean;
+  simulation_live: boolean;
+  ros_domain_id: number;
+  sim_engine: string;
+  auto_tasks_enabled: boolean;
+  auto_interval_s: number;
+  task_seed: number;
+  robots: Record<string, RobotTelemetry>;
+  tasks: TaskInfo[];
+  task_metrics: {
+    total_tasks: number;
+    completed_tasks: number;
+    active_tasks: number;
+    pending_tasks: number;
+    failed_tasks: number;
+    cancelled_tasks: number;
+    avg_completion_time_s: number;
+    success_rate_pct: number;
+  };
+  traffic: TrafficSnapshot;
+  chargers: Record<string, ChargerInfo>;
+  events: EventLog[];
+  system_metrics: {
+    cpu_pct: number;
+    ram_pct: number;
+    ram_used_gb: number;
+    ram_total_gb: number;
+  };
+  throughput_history: Array<{
+    timestamp: number;
+    completed_tasks: number;
+    active_tasks: number;
+    active_conflicts: number;
+    cpu_pct: number;
+    ram_pct: number;
+  }>;
+}
+
+export interface WarehouseLayout {
+  warehouse: {
+    name: string;
+    width: number;
+    height: number;
+    wall_thickness: number;
+  };
+  racks: Array<{ id: string; x_min: number; x_max: number; y_min: number; y_max: number }>;
+  static_obstacles: Array<{ id: string; x: number; y: number; size_x: number; size_y: number }>;
+  stations: Array<{ id: string; type: string; x: number; y: number; yaw: number }>;
+  waypoints: Array<{ id: string; x: number; y: number; is_intersection?: boolean; is_narrow_aisle?: boolean }>;
+  lanes: Array<{ from: string; to: string; bidirectional?: boolean; narrow_aisle?: boolean; mutex_group?: string }>;
+}

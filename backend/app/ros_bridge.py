@@ -1,0 +1,197 @@
+"""
+ROS 2 DDS Bridge for FastAPI Backend.
+
+Connects to live ROS 2 topics (`/fleet/state_json`) and `/fleet/control` service.
+Never fabricates telemetry when the robotics stack is offline.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import threading
+import time
+from typing import Any
+
+import psutil
+import yaml
+
+from app.storage import StorageBackend
+
+
+class FleetRosBridge:
+    def __init__(self, config_dir: Path, storage: StorageBackend, enable_ros: bool = True) -> None:
+        self.config_dir = config_dir
+        self.storage = storage
+        self.enable_ros = enable_ros
+
+        self._lock = threading.Lock()
+        self._ros_ready = False
+        self._ros_error = ""
+        self._last_rx_wall = 0.0
+        self._node: Any = None
+        self._client: Any = None
+        self._thread: threading.Thread | None = None
+        self._stop_evt = threading.Event()
+
+        self.layout: dict[str, Any] = self._load_yaml(config_dir / "warehouse" / "warehouse_layout.yaml")
+        self.fleet_profiles: list[str] = sorted(
+            p.stem for p in (config_dir / "fleet").glob("*.yaml")
+        ) if (config_dir / "fleet").exists() else []
+
+        self._live_state: dict[str, Any] = {
+            "timestamp": 0.0,
+            "fleet_name": "warehouse_amr_fleet",
+            "profile_name": os.environ.get("FLEET_PROFILE", "standard_5"),
+            "fleet_stopped": False,
+            "rmf_adapter_active": False,
+            "auto_tasks_enabled": False,
+            "auto_interval_s": 12.0,
+            "task_seed": 42,
+            "robots": {},
+            "tasks": [],
+            "task_metrics": {
+                "total_tasks": 0,
+                "completed_tasks": 0,
+                "active_tasks": 0,
+                "pending_tasks": 0,
+                "failed_tasks": 0,
+                "cancelled_tasks": 0,
+                "avg_completion_time_s": 0.0,
+                "success_rate_pct": 0.0,
+            },
+            "traffic": {
+                "vertex_locks": {},
+                "mutex_owners": {},
+                "blocked_zones": {},
+                "active_conflicts": [],
+                "deadlock_count": 0,
+                "collision_count": 0,
+                "active_conflict_count": 0,
+            },
+            "chargers": {},
+            "events": [],
+        }
+        self._throughput_history: list[dict[str, Any]] = []
+
+    @staticmethod
+    def _load_yaml(path: Path) -> dict[str, Any]:
+        if not path.exists():
+            return {}
+        with path.open("r", encoding="utf-8") as f:
+            return yaml.safe_load(f) or {}
+
+    def start(self) -> None:
+        if not self.enable_ros:
+            return
+        self._thread = threading.Thread(target=self._ros_loop, name="ros2_bridge", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop_evt.set()
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=2.0)
+
+    def _ros_loop(self) -> None:
+        try:
+            import rclpy
+            from rclpy.node import Node
+            from std_msgs.msg import String
+            from amr_interfaces.srv import FleetControl
+
+            if not rclpy.ok():
+                rclpy.init()
+
+            node = Node("amr_backend_bridge")
+            self._node = node
+            self._client = node.create_client(FleetControl, "/fleet/control")
+
+            def _on_state(msg: String) -> None:
+                try:
+                    data = json.loads(msg.data)
+                except Exception:
+                    return
+                now_wall = time.monotonic()
+                with self._lock:
+                    self._live_state = data
+                    self._last_rx_wall = now_wall
+                    for ev in data.get("events", [])[-20:]:
+                        self.storage.append_event(ev)
+                    if not self._throughput_history or (
+                        data.get("timestamp", 0) - self._throughput_history[-1]["timestamp"] >= 5.0
+                    ):
+                        tm = data.get("task_metrics", {})
+                        self._throughput_history.append({
+                            "timestamp": data.get("timestamp", time.time()),
+                            "completed_tasks": tm.get("completed_tasks", 0),
+                            "active_tasks": tm.get("active_tasks", 0),
+                            "active_conflicts": data.get("traffic", {}).get("active_conflict_count", 0),
+                            "cpu_pct": psutil.cpu_percent(interval=None),
+                            "ram_pct": psutil.virtual_memory().percent,
+                        })
+                        if len(self._throughput_history) > 120:
+                            self._throughput_history = self._throughput_history[-120:]
+
+            node.create_subscription(String, "/fleet/state_json", _on_state, 10)
+            self._ros_ready = True
+
+            while not self._stop_evt.is_set() and rclpy.ok():
+                rclpy.spin_once(node, timeout_sec=0.1)
+
+            node.destroy_node()
+        except Exception as exc:
+            self._ros_error = str(exc)
+            self._ros_ready = False
+
+    def is_simulation_live(self) -> bool:
+        with self._lock:
+            return self._last_rx_wall > 0.0 and (time.monotonic() - self._last_rx_wall) < 5.0
+
+    def get_snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            snap = dict(self._live_state)
+            live = self._last_rx_wall > 0.0 and (time.monotonic() - self._last_rx_wall) < 5.0
+            snap["ros_bridge_ready"] = self._ros_ready
+            snap["ros_error"] = self._ros_error
+            snap["simulation_live"] = live
+            snap["ros_domain_id"] = int(os.environ.get("ROS_DOMAIN_ID", "77"))
+            snap["sim_engine"] = os.environ.get("SIM_ENGINE", "gazebo")
+            snap["system_metrics"] = {
+                "cpu_pct": round(psutil.cpu_percent(interval=None), 1),
+                "ram_pct": round(psutil.virtual_memory().percent, 1),
+                "ram_used_gb": round(psutil.virtual_memory().used / (1024**3), 2),
+                "ram_total_gb": round(psutil.virtual_memory().total / (1024**3), 2),
+            }
+            snap["events"] = self.storage.get_events(limit=100)
+            snap["throughput_history"] = list(self._throughput_history)
+            return snap
+
+    def send_control(self, command: str, target_id: str = "", payload: dict[str, Any] | None = None) -> tuple[bool, str, dict | None]:
+        if not self._ros_ready or self._client is None or self._node is None:
+            return False, "ROS 2 Fleet Adapter is not connected. Start simulation first (`make demo-5`).", None
+
+        try:
+            from amr_interfaces.srv import FleetControl
+
+            if not self._client.wait_for_service(timeout_sec=1.5):
+                return False, "FleetControl service (/fleet/control) unavailable. Is amr_fleet_adapter running?", None
+
+            req = FleetControl.Request()
+            req.command = command
+            req.target_id = target_id
+            req.payload_json = json.dumps(payload or {})
+
+            future = self._client.call_async(req)
+            deadline = time.monotonic() + 4.0
+            while not future.done() and time.monotonic() < deadline:
+                time.sleep(0.02)
+
+            if not future.done():
+                return False, f"Timeout calling /fleet/control ({command})", None
+
+            resp = future.result()
+            parsed = json.loads(resp.result_json) if resp.result_json else None
+            return bool(resp.success), str(resp.message), parsed
+        except Exception as exc:
+            return False, f"Service call error: {exc}", None
