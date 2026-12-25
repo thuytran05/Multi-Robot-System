@@ -1,0 +1,278 @@
+# ==============================================================================
+# Single Source of Truth: Automated Sorting Warehouse Layout (20.0m x 15.0m)
+# Coordinate Frame: global `map`, origin (0.0, 0.0) at South-West corner
+# X: [0.0, 20.0] m (West -> East)
+# Y: [0.0, 15.0] m (South -> North)
+# ==============================================================================
+warehouse:
+  name: automated_sorting_warehouse
+  width: 20.0
+  height: 15.0
+  wall_thickness: 0.20
+  wall_height: 2.20
+  map_resolution: 0.05
+
+# Storage racks (static structural obstacles)
+racks:
+  - id: rack_sw
+    x_min: 5.0
+    x_max: 8.2
+    y_min: 3.8
+    y_max: 6.2
+    height: 2.0
+  - id: rack_nw
+    x_min: 5.0
+    x_max: 8.2
+    y_min: 8.8
+    y_max: 11.2
+    height: 2.0
+  - id: rack_se
+    x_min: 9.5
+    x_max: 12.7
+    y_min: 3.8
+    y_max: 6.2
+    height: 2.0
+  - id: rack_ne
+    x_min: 9.5
+    x_max: 12.7
+    y_min: 8.8
+    y_max: 11.2
+    height: 2.0
+  - id: rack_es
+    x_min: 14.7
+    x_max: 16.2
+    y_min: 3.8
+    y_max: 6.2
+    height: 2.0
+  - id: rack_en
+    x_min: 14.7
+    x_max: 16.2
+    y_min: 8.8
+    y_max: 11.2
+    height: 2.0
+
+# Static non-structural obstacles (for local avoidance Scenario 6)
+static_obstacles:
+  - id: pallet_south_01
+    x: 11.2
+    y: 2.95
+    size_x: 0.45
+    size_y: 0.45
+    size_z: 0.65
+    include_in_static_map: false   # Unmapped obstacle to test LiDAR local costmap avoidance
+
+# Dynamic obstacles (simulated warehouse pedestrian / tugger for Scenario 7)
+dynamic_obstacles:
+  - id: pedestrian_01
+    start_x: 13.7
+    start_y: 4.5
+    end_x: 13.7
+    end_y: 10.5
+    speed_mps: 0.45
+    radius: 0.25
+    height: 1.70
+
+# Functional Stations (consistent across Gazebo, RMF nav graph, WMS, and Dashboard)
+stations:
+  - id: INBOUND_1
+    type: inbound
+    x: 1.3
+    y: 4.0
+    yaw: 0.0
+    capacity: 1
+  - id: INBOUND_2
+    type: inbound
+    x: 1.3
+    y: 7.5
+    yaw: 0.0
+    capacity: 1
+  - id: INBOUND_3
+    type: inbound
+    x: 1.3
+    y: 11.0
+    yaw: 0.0
+    capacity: 1
+
+  - id: SORTING_A
+    type: sorting
+    x: 18.7
+    y: 3.5
+    yaw: 3.14159
+    capacity: 1
+  - id: SORTING_B
+    type: sorting
+    x: 18.7
+    y: 6.2
+    yaw: 3.14159
+    capacity: 1
+  - id: SORTING_C
+    type: sorting
+    x: 18.7
+    y: 8.8
+    yaw: 3.14159
+    capacity: 1
+  - id: SORTING_D
+    type: sorting
+    x: 18.7
+    y: 11.5
+    yaw: 3.14159
+    capacity: 1
+
+  - id: CHARGER_1
+    type: charger
+    x: 4.5
+    y: 14.0
+    yaw: -1.5708
+    capacity: 1
+  - id: CHARGER_2
+    type: charger
+    x: 7.0
+    y: 14.0
+    yaw: -1.5708
+    capacity: 1
+  - id: CHARGER_3
+    type: charger
+    x: 11.5
+    y: 14.0
+    yaw: -1.5708
+    capacity: 1
+  - id: CHARGER_4
+    type: charger
+    x: 15.5
+    y: 14.0
+    yaw: -1.5708
+    capacity: 1
+
+  - id: WAIT_1
+    type: waiting
+    x: 4.5
+    y: 1.0
+    yaw: 1.5708
+    capacity: 1
+  - id: WAIT_2
+    type: waiting
+    x: 6.5
+    y: 1.0
+    yaw: 1.5708
+    capacity: 1
+  - id: WAIT_3
+    type: waiting
+    x: 10.5
+    y: 1.0
+    yaw: 1.5708
+    capacity: 1
+  - id: WAIT_4
+    type: waiting
+    x: 12.5
+    y: 1.0
+    yaw: 1.5708
+    capacity: 1
+  - id: WAIT_5
+    type: waiting
+    x: 15.5
+    y: 1.0
+    yaw: 1.5708
+    capacity: 1
+
+# Navigation Graph Waypoints (intersections + corridor nodes; stations also become vertices)
+waypoints:
+  - { id: I_SW,         x: 2.8,  y: 2.0,  is_intersection: true }
+  - { id: I_W_S,        x: 2.8,  y: 4.0,  is_intersection: false }
+  - { id: I_W_MID,      x: 2.8,  y: 7.5,  is_intersection: true }
+  - { id: I_W_N,        x: 2.8,  y: 11.0, is_intersection: false }
+  - { id: I_NW,         x: 2.8,  y: 13.0, is_intersection: true }
+
+  - { id: I_S_W1,       x: 4.5,  y: 2.0,  is_intersection: false }
+  - { id: I_S_W2,       x: 6.5,  y: 2.0,  is_intersection: false }
+  - { id: I_NARROW_S,   x: 8.85, y: 2.0,  is_intersection: true }
+  - { id: I_S_W3,       x: 10.5, y: 2.0,  is_intersection: false }
+  - { id: I_S_W4,       x: 12.5, y: 2.0,  is_intersection: false }
+  - { id: I_WIDE_S,     x: 13.7, y: 2.0,  is_intersection: true }
+  - { id: I_S_W5,       x: 15.5, y: 2.0,  is_intersection: false }
+  - { id: I_SE,         x: 17.3, y: 2.0,  is_intersection: true }
+
+  - { id: I_NARROW_MID, x: 8.85, y: 7.5,  is_intersection: true, is_narrow_aisle: true }
+  - { id: I_WIDE_MID,   x: 13.7, y: 7.5,  is_intersection: true }
+
+  - { id: I_N_C1,       x: 4.5,  y: 13.0, is_intersection: false }
+  - { id: I_N_C2,       x: 7.0,  y: 13.0, is_intersection: false }
+  - { id: I_NARROW_N,   x: 8.85, y: 13.0, is_intersection: true }
+  - { id: I_N_C3,       x: 11.5, y: 13.0, is_intersection: false }
+  - { id: I_WIDE_N,     x: 13.7, y: 13.0, is_intersection: true }
+  - { id: I_N_C4,       x: 15.5, y: 13.0, is_intersection: false }
+  - { id: I_NE,         x: 17.3, y: 13.0, is_intersection: true }
+
+  - { id: I_E_A,        x: 17.3, y: 3.5,  is_intersection: false }
+  - { id: I_E_B,        x: 17.3, y: 6.2,  is_intersection: false }
+  - { id: I_E_MID,      x: 17.3, y: 7.5,  is_intersection: true }
+  - { id: I_E_C,        x: 17.3, y: 8.8,  is_intersection: false }
+  - { id: I_E_D,        x: 17.3, y: 11.5, is_intersection: false }
+
+# Navigation Graph Lanes (Industrial clockwise one-way main highways + bidirectional aisles & spurs)
+lanes:
+  # West corridor: ONE-WAY NORTHBOUND (serves INBOUND_1 -> INBOUND_2 -> INBOUND_3 -> North Highway)
+  - { from: I_SW, to: I_W_S, bidirectional: false, width: 2.4 }
+  - { from: I_W_S, to: I_W_MID, bidirectional: false, width: 2.4 }
+  - { from: I_W_MID, to: I_W_N, bidirectional: false, width: 2.4 }
+  - { from: I_W_N, to: I_NW, bidirectional: false, width: 2.4 }
+
+  # East corridor: ONE-WAY SOUTHBOUND (serves SORTING_D -> C -> B -> A -> South Highway)
+  - { from: I_NE, to: I_E_D, bidirectional: false, width: 2.2 }
+  - { from: I_E_D, to: I_E_C, bidirectional: false, width: 2.2 }
+  - { from: I_E_C, to: I_E_MID, bidirectional: false, width: 2.2 }
+  - { from: I_E_MID, to: I_E_B, bidirectional: false, width: 2.2 }
+  - { from: I_E_B, to: I_E_A, bidirectional: false, width: 2.2 }
+  - { from: I_E_A, to: I_SE, bidirectional: false, width: 2.2 }
+
+  # South Main Highway: ONE-WAY WESTBOUND (returns empty robots from East/Wait to West Inbound)
+  - { from: I_SE, to: I_S_W5, bidirectional: false, width: 2.4 }
+  - { from: I_S_W5, to: I_WIDE_S, bidirectional: false, width: 2.4 }
+  - { from: I_WIDE_S, to: I_S_W4, bidirectional: false, width: 2.4 }
+  - { from: I_S_W4, to: I_S_W3, bidirectional: false, width: 2.4 }
+  - { from: I_S_W3, to: I_NARROW_S, bidirectional: false, width: 2.4 }
+  - { from: I_NARROW_S, to: I_S_W2, bidirectional: false, width: 2.4 }
+  - { from: I_S_W2, to: I_S_W1, bidirectional: false, width: 2.4 }
+  - { from: I_S_W1, to: I_SW, bidirectional: false, width: 2.4 }
+
+  # North Main Highway: ONE-WAY EASTBOUND (carries loaded robots & charger traffic West -> East)
+  - { from: I_NW, to: I_N_C1, bidirectional: false, width: 2.4 }
+  - { from: I_N_C1, to: I_N_C2, bidirectional: false, width: 2.4 }
+  - { from: I_N_C2, to: I_NARROW_N, bidirectional: false, width: 2.4 }
+  - { from: I_NARROW_N, to: I_N_C3, bidirectional: false, width: 2.4 }
+  - { from: I_N_C3, to: I_WIDE_N, bidirectional: false, width: 2.4 }
+  - { from: I_WIDE_N, to: I_N_C4, bidirectional: false, width: 2.4 }
+  - { from: I_N_C4, to: I_NE, bidirectional: false, width: 2.4 }
+
+  # Central Cross Avenue: ONE-WAY EASTBOUND express (INBOUND -> SORTING)
+  - { from: I_W_MID, to: I_NARROW_MID, bidirectional: false, width: 2.2 }
+  - { from: I_NARROW_MID, to: I_WIDE_MID, bidirectional: false, width: 2.2 }
+  - { from: I_WIDE_MID, to: I_E_MID, bidirectional: false, width: 2.2 }
+
+  # Narrow Aisle (1.30 m clear width - BIDIRECTIONAL + MUTEX controlled!)
+  - { from: I_NARROW_S, to: I_NARROW_MID, bidirectional: true, width: 1.3, narrow_aisle: true, mutex_group: narrow_aisle_south }
+  - { from: I_NARROW_MID, to: I_NARROW_N, bidirectional: true, width: 1.3, narrow_aisle: true, mutex_group: narrow_aisle_north }
+
+  # Wide Aisle (2.00 m clear width - BIDIRECTIONAL)
+  - { from: I_WIDE_S, to: I_WIDE_MID, bidirectional: true, width: 2.0 }
+  - { from: I_WIDE_MID, to: I_WIDE_N, bidirectional: true, width: 2.0 }
+
+  # Station spurs
+  - { from: I_W_S, to: INBOUND_1, bidirectional: true, width: 1.8 }
+  - { from: I_W_MID, to: INBOUND_2, bidirectional: true, width: 1.8 }
+  - { from: I_W_N, to: INBOUND_3, bidirectional: true, width: 1.8 }
+
+  - { from: I_E_A, to: SORTING_A, bidirectional: true, width: 1.8 }
+  - { from: I_E_B, to: SORTING_B, bidirectional: true, width: 1.8 }
+  - { from: I_E_C, to: SORTING_C, bidirectional: true, width: 1.8 }
+  - { from: I_E_D, to: SORTING_D, bidirectional: true, width: 1.8 }
+
+  - { from: I_N_C1, to: CHARGER_1, bidirectional: true, width: 1.6 }
+  - { from: I_N_C2, to: CHARGER_2, bidirectional: true, width: 1.6 }
+  - { from: I_N_C3, to: CHARGER_3, bidirectional: true, width: 1.6 }
+  - { from: I_N_C4, to: CHARGER_4, bidirectional: true, width: 1.6 }
+
+  - { from: I_S_W1, to: WAIT_1, bidirectional: true, width: 1.6 }
+  - { from: I_S_W2, to: WAIT_2, bidirectional: true, width: 1.6 }
+  - { from: I_S_W3, to: WAIT_3, bidirectional: true, width: 1.6 }
+  - { from: I_S_W4, to: WAIT_4, bidirectional: true, width: 1.6 }
+  - { from: I_S_W5, to: WAIT_5, bidirectional: true, width: 1.6 }

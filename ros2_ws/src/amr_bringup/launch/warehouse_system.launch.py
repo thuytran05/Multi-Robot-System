@@ -1,0 +1,209 @@
+"""
+Master Configurable Multi-Robot Warehouse AMR System Launch.
+
+Reads config/fleet/<fleet_profile>.yaml (dev_1 | standard_5 | scale_10 | stress_20)
+and launches:
+  1. Simulation layer (`sim_engine:=gazebo` or `sim_engine:=lightweight`)
+  2. Shared `/map` server
+  3. N isolated robot stacks (zero hard-coded robot count!)
+  4. Native Open-RMF traffic schedule & task dispatcher nodes
+  5. `amr_fleet_adapter` + `amr_task_manager` (WMS generator)
+"""
+
+import os
+from pathlib import Path
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction, TimerAction
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+import yaml
+
+
+def _launch_setup(context, *args, **kwargs):
+    config_root = Path(LaunchConfiguration("config_dir").perform(context))
+    fleet_profile = LaunchConfiguration("fleet_profile").perform(context)
+    sim_engine = LaunchConfiguration("sim_engine").perform(context)
+    headless = LaunchConfiguration("headless").perform(context)
+    task_seed = int(LaunchConfiguration("task_seed").perform(context))
+    auto_tasks = LaunchConfiguration("auto_tasks").perform(context).lower() == "true"
+    enable_rmf = LaunchConfiguration("enable_rmf").perform(context).lower() == "true"
+    enable_nav2 = LaunchConfiguration("enable_nav2").perform(context).lower() == "true"
+
+    fleet_yaml = config_root / "fleet" / f"{fleet_profile}.yaml"
+    layout_yaml = config_root / "warehouse" / "warehouse_layout.yaml"
+    stations_yaml = config_root / "warehouse" / "stations.yaml"
+    rmf_fleet_yaml = config_root / "rmf" / "fleet_config.yaml"
+    rmf_nav_yaml = config_root / "rmf" / "warehouse_nav_graph.yaml"
+
+    with fleet_yaml.open("r", encoding="utf-8") as f:
+        fleet_cfg = yaml.safe_load(f)
+
+    use_sim_time_str = "true" if sim_engine == "gazebo" else "false"
+    use_sim_time = sim_engine == "gazebo"
+
+    sim_share = get_package_share_directory("amr_simulation")
+    bringup_share = get_package_share_directory("amr_bringup")
+    map_file = os.path.join(sim_share, "maps", "warehouse_sorting.yaml")
+
+    actions = []
+
+    # 1. World / Simulation Engine
+    if sim_engine == "gazebo":
+        actions.append(
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(os.path.join(sim_share, "launch", "gazebo_world.launch.py")),
+                launch_arguments={
+                    "headless": headless,
+                    "use_sim_time": "true",
+                }.items(),
+            )
+        )
+    else:
+        # Lightweight kinematic scale simulator + shared map_server
+        actions.append(
+            Node(
+                package="amr_simulation",
+                executable="lightweight_fleet_sim.py",
+                name="lightweight_fleet_sim",
+                output="screen",
+                parameters=[{
+                    "fleet_config": str(fleet_yaml),
+                    "layout_config": str(layout_yaml),
+                }],
+            )
+        )
+        actions.append(
+            Node(
+                package="nav2_map_server",
+                executable="map_server",
+                name="map_server",
+                output="screen",
+                parameters=[{"use_sim_time": False, "yaml_filename": map_file}],
+            )
+        )
+        actions.append(
+            Node(
+                package="nav2_lifecycle_manager",
+                executable="lifecycle_manager",
+                name="lifecycle_manager_map",
+                output="screen",
+                parameters=[{
+                    "use_sim_time": False,
+                    "autostart": True,
+                    "node_names": ["map_server"],
+                }],
+            )
+        )
+
+    # 2. Spawn N configurable robots (staggered cleanly in Gazebo mode)
+    lidar_samples = str(fleet_cfg.get("lidar_samples", 180))
+    lidar_rate = str(fleet_cfg.get("lidar_rate_hz", 8.0))
+    imu_rate = str(fleet_cfg.get("imu_rate_hz", 40.0))
+    controller_hz = str(fleet_cfg.get("nav2_controller_hz", 8.0))
+    discharge_mult = str(fleet_cfg.get("battery", {}).get("discharge_multiplier", 1.0))
+
+    for idx, r in enumerate(fleet_cfg["robots"]):
+        sp = r["spawn"]
+        delay = (1.5 + idx * 1.5) if sim_engine == "gazebo" else (0.5 + idx * 0.05)
+        robot_inc = IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(os.path.join(bringup_share, "launch", "single_robot.launch.py")),
+            launch_arguments={
+                "robot_name": str(r["id"]),
+                "robot_profile": str(r.get("profile", "diff_drive")),
+                "sim_engine": sim_engine,
+                "spawn_x": str(sp["x"]),
+                "spawn_y": str(sp["y"]),
+                "spawn_yaw": str(sp["yaw"]),
+                "initial_battery_pct": str(r.get("initial_battery_pct", 100.0)),
+                "discharge_multiplier": discharge_mult,
+                "lidar_samples": lidar_samples,
+                "lidar_rate": lidar_rate,
+                "imu_rate": imu_rate,
+                "controller_hz": controller_hz,
+                "use_sim_time": use_sim_time_str,
+                "enable_nav2": "true" if enable_nav2 else "false",
+            }.items(),
+        )
+        actions.append(TimerAction(period=delay, actions=[robot_inc]))
+
+    # 3. Native Open-RMF Traffic Schedule, Blockade, & Task Dispatcher
+    if enable_rmf:
+        actions.extend([
+            Node(
+                package="rmf_traffic_ros2",
+                executable="rmf_traffic_schedule",
+                name="rmf_traffic_schedule_primary",
+                output="screen",
+                parameters=[{"use_sim_time": use_sim_time}],
+            ),
+            Node(
+                package="rmf_traffic_ros2",
+                executable="rmf_traffic_blockade",
+                name="rmf_traffic_blockade",
+                output="screen",
+                parameters=[{"use_sim_time": use_sim_time}],
+            ),
+            Node(
+                package="rmf_task_ros2",
+                executable="rmf_task_dispatcher",
+                name="rmf_task_dispatcher",
+                output="screen",
+                parameters=[{"use_sim_time": use_sim_time}],
+            ),
+        ])
+
+    # 4. Open-RMF Fleet Adapter & Traffic/Task Supervisor + WMS Generator
+    fleet_start_delay = 3.0 if sim_engine == "gazebo" else 1.0
+    actions.append(
+        TimerAction(
+            period=fleet_start_delay,
+            actions=[
+                Node(
+                    package="amr_fleet_adapter",
+                    executable="fleet_adapter_node",
+                    name="amr_fleet_adapter",
+                    output="screen",
+                    parameters=[{
+                        "use_sim_time": use_sim_time,
+                        "fleet_config": str(fleet_yaml),
+                        "layout_config": str(layout_yaml),
+                        "rmf_fleet_config": str(rmf_fleet_yaml),
+                        "rmf_nav_graph": str(rmf_nav_yaml),
+                        "task_seed": task_seed,
+                        "auto_tasks": auto_tasks,
+                    }],
+                ),
+                Node(
+                    package="amr_task_manager",
+                    executable="wms_task_node",
+                    name="wms_task_node",
+                    output="screen",
+                    parameters=[{
+                        "use_sim_time": use_sim_time,
+                        "stations_config": str(stations_yaml),
+                        "seed": task_seed,
+                        "auto_enabled": auto_tasks,
+                    }],
+                ),
+            ],
+        )
+    )
+
+    return actions
+
+
+def generate_launch_description() -> LaunchDescription:
+    return LaunchDescription([
+        DeclareLaunchArgument("config_dir", default_value="/workspace/config"),
+        DeclareLaunchArgument("fleet_profile", default_value="standard_5"),
+        DeclareLaunchArgument("sim_engine", default_value="gazebo"),
+        DeclareLaunchArgument("headless", default_value="true"),
+        DeclareLaunchArgument("task_seed", default_value="42"),
+        DeclareLaunchArgument("auto_tasks", default_value="false"),
+        DeclareLaunchArgument("enable_rmf", default_value="true"),
+        DeclareLaunchArgument("enable_nav2", default_value="true"),
+        OpaqueFunction(function=_launch_setup),
+    ])

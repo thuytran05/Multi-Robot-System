@@ -1,0 +1,330 @@
+<?xml version="1.0"?>
+<!--
+  Differential Drive Warehouse AMR URDF/Xacro
+  - Loads parameters from config/diff_drive_profile.yaml
+  - Supports multi-robot frame prefixing via `robot_name` (e.g., robot_01)
+  - Confirmed wheel_radius = 0.0435 m (wheel_diameter = 0.087 m)
+  - Gazebo DiffDrive TF publishing is diverted away from /tf so robot_localization EKF
+    is strictly the SOLE publisher of <robot_name>/odom -> <robot_name>/base_footprint.
+-->
+<robot name="warehouse_amr" xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:arg name="robot_name" default="robot_01"/>
+  <xacro:arg name="profile_file" default="$(find amr_description)/config/diff_drive_profile.yaml"/>
+  <xacro:arg name="lidar_samples" default="180"/>
+  <xacro:arg name="lidar_rate" default="8.0"/>
+  <xacro:arg name="imu_rate" default="40.0"/>
+  <xacro:arg name="use_gazebo" default="true"/>
+
+  <xacro:property name="ns" value="$(arg robot_name)"/>
+  <xacro:property name="prefix" value="${ns}/"/>
+  <xacro:property name="cfg" value="${xacro.load_yaml('$(arg profile_file)')}"/>
+
+  <xacro:property name="wheel_radius" value="${cfg['wheel_radius']}"/>
+  <xacro:property name="wheel_width" value="${cfg['wheel_width']}"/>
+  <xacro:property name="wheel_separation" value="${cfg['wheel_separation']}"/>
+  <xacro:property name="wheel_mass" value="${cfg['wheel_mass']}"/>
+
+  <xacro:property name="base_length" value="${cfg['base_length']}"/>
+  <xacro:property name="base_width" value="${cfg['base_width']}"/>
+  <xacro:property name="base_height" value="${cfg['base_height']}"/>
+  <xacro:property name="base_mass" value="${cfg['base_mass']}"/>
+  <xacro:property name="ground_clearance" value="${cfg['ground_clearance']}"/>
+
+  <xacro:property name="caster_radius" value="${cfg['caster_radius']}"/>
+  <xacro:property name="caster_mass" value="${cfg['caster_mass']}"/>
+  <xacro:property name="caster_offset_x" value="${cfg['caster_offset_x']}"/>
+
+  <xacro:property name="lidar_x" value="${cfg['lidar_offset_x']}"/>
+  <xacro:property name="lidar_z" value="${cfg['lidar_offset_z']}"/>
+  <xacro:property name="lidar_min" value="${cfg['lidar_range_min']}"/>
+  <xacro:property name="lidar_max" value="${cfg['lidar_range_max']}"/>
+  <xacro:property name="lidar_noise" value="${cfg['lidar_noise_stddev']}"/>
+
+  <xacro:property name="imu_x" value="${cfg['imu_offset_x']}"/>
+  <xacro:property name="imu_z" value="${cfg['imu_offset_z']}"/>
+
+  <xacro:property name="base_center_z" value="${ground_clearance + base_height / 2.0}"/>
+
+  <!-- Materials -->
+  <material name="amr_chassis_blue">
+    <color rgba="0.10 0.36 0.68 1.0"/>
+  </material>
+  <material name="amr_deck_slate">
+    <color rgba="0.24 0.27 0.32 1.0"/>
+  </material>
+  <material name="amr_wheel_rubber">
+    <color rgba="0.12 0.12 0.12 1.0"/>
+  </material>
+  <material name="amr_lidar_orange">
+    <color rgba="0.92 0.42 0.10 1.0"/>
+  </material>
+
+  <!-- Inertial helper macros -->
+  <xacro:macro name="box_inertia" params="m x y z">
+    <inertial>
+      <mass value="${m}"/>
+      <inertia
+        ixx="${(m/12.0) * (y*y + z*z)}" ixy="0.0" ixz="0.0"
+        iyy="${(m/12.0) * (x*x + z*z)}" iyz="0.0"
+        izz="${(m/12.0) * (x*x + y*y)}"/>
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="cylinder_inertia" params="m r h">
+    <inertial>
+      <mass value="${m}"/>
+      <inertia
+        ixx="${(m/12.0) * (3.0*r*r + h*h)}" ixy="0.0" ixz="0.0"
+        iyy="${(m/12.0) * (3.0*r*r + h*h)}" iyz="0.0"
+        izz="${0.5 * m * r * r}"/>
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="sphere_inertia" params="m r">
+    <inertial>
+      <mass value="${m}"/>
+      <inertia
+        ixx="${0.4 * m * r * r}" ixy="0.0" ixz="0.0"
+        iyy="${0.4 * m * r * r}" iyz="0.0"
+        izz="${0.4 * m * r * r}"/>
+    </inertial>
+  </xacro:macro>
+
+  <!-- Ground projection root frame -->
+  <link name="${prefix}base_footprint"/>
+
+  <joint name="${prefix}base_joint" type="fixed">
+    <parent link="${prefix}base_footprint"/>
+    <child link="${prefix}base_link"/>
+    <origin xyz="0 0 ${base_center_z}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- Main Chassis Link -->
+  <link name="${prefix}base_link">
+    <visual>
+      <geometry>
+        <box size="${base_length} ${base_width} ${base_height}"/>
+      </geometry>
+      <material name="amr_chassis_blue"/>
+    </visual>
+    <collision>
+      <geometry>
+        <box size="${base_length} ${base_width} ${base_height}"/>
+      </geometry>
+    </collision>
+    <xacro:box_inertia m="${base_mass}" x="${base_length}" y="${base_width}" z="${base_height}"/>
+  </link>
+
+  <!-- Parcel Payload Deck (Top Tray) -->
+  <link name="${prefix}payload_deck_link">
+    <visual>
+      <geometry>
+        <box size="0.34 0.30 0.015"/>
+      </geometry>
+      <material name="amr_deck_slate"/>
+    </visual>
+    <xacro:box_inertia m="0.2" x="0.34" y="0.30" z="0.015"/>
+  </link>
+
+  <joint name="${prefix}payload_deck_joint" type="fixed">
+    <parent link="${prefix}base_link"/>
+    <child link="${prefix}payload_deck_link"/>
+    <origin xyz="-0.03 0 ${base_height / 2.0 + 0.01}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- Drive Wheel Macro -->
+  <xacro:macro name="drive_wheel" params="side reflect_y">
+    <link name="${prefix}${side}_wheel_link">
+      <visual>
+        <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
+        <geometry>
+          <cylinder radius="${wheel_radius}" length="${wheel_width}"/>
+        </geometry>
+        <material name="amr_wheel_rubber"/>
+      </visual>
+      <collision>
+        <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
+        <geometry>
+          <cylinder radius="${wheel_radius}" length="${wheel_width}"/>
+        </geometry>
+      </collision>
+      <xacro:cylinder_inertia m="${wheel_mass}" r="${wheel_radius}" h="${wheel_width}"/>
+    </link>
+
+    <joint name="${prefix}${side}_wheel_joint" type="continuous">
+      <parent link="${prefix}base_link"/>
+      <child link="${prefix}${side}_wheel_link"/>
+      <origin xyz="0 ${reflect_y * wheel_separation / 2.0} ${wheel_radius - base_center_z}" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+      <dynamics damping="0.1" friction="0.05"/>
+    </joint>
+
+    <gazebo reference="${prefix}${side}_wheel_link">
+      <mu1>1.2</mu1>
+      <mu2>1.2</mu2>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:drive_wheel side="left" reflect_y="1.0"/>
+  <xacro:drive_wheel side="right" reflect_y="-1.0"/>
+
+  <!-- Passive Caster Macro (Low friction for smooth diff-drive turning) -->
+  <xacro:macro name="caster_wheel" params="pos reflect_x">
+    <link name="${prefix}${pos}_caster_link">
+      <visual>
+        <geometry>
+          <sphere radius="${caster_radius}"/>
+        </geometry>
+        <material name="amr_deck_slate"/>
+      </visual>
+      <collision>
+        <geometry>
+          <sphere radius="${caster_radius}"/>
+        </geometry>
+      </collision>
+      <xacro:sphere_inertia m="${caster_mass}" r="${caster_radius}"/>
+    </link>
+
+    <joint name="${prefix}${pos}_caster_joint" type="fixed">
+      <parent link="${prefix}base_link"/>
+      <child link="${prefix}${pos}_caster_link"/>
+      <origin xyz="${reflect_x * caster_offset_x} 0 ${caster_radius - base_center_z}" rpy="0 0 0"/>
+    </joint>
+
+    <gazebo reference="${prefix}${pos}_caster_link">
+      <mu1>0.01</mu1>
+      <mu2>0.01</mu2>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:caster_wheel pos="front" reflect_x="1.0"/>
+  <xacro:caster_wheel pos="rear" reflect_x="-1.0"/>
+
+  <!-- 2D LiDAR Link (Generic YDLIDAR-compatible interface) -->
+  <link name="${prefix}laser_link">
+    <visual>
+      <geometry>
+        <cylinder radius="0.036" length="0.042"/>
+      </geometry>
+      <material name="amr_lidar_orange"/>
+    </visual>
+    <collision>
+      <geometry>
+        <cylinder radius="0.036" length="0.042"/>
+      </geometry>
+    </collision>
+    <xacro:cylinder_inertia m="0.18" r="0.036" h="0.042"/>
+  </link>
+
+  <joint name="${prefix}laser_joint" type="fixed">
+    <parent link="${prefix}base_footprint"/>
+    <child link="${prefix}laser_link"/>
+    <origin xyz="${lidar_x} 0 ${lidar_z}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- IMU Link (MPU6050-compatible interface) -->
+  <link name="${prefix}imu_link">
+    <xacro:box_inertia m="0.02" x="0.02" y="0.02" z="0.01"/>
+  </link>
+
+  <joint name="${prefix}imu_joint" type="fixed">
+    <parent link="${prefix}base_footprint"/>
+    <child link="${prefix}imu_link"/>
+    <origin xyz="${imu_x} 0 ${imu_z}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- Gazebo Harmonic Plugins (enabled only when use_gazebo:=true) -->
+  <xacro:if value="$(arg use_gazebo)">
+    <gazebo>
+      <!-- Differential Drive Controller Plugin (TF diverted so EKF is sole odom->base owner) -->
+      <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
+        <left_joint>${prefix}left_wheel_joint</left_joint>
+        <right_joint>${prefix}right_wheel_joint</right_joint>
+        <wheel_separation>${wheel_separation}</wheel_separation>
+        <wheel_radius>${wheel_radius}</wheel_radius>
+        <max_linear_acceleration>${cfg['max_linear_accel']}</max_linear_acceleration>
+        <min_linear_acceleration>-${cfg['max_braking_decel']}</min_linear_acceleration>
+        <max_angular_acceleration>2.0</max_angular_acceleration>
+        <min_angular_acceleration>-2.0</min_angular_acceleration>
+        <topic>/${ns}/cmd_vel</topic>
+        <odom_topic>/${ns}/odom/unfiltered</odom_topic>
+        <tf_topic>/${ns}/gz_tf_disabled</tf_topic>
+        <frame_id>${prefix}odom</frame_id>
+        <child_frame_id>${prefix}base_footprint</child_frame_id>
+        <odom_publish_frequency>30</odom_publish_frequency>
+      </plugin>
+
+      <!-- Wheel Joint States -->
+      <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">
+        <topic>/${ns}/joint_states</topic>
+        <update_rate>30</update_rate>
+        <joint_name>${prefix}left_wheel_joint</joint_name>
+        <joint_name>${prefix}right_wheel_joint</joint_name>
+      </plugin>
+
+      <!-- Ground Truth Pose Publisher (STRICTLY for test/benchmark evaluation, NEVER for localization) -->
+      <plugin filename="gz-sim-pose-publisher-system" name="gz::sim::systems::PosePublisher">
+        <publish_link_pose>false</publish_link_pose>
+        <publish_model_pose>true</publish_model_pose>
+        <publish_nested_model_pose>false</publish_nested_model_pose>
+        <use_pose_vector_msg>false</use_pose_vector_msg>
+        <update_frequency>10</update_frequency>
+      </plugin>
+    </gazebo>
+
+    <!-- 2D LiDAR Sensor with Gaussian Noise -->
+    <gazebo reference="${prefix}laser_link">
+      <sensor name="${ns}_lidar" type="gpu_lidar">
+        <always_on>true</always_on>
+        <visualize>false</visualize>
+        <update_rate>$(arg lidar_rate)</update_rate>
+        <topic>/${ns}/scan</topic>
+        <gz_frame_id>${prefix}laser_link</gz_frame_id>
+        <lidar>
+          <scan>
+            <horizontal>
+              <samples>$(arg lidar_samples)</samples>
+              <resolution>1</resolution>
+              <min_angle>-3.14159</min_angle>
+              <max_angle>3.14159</max_angle>
+            </horizontal>
+          </scan>
+          <range>
+            <min>${lidar_min}</min>
+            <max>${lidar_max}</max>
+            <resolution>0.01</resolution>
+          </range>
+          <noise>
+            <type>gaussian</type>
+            <mean>0.0</mean>
+            <stddev>${lidar_noise}</stddev>
+          </noise>
+        </lidar>
+      </sensor>
+    </gazebo>
+
+    <!-- IMU Sensor (MPU6050-like Gaussian Noise) -->
+    <gazebo reference="${prefix}imu_link">
+      <sensor name="${ns}_imu" type="imu">
+        <always_on>true</always_on>
+        <update_rate>$(arg imu_rate)</update_rate>
+        <topic>/${ns}/imu/data</topic>
+        <gz_frame_id>${prefix}imu_link</gz_frame_id>
+        <imu>
+          <angular_velocity>
+            <x><noise type="gaussian"><mean>0.0</mean><stddev>0.002</stddev></noise></x>
+            <y><noise type="gaussian"><mean>0.0</mean><stddev>0.002</stddev></noise></y>
+            <z><noise type="gaussian"><mean>0.0</mean><stddev>0.002</stddev></noise></z>
+          </angular_velocity>
+          <linear_acceleration>
+            <x><noise type="gaussian"><mean>0.0</mean><stddev>0.02</stddev></noise></x>
+            <y><noise type="gaussian"><mean>0.0</mean><stddev>0.02</stddev></noise></y>
+            <z><noise type="gaussian"><mean>0.0</mean><stddev>0.02</stddev></noise></z>
+          </linear_acceleration>
+        </imu>
+      </sensor>
+    </gazebo>
+  </xacro:if>
+
+</robot>

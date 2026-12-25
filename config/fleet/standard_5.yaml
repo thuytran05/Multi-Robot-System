@@ -1,0 +1,39 @@
+# Standard Production Profile: 5 Robots (Default)
+profile_name: standard_5
+fleet_name: warehouse_amr_fleet
+robot_model: diff_drive_amr
+lidar_samples: 180
+lidar_rate_hz: 8.0
+imu_rate_hz: 40.0
+nav2_controller_hz: 8.0
+battery:
+  low_threshold_pct: 25.0
+  critical_threshold_pct: 12.0
+  full_threshold_pct: 95.0
+  discharge_multiplier: 1.0
+robots:
+  - id: robot_01
+    profile: diff_drive
+    spawn: { x: 4.5, y: 1.0, yaw: 1.5708 }
+    charger: CHARGER_1
+    initial_battery_pct: 100.0
+  - id: robot_02
+    profile: diff_drive
+    spawn: { x: 6.5, y: 1.0, yaw: 1.5708 }
+    charger: CHARGER_2
+    initial_battery_pct: 92.0
+  - id: robot_03
+    profile: diff_drive
+    spawn: { x: 10.5, y: 1.0, yaw: 1.5708 }
+    charger: CHARGER_3
+    initial_battery_pct: 85.0
+  - id: robot_04
+    profile: diff_drive
+    spawn: { x: 12.5, y: 1.0, yaw: 1.5708 }
+    charger: CHARGER_4
+    initial_battery_pct: 78.0
+  - id: robot_05
+    profile: diff_drive
+    spawn: { x: 15.5, y: 1.0, yaw: 1.5708 }
+    charger: CHARGER_1
+    initial_battery_pct: 96.0

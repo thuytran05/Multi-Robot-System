@@ -1,0 +1,8 @@
+std_msgs/Header header
+string active_reservations_json
+string active_conflicts_json
+string blocked_zones_json
+string mutex_owners_json
+int32 deadlock_count
+int32 collision_count
+int32 active_conflict_count

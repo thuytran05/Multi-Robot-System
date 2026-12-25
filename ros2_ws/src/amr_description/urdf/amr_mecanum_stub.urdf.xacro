@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<!--
+  Future Extensibility Stub: Mecanum Drive Profile
+  Demonstrates how non-diff-drive robot profiles plug into amr_description without
+  modifying core fleet, navigation, or task logic. Not required in Phases 0-7.
+-->
+<robot name="warehouse_amr_mecanum_stub" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="robot_name" default="robot_mecanum_01"/>
+  <link name="$(arg robot_name)/base_footprint"/>
+  <link name="$(arg robot_name)/base_link"/>
+  <joint name="$(arg robot_name)/base_joint" type="fixed">
+    <parent link="$(arg robot_name)/base_footprint"/>
+    <child link="$(arg robot_name)/base_link"/>
+    <origin xyz="0 0 0.1" rpy="0 0 0"/>
+  </joint>
+</robot>

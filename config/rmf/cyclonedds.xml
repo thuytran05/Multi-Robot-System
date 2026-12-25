@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!--
+  CycloneDDS Multi-Robot Configuration for warehouse_amr_system
+  Uses ParticipantIndex=none (ephemeral OS unicast ports) to bypass the default
+  RTPS 120-participant-per-domain cap when launching 5-20 full Nav2 + Open-RMF stacks.
+-->
+<CycloneDDS xmlns="https://cdds.io/config" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Domain id="any">
+    <Discovery>
+      <ParticipantIndex>none</ParticipantIndex>
+      <MaxAutoParticipantIndex>512</MaxAutoParticipantIndex>
+    </Discovery>
+    <General>
+      <AllowMulticast>spdp</AllowMulticast>
+    </General>
+  </Domain>
+</CycloneDDS>

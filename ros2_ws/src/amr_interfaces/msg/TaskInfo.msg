@@ -1,0 +1,14 @@
+string task_id
+string parcel_id
+string pickup_station
+string dropoff_station
+int32 priority
+string status
+string assigned_robot
+float64 progress
+float64 created_time
+float64 started_time
+float64 completed_time
+float64 estimated_duration
+string source
+string error_message

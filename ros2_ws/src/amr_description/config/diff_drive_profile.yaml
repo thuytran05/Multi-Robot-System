@@ -1,0 +1,46 @@
+# ==============================================================================
+# Differential Drive AMR Hardware / Simulation Parameter Profile
+# CONFIRMED_SPEC values are marked explicitly; all others are SIMULATION_ASSUMPTION.
+# ==============================================================================
+profile_name: diff_drive
+kinematics: differential_drive
+
+# CONFIRMED_SPEC (User hardware specification)
+wheel_diameter: 0.087          # CONFIRMED_SPEC (meters)
+wheel_radius: 0.0435           # CONFIRMED_SPEC (= wheel_diameter / 2)
+
+# SIMULATION_ASSUMPTION (Must be physically measured before Phase 8 real hardware)
+wheel_separation: 0.32         # SIMULATION_ASSUMPTION (meters)
+wheel_width: 0.032             # SIMULATION_ASSUMPTION (meters)
+wheel_mass: 0.25               # SIMULATION_ASSUMPTION (kg per wheel)
+
+base_length: 0.42              # SIMULATION_ASSUMPTION (meters)
+base_width: 0.36               # SIMULATION_ASSUMPTION (meters)
+base_height: 0.14              # SIMULATION_ASSUMPTION (meters)
+base_mass: 7.50                # SIMULATION_ASSUMPTION (kg)
+ground_clearance: 0.035        # SIMULATION_ASSUMPTION (meters)
+
+caster_radius: 0.020           # SIMULATION_ASSUMPTION (meters)
+caster_mass: 0.10              # SIMULATION_ASSUMPTION (kg)
+caster_offset_x: 0.16          # SIMULATION_ASSUMPTION (meters)
+
+lidar_offset_x: 0.10           # SIMULATION_ASSUMPTION (meters)
+lidar_offset_z: 0.19           # SIMULATION_ASSUMPTION (meters)
+lidar_range_min: 0.14          # SIMULATION_ASSUMPTION (meters)
+lidar_range_max: 10.0          # SIMULATION_ASSUMPTION (meters)
+lidar_noise_stddev: 0.015      # SIMULATION_ASSUMPTION (meters)
+
+imu_offset_x: 0.0              # SIMULATION_ASSUMPTION (meters)
+imu_offset_z: 0.09             # SIMULATION_ASSUMPTION (meters)
+
+max_linear_vel: 0.80           # SIMULATION_ASSUMPTION (m/s)
+nominal_linear_vel: 0.60       # SIMULATION_ASSUMPTION (m/s)
+max_angular_vel: 1.50          # SIMULATION_ASSUMPTION (rad/s)
+max_linear_accel: 0.60         # SIMULATION_ASSUMPTION (m/s^2)
+max_braking_decel: 1.00        # SIMULATION_ASSUMPTION (m/s^2)
+
+battery_nominal_voltage: 24.0  # SIMULATION_ASSUMPTION (V)
+battery_capacity_ah: 10.0      # SIMULATION_ASSUMPTION (Ah)
+battery_idle_watts: 18.0       # SIMULATION_ASSUMPTION (W)
+battery_drive_watts: 45.0      # SIMULATION_ASSUMPTION (W)
+battery_charge_watts: 120.0    # SIMULATION_ASSUMPTION (W)
