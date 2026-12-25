@@ -705,20 +705,25 @@ class FleetAdapterNode(Node):
         if open_slots <= 0:
             return
 
-        # Station capacity=1 guard on BOTH pickup AND dropoff bays
+        # Station capacity=1 guard on BOTH pickup AND dropoff bays (active tasks + physically occupied bays!)
+        physically_occupied_stations = {
+            m.current_wp
+            for m in self.missions.values()
+            if m.current_wp in self.inbound_stations or m.current_wp in self.sorting_stations
+        }
         busy_pickups = {
             t.pickup_station
             for t in self.task_engine.tasks.values()
             if t.source != "charging"
             and t.status in ("DISPATCHED", "ASSIGNED", "PICKING_UP")
             and t.phase in ("TO_PICKUP", "PICKING_UP")
-        }
+        } | (physically_occupied_stations & set(self.inbound_stations))
         busy_dropoffs = {
             t.dropoff_station
             for t in self.task_engine.tasks.values()
             if t.source != "charging"
             and t.status in ("DISPATCHED", "ASSIGNED", "PICKING_UP", "IN_TRANSIT", "DROPPING_OFF")
-        }
+        } | (physically_occupied_stations & set(self.sorting_stations))
 
         for task in self.task_engine.pending_tasks_sorted():
             if open_slots <= 0:
@@ -1045,6 +1050,28 @@ class FleetAdapterNode(Node):
                                 robot_id=rid,
                                 task_id=wms_tid,
                             )
+                            # Auto-vacate dead-end sorting bay to a free waiting bay so next robot never blocks at mouth
+                            if m.easy_handle is not None and self.waiting_stations:
+                                occupied_waits = {
+                                    om.current_wp for om in self.missions.values() if om.current_wp in self.waiting_stations
+                                } | {
+                                    om.target_wp for om in self.missions.values() if om.target_wp in self.waiting_stations
+                                }
+                                free_waits = [w for w in self.waiting_stations if w not in occupied_waits]
+                                vacate_wp = free_waits[0] if free_waits else self.waiting_stations[0]
+                                m.target_wp = vacate_wp
+                                try:
+                                    m.easy_handle.more().submit_direct_request(
+                                        {
+                                            "category": "go_to_place",
+                                            "description": vacate_wp,
+                                            "unix_millis_earliest_start_time": 0,
+                                        },
+                                        f"vacate-{rid}-{int(time.time()*1000)}",
+                                        lambda _r: None,
+                                    )
+                                except Exception:
+                                    pass
 
                 elif cat == "charge":
                     charger = str(desc.get("charger", m.assigned_charger))
@@ -1531,7 +1558,8 @@ def main(args=None) -> None:
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == "__main__":

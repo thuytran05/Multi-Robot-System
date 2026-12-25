@@ -76,6 +76,18 @@ def main() -> None:
             p.kill()
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             pass
+    # Remove stale Open-RMF schedule persistence file so subsequent profiles start clean
+    for pth in (
+        "/workspace/.rmf_schedule_node.yaml",
+        "/home/amr/.rmf_schedule_node.yaml",
+        "/home/amr/.ros/.rmf_schedule_node.yaml",
+        "/root/.ros/.rmf_schedule_node.yaml",
+    ):
+        try:
+            if os.path.exists(pth):
+                os.remove(pth)
+        except OSError:
+            pass
     time.sleep(0.5)
 
 
