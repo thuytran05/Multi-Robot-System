@@ -1,0 +1,318 @@
+# Hướng dẫn Cài đặt và Vận hành — `warehouse_amr_system`
+
+Tài liệu này là hướng dẫn cài đặt hoàn chỉnh theo dạng **copy-paste từng lệnh** dành cho người dùng mới chưa từng chạy dự án. Toàn bộ hệ thống chạy cô lập hoàn toàn trong Docker (`COMPOSE_PROJECT_NAME=warehouse_amr_system`), không ghi đè cấu hình ROS trên máy host và không ảnh hưởng tới các dự án Docker khác đang chạy cùng máy.
+
+---
+
+## 1. Yêu cầu hệ điều hành
+
+- **Khuyến nghị:** Ubuntu 22.04 LTS hoặc Ubuntu 24.04 LTS (64-bit, x86_64).
+- **Bên trong container:** Tự động dùng chuẩn **Ubuntu 24.04 + ROS 2 Jazzy + Gazebo Harmonic + Nav2 + Open-RMF** (không cần cài ROS 2 hay Gazebo lên máy host).
+
+## 2. Yêu cầu CPU, RAM, GPU và Disk
+
+| Thành phần | Tối thiểu (1–5 robot headless) | Khuyến nghị (5–10 robot Gazebo / Dashboard) |
+| --- | --- | --- |
+| **CPU** | 4 cores / 8 threads | 8 cores / 16 threads (ví dụ Intel i7-11850H) |
+| **RAM** | 16 GB | 32 GB (5 robot Gazebo dùng ~7.5 GB) |
+| **GPU** | Không bắt buộc ở headless mode | NVIDIA GPU >= 4 GB VRAM + NVIDIA Container Toolkit (nếu mở Gazebo GUI) |
+| **Ổ cứng trống** | >= 20 GB | >= 30 GB SSD |
+
+Kiểm tra nhanh tài nguyên máy ở chế độ read-only:
+```bash
+lscpu | grep -E 'Model name|CPU\(s\):' && free -h && df -h /
+```
+
+## 3. Cài đặt Git
+
+```bash
+sudo apt-get update
+sudo apt-get install -y git make curl
+git --version
+```
+
+## 4. Cài đặt Docker Engine
+
+Nếu máy chưa có Docker Engine (Ubuntu):
+```bash
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl gnupg
+sudo install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+sudo chmod a+r /etc/apt/keyrings/docker.gpg
+
+echo \
+  "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu \
+  $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | \
+  sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+
+sudo apt-get update
+sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+docker --version
+```
+
+## 5. Cài đặt Docker Compose
+
+Plugin `docker compose` (v2) đã được cài ở bước 4. Xác nhận phiên bản (`>= 2.20`):
+```bash
+docker compose version
+```
+
+## 6. Cấu hình quyền Docker an toàn
+
+Cho phép tài khoản hiện tại chạy Docker mà không cần `sudo` (không thay đổi Docker daemon config của hệ thống):
+```bash
+sudo usermod -aG docker "$USER"
+newgrp docker
+docker ps
+```
+
+## 7. Clone repository
+
+```bash
+git clone https://github.com/thuytran05/Multi-Robot-System.git
+cd Multi-Robot-System
+```
+
+## 8. Checkout release hoặc commit phù hợp
+
+Kiểm tra nhánh chính và commit mới nhất (hoặc tag release nếu có):
+```bash
+git fetch --all --tags
+git checkout main
+git log -n 5 --oneline
+```
+
+## 9. Khởi tạo environment configuration
+
+Tạo file `.env` từ mẫu chuẩn (mặc định cô lập `AMR_ROS_DOMAIN_ID=77`, cổng Backend `18080`, Dashboard `15173`):
+```bash
+make init
+```
+
+Kiểm tra không có xung đột cổng và xem trạng thái host ở chế độ read-only:
+```bash
+make check-env
+```
+
+*(Nếu cổng `18080` hoặc `15173` đã bị ứng dụng khác sử dụng, mở `.env` và đổi `BACKEND_PORT` / `FRONTEND_PORT`.)*
+
+## 10. Build Docker images
+
+Lệnh một bước xây dựng cả image ROS 2 Jazzy + Gazebo Harmonic + Nav2 + Open-RMF và image Frontend Dashboard:
+```bash
+make build
+```
+
+*(Lần build đầu tiên tải khoảng ~2 GB gói ROS 2 Jazzy & Open-RMF, mất khoảng 5–10 phút tùy tốc độ mạng.)*
+
+## 11. Build ROS workspace
+
+Khởi động container nền và biên dịch toàn bộ 10 ROS 2 package trong volume riêng `warehouse_amr_ros_install`:
+```bash
+make up
+make build-ros
+docker compose --env-file .env -f docker/compose.yaml restart amr_backend
+```
+
+## 12. Start system
+
+Khởi động toàn bộ stack Docker (`warehouse_amr_ros`, `warehouse_amr_backend`, `warehouse_amr_frontend`):
+```bash
+make up
+```
+
+Xác nhận backend và frontend đã sẵn sàng:
+```bash
+curl -s http://127.0.0.1:18080/api/health
+```
+
+## 13. Start Gazebo
+
+Gazebo Harmonic được khởi chạy tự động cùng bản đồ kho `20 m × 15 m` và stack định vị/điều hướng khi chạy:
+```bash
+make start-sim FLEET_PROFILE=standard_5 SIM_ENGINE=gazebo SIM_HEADLESS=true
+```
+
+Nếu muốn bật giao diện đồ họa Gazebo GUI (khi máy có màn hình X11/NVIDIA):
+```bash
+xhost +local:docker
+make up-gui
+make start-sim FLEET_PROFILE=dev_1 SIM_ENGINE=gazebo SIM_HEADLESS=false
+```
+
+## 14. Start Open-RMF
+
+Các node lõi Open-RMF (`rmf_traffic_schedule`, `rmf_traffic_blockade`, `rmf_task_dispatcher`) và `amr_fleet_adapter` được tự động khởi chạy đồng bộ cùng `warehouse_system.launch.py`. Kiểm tra trạng thái đội xe Open-RMF `/fleet_states`:
+```bash
+docker compose --env-file .env -f docker/compose.yaml exec -T amr_ros bash -c \
+  "source /opt/ros/jazzy/setup.bash && ros2 topic echo /fleet_states --once"
+```
+
+## 15. Start dashboard
+
+Dịch vụ `amr_backend` (FastAPI + WebSocket) và `amr_frontend` (React/TypeScript + Nginx reverse proxy) tự động chạy khi thực thi `make up`. Kiểm tra trạng thái 3 container thuộc riêng dự án:
+```bash
+docker compose --env-file .env -f docker/compose.yaml ps
+```
+
+## 16. Truy cập dashboard
+
+Mở trình duyệt web trên máy host tại địa chỉ nội bộ:
+- **Commercial AMR Control Center (Dashboard):** `http://127.0.0.1:15173`
+- **Backend REST API Swagger Docs:** `http://127.0.0.1:18080/docs`
+- **Live WebSocket Telemetry:** `ws://127.0.0.1:15173/ws`
+
+## 17. Chạy demo 1 robot
+
+Khởi chạy profile phát triển `dev_1` (1 robot Differential Drive trong Gazebo Harmonic + EKF + AMCL + Nav2 + Open-RMF + Dashboard):
+```bash
+make demo-1
+```
+
+Xác nhận cây TF chuẩn (1 publisher duy nhất mỗi transform):
+```bash
+make validate-tf FLEET_PROFILE=dev_1
+```
+
+## 18. Chạy demo 5 robot
+
+Khởi chạy profile tiêu chuẩn `standard_5` (5 robot `robot_01..robot_05` đồng thời trong Gazebo Harmonic + Open-RMF + Dashboard):
+```bash
+make demo-5
+```
+
+Đợi ~30 giây để 5 stack Nav2 + AMCL khởi tạo, sau đó xác nhận TF toàn đội:
+```bash
+make validate-tf FLEET_PROFILE=standard_5
+```
+
+## 19. Chạy scale test 10 robot
+
+- **Chế độ vật lý Gazebo Harmonic (đo tải thực tế laptop):**
+  ```bash
+  make scale-10 SIM_ENGINE=gazebo
+  ```
+- **Chế độ Lightweight Kinematic (stress test tầng Open-RMF/Traffic/Dashboard tách biệt khỏi Gazebo physics):**
+  ```bash
+  make scale-10 SIM_ENGINE=lightweight
+  ```
+
+## 20. Chạy scale test 20 robot
+
+Profile `stress_20` (20 robot `robot_01..robot_20` qua cấu hình YAML, chạy ở chế độ `lightweight` được tách biệt rõ khỏi Gazebo physics):
+```bash
+make scale-20 SIM_ENGINE=lightweight
+```
+
+## 21. Chạy headless mode
+
+Headless mode được bật **mặc định** (`SIM_HEADLESS=true`) để tối ưu CPU/RAM và không mở cửa sổ GUI/RViz thừa:
+```bash
+make demo-5 SIM_HEADLESS=true
+```
+
+## 22. Tạo task thủ công
+
+- **Cách 1 (Trên Web Dashboard):** Mở trang **Task Management** -> chọn `Pickup Station` (`INBOUND_1..3`), `Sorting Destination` (`SORTING_A..D`), `Priority` (`1..4`) -> nhấn **Dispatch Task**.
+- **Cách 2 (Qua REST API / terminal):**
+  ```bash
+  curl -X POST http://127.0.0.1:15173/api/tasks \
+    -H "Content-Type: application/json" \
+    -d '{"pickup_station":"INBOUND_1","dropoff_station":"SORTING_A","priority":3,"parcel_id":"PKG-MANUAL-01"}'
+  ```
+
+## 23. Bật automatic task generation
+
+- **Cách 1 (Trên Web Dashboard):** Nhấn nút **Auto WMS: OFF -> ON** trên thanh trên cùng hoặc tùy chỉnh chu kỳ (`interval_sec`) và `seed` tại trang **Task Management**.
+- **Cách 2 (Qua REST API):**
+  ```bash
+  curl -X POST http://127.0.0.1:15173/api/tasks/auto \
+    -H "Content-Type: application/json" \
+    -d '{"enabled":true,"interval_sec":10.0,"seed":42}'
+  ```
+
+## 24. Chạy benchmark
+
+Đảm bảo mô phỏng đang chạy (ví dụ `make demo-5`), sau đó chạy script benchmark tái lập với seed cố định:
+```bash
+make benchmark TASK_SEED=42
+```
+
+Hoặc chỉ định profile và file xuất kết quả cụ thể:
+```bash
+docker compose --env-file .env -f docker/compose.yaml exec -T amr_ros bash -c \
+  "source /opt/ros/jazzy/setup.bash && source /workspace/ros2_ws/install/setup.bash && \
+   python3 /workspace/scripts/run_benchmark.py --profile standard_5 --engine gazebo --seed 42 --tasks 5 --duration 160 --output /workspace/benchmarks/custom_run.json"
+```
+
+## 25. Kiểm tra logs
+
+- Xem logs tổng hợp của các Docker container:
+  ```bash
+  make logs
+  ```
+- Xem log chi tiết quá trình launch ROS 2 / Gazebo / Nav2 / Open-RMF:
+  ```bash
+  tail -f benchmarks/logs/sim_launch.log
+  ```
+- Xem nhật ký sự kiện đội xe qua API hoặc trang **Event Logs** trên Dashboard:
+  ```bash
+  curl -s http://127.0.0.1:15173/api/logs?limit=20
+  ```
+
+## 26. Restart system
+
+Khởi động lại sạch các container thuộc dự án (không ảnh hưởng tới các dự án Docker khác):
+```bash
+make stop-sim
+make restart
+```
+
+## 27. Stop system
+
+Dừng tiến trình mô phỏng và dừng riêng các container của `warehouse_amr_system`:
+```bash
+make stop-sim
+make down
+```
+
+## 28. Troubleshooting
+
+Xem chi tiết tại [docs/TROUBLESHOOTING.md](./TROUBLESHOOTING.md). Một số kiểm tra nhanh phổ biến:
+- **Xung đột cổng `18080`/`15173`:** Sửa `BACKEND_PORT`/`FRONTEND_PORT` trong `.env` và chạy `make restart`.
+- **Dashboard báo `Simulation Offline`:** Chạy `make demo-5` và đợi ~30 giây.
+- **Lỗi thiếu `amr_interfaces`:** Chạy `make build-ros && docker compose --env-file .env -f docker/compose.yaml restart amr_backend`.
+- **Kiểm tra nhanh toàn bộ test tự động:**
+  ```bash
+  make test
+  ```
+
+## 29. Gỡ bỏ riêng tài nguyên thuộc project
+
+> **LƯU Ý AN TOÀN:** KHÔNG bao giờ dùng `docker system prune` hay `docker volume prune` nếu máy đang chạy các dự án Docker khác. Chỉ dùng lệnh bên dưới để xóa **duy nhất** container, network (`warehouse_amr_net`) và volume (`warehouse_amr_ros_*`) thuộc `warehouse_amr_system`:
+
+```bash
+make clean-project
+```
+
+*(Tùy chọn: nếu muốn xóa thêm riêng 2 Docker image của dự án này)*:
+```bash
+docker rmi warehouse_amr_system/ros2-jazzy:latest warehouse_amr_system/frontend:latest
+```
+
+## 30. Cập nhật phiên bản mới từ GitHub
+
+```bash
+cd Multi-Robot-System
+make stop-sim
+git pull --ff-only origin main
+make build
+make up
+make build-ros
+docker compose --env-file .env -f docker/compose.yaml restart amr_backend
+```
+
+---
+
+> **Phạm vi kiểm chứng tài liệu cài đặt:** Toàn bộ các lệnh `make init`, `make check-env`, `make build`, `make up`, `make build-ros`, `make demo-1`, `make demo-5`, `make scale-10`, `make scale-20`, `make validate-tf`, `make test`, `make benchmark`, `make restart`, `make down` và các endpoint REST/WebSocket đã được kiểm chứng trực tiếp trên máy phát triển ThinkPad P15 Gen 2 (Ubuntu 22.04.5 LTS, Docker 29.1.3, Compose 2.40.3) trong môi trường Docker sạch riêng của `warehouse_amr_system`. Chưa thực hiện kiểm chứng trên máy vật lý thứ hai độc lập.
