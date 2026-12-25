@@ -1,6 +1,6 @@
 # Báo cáo Kiểm thử & Benchmark Thực tế — `warehouse_amr_system`
 
-> **Nguyên tắc Evidence-Based Reporting:** Mọi trạng thái (`PASS`, `PARTIAL`, `FAIL`, `BLOCKED`) và mọi chỉ số đo trong báo cáo này đều được trích xuất trực tiếp từ kết quả chạy thực tế trên máy phát triển **ThinkPad P15 Gen 2** (Intel Core i7-11850H 8C/16T, 31 GiB RAM, NVIDIA RTX A3000 6 GiB, Ubuntu 22.04.5 LTS, Docker 29.1.3, Compose 2.40.3). **Không có số liệu giả lập hay ước lượng.**
+> **Nguyên tắc Evidence-Based Reporting (Cập nhật Phase 7.1 — Independent System Audit & Hardening):** Mọi trạng thái (`PASS`, `PARTIAL`, `FAIL`, `BLOCKED`) và mọi chỉ số đo trong báo cáo này đều được trích xuất trực tiếp từ kết quả chạy thực tế trên máy phát triển **ThinkPad P15 Gen 2** (Intel Core i7-11850H 8C/16T, 31 GiB RAM, NVIDIA RTX A3000 6 GiB, Ubuntu 22.04.5 LTS, Docker 29.1.3, Compose 2.40.3), trên commit đã gia cố **`ed1b444`** và bản vá hậu soak-test. **Không có số liệu giả lập hay ước lượng.**
 
 ## 1. Môi trường & Phiên bản Phần mềm đã Kiểm chứng
 
@@ -8,10 +8,10 @@
 - **RMW:** `rmw_cyclonedds_cpp 2.2.4` + `config/rmf/cyclonedds.xml` (`ParticipantIndex=none`)
 - **Simulator:** Gazebo Harmonic (`gz sim 8.16.0`, `ros-jazzy-ros-gz 1.0.25`)
 - **Navigation & Localization:** `ros-jazzy-navigation2 1.3.14`, `ros-jazzy-robot-localization 3.8.4`
-- **Open-RMF:** `ros-jazzy-rmf-fleet-adapter 2.7.3`, `ros-jazzy-rmf-fleet-adapter-python 2.7.3`, `ros-jazzy-rmf-traffic-ros2 2.7.3`, `ros-jazzy-rmf-task-ros2 2.7.3`, `ros-jazzy-rmf-battery 0.3.1`, `ros-jazzy-rmf-building-map-tools 1.9.4`
+- **Open-RMF (Native Active Integration):** `ros-jazzy-rmf-fleet-adapter 2.7.3` (`EasyFullControl` + `mutex_group_supervisor`), `ros-jazzy-rmf-fleet-adapter-python 2.7.3`, `ros-jazzy-rmf-traffic-ros2 2.7.3` (`rmf_traffic_schedule`, `rmf_traffic_blockade`), `ros-jazzy-rmf-task-ros2 2.7.3` (`rmf_task_dispatcher`), `ros-jazzy-rmf-battery 0.3.1`, `ros-jazzy-rmf-building-map-tools 1.9.4`
 - **Backend / Frontend:** FastAPI `0.115.6`, Uvicorn `0.34.0`, Pydantic `2.10.4`, React `18.3.1`, TypeScript `5.7.2`, Vite `6.0.3`
 - **Seed mặc định:** `TASK_SEED=42`
-- **Cô lập Host:** `airport_guide_backend` (`ROS_DOMAIN_ID=44`, port `8000`) và `airport_guide_frontend` (port `5173`) hoạt động liên tục không bị ảnh hưởng trong suốt quá trình kiểm thử.
+- **Cô lập Host:** `airport_guide_backend` (`ROS_DOMAIN_ID=44`, port `8000`) và `airport_guide_frontend` (port `5173`) hoạt động liên tục (`Up 4 hours`) không bị ảnh hưởng trong suốt các phiên benchmark, soak test 30 phút và clean checkout.
 
 ## 2. Kết quả Kiểm thử Tự động (Unit, Consistency, API & WebSocket)
 
@@ -19,60 +19,62 @@ Lệnh chạy: `make test` (`pytest -v tests/` bên trong `warehouse_amr_ros`):
 
 | Suite | Số test | Kết quả | Thời gian |
 | --- | --- | --- | --- |
-| `tests/test_warehouse_consistency.py` (map/SDF/nav-graph/4 profiles) | 3 | `PASS` | — |
-| `tests/test_traffic_and_tasks.py` (intersection, narrow-aisle mutex, deadlock, fault lock, seeded WMS, battery guard) | 4 | `PASS` | — |
+| `tests/test_warehouse_consistency.py` (`warehouse_sorting` 20×15m + `warehouse_large` 36×24m + 6 profiles) | 4 | `PASS` | — |
+| `tests/test_traffic_and_tasks.py` (intersection, narrow-aisle mutex, deadlock, progress/no-progress/livelock/collision thresholds, seeded WMS, battery guard, pause/resume `IN_TRANSIT`, payload cancel guard, starvation aging) | 5 | `PASS` | — |
 | `tests/test_backend_api.py` (toàn bộ REST endpoints + WebSocket `/ws`) | 2 | `PASS` | — |
-| **Tổng cộng** | **9 / 9** | **`PASS`** | **0.54 s** |
+| **Tổng cộng** | **11 / 11** | **`PASS`** | **0.64 s** |
 
-Frontend build & typecheck (`tsc --noEmit && vite build` trong `docker/frontend.Dockerfile`): **`PASS`**.
-ROS 2 workspace (`colcon build` toàn bộ 10 package): **`PASS` (`8.98 s`)**.
+- Frontend build & typecheck (`tsc --noEmit && vite build` trong `docker/frontend.Dockerfile`): **`PASS`**.
+- ROS 2 workspace (`colcon build --symlink-install` toàn bộ 10 package): **`PASS` (`1.92–2.09 s`)**.
 
-## 3. Kết quả 15 Kịch bản Bắt buộc (Mandatory Scenarios)
+## 3. Kết quả 15 Kịch bản Bắt buộc + 4 Kiểm chứng Phase 7.1
 
-| # | Kịch bản bắt buộc | Chế độ kiểm chứng | Trạng thái | Bằng chứng đo thực tế |
+| # | Kịch bản kiểm chứng | Chế độ kiểm chứng | Trạng thái | Bằng chứng đo thực tế (Sau Phase 7.1) |
 | --- | --- | --- | --- | --- |
-| 1 | Một robot tự định vị (AMCL+EKF, không dùng ground truth) và đến goal | Gazebo Harmonic (`dev_1`) | **`PASS`** | `validate_tf.py` PASS (3 publishers); `Nav2 status=4, final_dist=0.14m, elapsed=9.4s` |
+| 1 | Một robot tự định vị (AMCL+EKF, không dùng ground truth) và đến goal | Gazebo Harmonic (`dev_1`) | **`PASS`** | `validate_tf.py` PASS (3 pubs, cấm trùng); `Nav2 status=4, final_dist=0.14m, elapsed=9.3s`; AMCL RMSE `0.132 m` |
 | 2 | Năm robot khởi động đồng thời, không xung đột TF/namespace | Gazebo Harmonic (`standard_5`) | **`PASS`** | `TF VALIDATION PASS` cho `robot_01..05` (đúng 15 publishers, 0 trùng lặp) |
-| 3 | Năm robot nhận và thực hiện nhiệm vụ độc lập đồng thời | Gazebo Harmonic (`standard_5`) | **`PASS`** | `3/5` đơn hoàn thành trong cửa sổ 150s (`196.06m` quãng đường), `0` va chạm, `0` deadlock |
-| 4 | Hai robot đi qua cùng giao lộ | Unit + Gazebo 5 robot | **`PASS`** | `test_intersection_conflict_hold_and_release` PASS + `standard_5` Gazebo `0` va chạm |
-| 5 | Hai robot tiếp cận hành lang hẹp ngược chiều | Unit + Gazebo 5 robot | **`PASS`** | `test_narrow_aisle_head_on_mutex` PASS (mutex `narrow_aisle_south` chặn xe ngược chiều) |
-| 6 | Robot gặp vật cản tĩnh (`pallet_south_01` chưa có trên static map) | Gazebo Harmonic (`dev_1` & `standard_5`) | **`PASS`** | Robot tránh pallet bằng LiDAR local costmap và hoàn thành đơn `INBOUND_1 -> SORTING_A` (`68.3s`) |
-| 7 | Robot gặp vật cản động (`pedestrian_01` tuần tra hành lang rộng) | Gazebo Harmonic (`standard_5`) | **`PASS`** | Actor `pedestrian_01` di chuyển tuần hoàn trong `warehouse_sorting.sdf`; robot hoàn thành đơn với `0` va chạm |
-| 8 | Nhiều task được tạo tự động (WMS seeded) | Unit + Gazebo 5 robot | **`PASS`** | `test_deterministic_seeded_wms_and_battery_guard` PASS; `multi_5_e2e` sinh 23 đơn tự động |
-| 9 | Robot pin thấp tự động đi sạc (không tranh chấp trạm sạc) | Gazebo Harmonic (`dev_1`) | **`PASS`** | Set `20%` -> tự tạo `CHG-0002`, khóa độc quyền `CHARGER_2`, tự hành về trạm và vào `CHARGING` |
-| 10 | Robot hoàn thành sạc và trở lại đội xe sẵn sàng | Gazebo Harmonic (`dev_1`) | **`PASS`** | Đạt `96.51%` (>=95%) -> tự mở khóa trạm sạc và chuyển về `IDLE` |
-| 11 | Dashboard tạo task và nhận trạng thái thực từ hệ thống | Full Stack (`15173 -> 18080 -> ROS 2`) | **`PASS`** | `GET /api/health` (`ros_bridge_ready: true, simulation_live: true, robot_count: 5`); `POST /api/tasks` tạo `TASK-0001 (DASH-TEST-01)` thành công |
-| 12 | Stop Fleet hoạt động trong simulation | Gazebo (`dev_1` & `standard_5`) | **`PASS`** | `all_stopped=True, all_resumed=True` cho 1 robot và 5 robot (`|v| < 0.05 m/s`) |
-| 13 | Hệ thống restart theo đúng quy trình (`make restart`) | Full Stack | **`PASS`** | Clean recreate 3 container + `warehouse_amr_net`; `/api/health` trả `ok` sau 3s; container `airport_guide_*` giữ nguyên uptime |
-| 14 | Thay đổi số lượng robot thuần túy qua cấu hình YAML | `dev_1`, `standard_5`, `scale_10`, `stress_20` | **`PASS`** | Đổi `fleet_profile` giữa 1, 5, 10, 20 robot không sửa mã nguồn; `validate_tf.py` PASS cả 4 profile |
-| 15 | Scale test lên 10 và 20 robot trong giới hạn tài nguyên | Gazebo (10) & Lightweight (10, 20) | **`PARTIAL`** | 10 robot Gazebo PASS TF (`RTF=0.938`, `CPU=93.2%`, `RAM=11 GB`); 20 robot Lightweight PASS TF (`0` va chạm/`0` deadlock) nhưng tắc nghẽn sức chứa hành lang trong kho nhỏ `20m×15m` (xem mục 4) |
+| 3 | Năm robot nhận và thực hiện nhiệm vụ độc lập đồng thời qua Open-RMF | Gazebo Harmonic (`standard_5`) | **`PASS`** | `4/5` đơn hoàn thành trong `150s`, `0` GT collisions, `0` deadlocks, `5` RMF participants, `65` itineraries, `1/1` RMF negotiation |
+| 4 | Hai robot đi qua cùng giao lộ | Unit + Gazebo 5 robot + RMF | **`PASS`** | `test_intersection_conflict_hold_and_release` PASS + RMF space-time negotiation (`2/2` concluded in fair T2) |
+| 5 | Hai robot tiếp cận hành lang hẹp ngược chiều | Unit + RMF `mutex_group_supervisor` | **`PASS`** | `test_narrow_aisle_head_on_mutex` PASS + native RMF `mutex_group_supervisor` locking `narrow_aisle_{south,north}` |
+| 6 | Robot gặp vật cản tĩnh chưa map (`pallet_south_01`) | Gazebo Harmonic (`dev_1`, `standard_5`) | **`PASS`** | Tránh pallet bằng LiDAR local costmap; đơn `INBOUND_1 -> SORTING_A` hoàn thành (`68.2s`) |
+| 7 | Robot gặp vật cản động (`pedestrian_01`) | Gazebo Harmonic (`standard_5`) | **`PASS`** | Actor `pedestrian_01` tuần hoàn trong `warehouse_sorting.sdf`; `0` va chạm GT ở cả 2 trial chuẩn hóa |
+| 8 | Nhiều task tự động (WMS seeded) | Unit + Gazebo 5 robot | **`PASS`** | `23` đơn sinh tự động trong `multi_5_e2e` và `59` đơn trong soak 30 phút (`seed=42`) |
+| 9 | Robot pin thấp tự động đi sạc (độc quyền trạm sạc) | Gazebo Harmonic (`dev_1`, `standard_5`) | **`PASS`** | `dev_1`: `20% -> CHARGER -> CHARGING`; soak `standard_5`: `robot_03@CHG-0020` & regression `robot_03@CHG-0004` |
+| 10 | Robot hoàn thành sạc và trở lại đội xe sẵn sàng | Gazebo Harmonic (`dev_1`) | **`PASS`** | Đạt `96.51%` (`>=95%`) -> mở khóa trạm sạc và chuyển về `IDLE` |
+| 11 | Dashboard 9 trang tạo task và nhận dữ liệu thật từ hệ thống | Trình duyệt thật `127.0.0.1:15173` -> Gazebo 5 robot | **`PASS`** | Đủ 9/9 trang PASS, `0` lỗi JS console; tạo `UI-AUDIT-01` từ UI -> `robot_01` thực hiện qua `compose.dispatch-0` -> `COMPLETED` (`84.0s`, `payload_picked_up=true`, `payload_dropped_off=true`); WS reconnect PASS |
+| 12 | Stop Fleet & Resume Fleet hoạt động trong simulation | Gazebo (`dev_1`, `standard_5`) + UI | **`PASS`** | `all_stopped=True, all_resumed=True` cho 1 robot và 5 robot (sau vá grace window) + xác minh nút UI |
+| 13 | Clean checkout & restart theo đúng `docs/INSTALLATION.md` | Clean clone `/tmp/warehouse_amr_clean_audit` | **`PASS`** | `ROS_DOMAIN_ID=88`, ports `18180/15273`: `make check-env`, `up`, `build-ros`, `test` (`11/11`), `dev_1` TF `PASS`, `clean-project`; `airport_guide_*` nguyên vẹn |
+| 14 | Thay đổi số lượng robot & kích thước kho thuần túy qua YAML | `dev_1`, `standard_5`, `scale_10_large`, `stress_20_large` | **`PASS`** | Chuyển giữa `1/5/10/20` robot và kho `20×15m` / `36×24m` không sửa mã nguồn lõi |
+| 15 | Scale test lên 10 và 20 robot trong giới hạn tài nguyên | Gazebo (10) & Lightweight (10, 20) trong `warehouse_large` | **`PARTIAL`** | `scale_10_large` Gazebo PASS (`30` TF, `RTF=0.853`, CPU `92.6%`, `0` GT collisions, `min dist 1.466m`); `stress_20_large` Lightweight PASS (`21` TF, `20` RMF participants, `0` GT collisions, `min dist 1.498m`, `1.33 tasks/min`). 20 robot Gazebo vượt quá CPU 16 luồng của laptop |
+| A1 | Kiểm toán tích hợp Open-RMF thực tế | Live ROS 2 graph + task trace | **`PASS`** | Xem [docs/OPEN_RMF_INTEGRATION_AUDIT.md](./OPEN_RMF_INTEGRATION_AUDIT.md) |
+| A2 | Soak test Gazebo 5 robot liên tục 30 phút + vá & regression 6 phút | Gazebo Harmonic (`standard_5`) | **`PARTIAL -> PASS (reg)`** | 30 phút chạy ổn (`RTF=0.997`, `100%` availability, AMCL RMSE `0.0604m`, `18` đơn), phát hiện tắc miệng dock phút 23 -> đã vá -> regression 6 phút đạt `0` GT collisions, `0` near-miss (`min 0.941m`), `RTF=1.000`, RSS phẳng (`+2.2 MiB`). Xem [docs/LONG_DURATION_TEST_REPORT.md](./LONG_DURATION_TEST_REPORT.md) |
 
-## 4. Kết quả Benchmark Tái lập (`TASK_SEED=42`)
+## 4. Tóm tắt Kết quả Benchmark Công bằng (Version `7.1-fair`, Commit `ed1b444`)
 
-### 4.1. Tiêu chí Chấp nhận (Định nghĩa trước khi chạy)
-- **An toàn tuyệt đối:** `collision_count == 0`, `deadlock_count == 0`.
-- **`dev_1` & `standard_5` (Gazebo Harmonic):** `gazebo_rtf >= 0.70`, `RAM < 16 GiB`, `TF VALIDATION PASS`.
-- **`scale_10` & `stress_20`:** Đo trung thực giới hạn phần cứng trên ThinkPad P15 Gen 2, phân tách tuyệt đối giữa Gazebo Harmonic physics và Lightweight kinematic mode.
+Tất cả các phép đo dưới đây dùng **cùng điều kiện công bằng**: `seed = 42`, `warmup = 12.0 s`, `10` đơn giãn cách `6.0 s`, cửa sổ đo `180.0 s`, kiểm toán va chạm & sai số AMCL bằng `/robot_XX/ground_truth_pose` (chỉ phục vụ đánh giá). Chi tiết phương pháp xem [docs/BENCHMARK_METHODOLOGY.md](./BENCHMARK_METHODOLOGY.md) và [docs/SCALABILITY_REPORT.md](./SCALABILITY_REPORT.md).
 
-### 4.2. Bảng A — Gazebo Harmonic Physics Simulation (Động học + LiDAR + IMU + EKF + AMCL + Nav2 + Open-RMF)
+### 4.1. Bảng A — Gazebo Harmonic Physics Simulation
 
-| Profile | Số robot | File kết quả | TF Check | Đơn gửi / Xong (trong cửa sổ đo) | Avg Task Time (s) | Quãng đường (m) | Thời gian chờ (s) | Va chạm | Deadlock | Gazebo RTF | CPU TB (%) | RAM đỉnh (MiB) |
+| Profile (Trial) | Layout | Robot | File kết quả | TF Check | Done / In-Prog / Pend / Fail | Throughput (task/min) | Delta Dist (m) | GT Collisions / Near | GT Min Dist (m) | AMCL RMSE (m) | RMF Itins / Negs | RTF | CPU Avg (%) | RAM Peak (MiB) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `dev_1` (T1) | `20×15m` | 1 | `benchmarks/fair_dev_1_gazebo.json` | `PASS` (3) | `1 / 1 / 8 / 0` | `0.33` | `74.62` | **`0 / 0`** | N/A | `0.1323` | `6 / 0` | **`1.000`** | `8.0%` | `6267.3` |
+| `standard_5` (T1) | `20×15m` | 5 | `benchmarks/fair_standard_5_gazebo_t1.json` | `PASS` (15) | `4 / 3 / 3 / 0` | **`1.33`** | `209.89` | **`0 / 0`** | `0.993` | `0.1045` | `49 / 0` | **`1.000`** | `36.4%` | `7999.5` |
+| `standard_5` (T2) | `20×15m` | 5 | `benchmarks/fair_standard_5_gazebo_t2.json` | `PASS` (15) | `4 / 2 / 4 / 0` | **`1.33`** | `210.56` | **`0 / 0`** | `0.721` | `0.1014` | `52 / 2 (2 ok)` | **`1.000`** | `32.3%` | `8002.0` |
+| `scale_10_large` (T1) | `36×24m` | 10 | `benchmarks/fair_scale_10_large_gazebo.json` | `PASS` (30) | `1 / 6 / 3 / 0` | `0.33` | `276.19` | **`0 / 0`** | **`1.466`** | `0.1041` | `84 / 1 (1 ok)` | **`0.853`** | `92.6%` | `12188.0` |
+
+### 4.2. Bảng B — Lightweight Kinematic Simulation (Tách biệt khỏi Gazebo Physics)
+
+| Profile | Layout | Robot | File kết quả | TF Check | Done / In-Prog / Pend / Fail | Throughput (task/min) | Delta Dist (m) | GT Collisions / Near | GT Min Dist (m) | RMF Itins / Negs | CPU Avg (%) | RAM Peak (MiB) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `dev_1` | 1 | `benchmarks/bench_dev_1_gazebo.json` | `PASS` (3) | 2 / 1 (150 s) | 100.75 | 52.43 | 0.0 | **0** | **0** | **1.000** | **10.9%** | **6122.6** |
-| `standard_5` | 5 | `benchmarks/bench_standard_5_gazebo.json` | `PASS` (15) | 5 / 3 (180 s) | 116.75 | 196.06 | 84.89 | **0** | **0** | **1.000** | **32.1%** | **7670.1** |
-| `scale_10` | 10 | `benchmarks/bench_scale_10_gazebo.json` | `PASS` (30) | 6 / 1 (110 s) | 91.48 | 115.14 | 137.03 | **0** | **0** | **0.938** | **93.2%** | **11000.3** |
+| `scale_10` | `20×15m` | 10 | `benchmarks/fair_scale_10_compact_lightweight.json` | `PASS` (11) | `5 / 2 / 3 / 0` | `1.67` | `231.20` | `1 / 1` | `0.006` | `114 / 3` | `36.9%` | `6496.1` |
+| **`scale_10_large`** | **`36×24m`** | **10** | `benchmarks/fair_scale_10_large_lightweight.json` | **`PASS` (11)** | **`4 / 4 / 2 / 0`** | **`1.33`** | **`388.87`** | **`0 / 0`** | **`1.546`** | `88 / 0` | `41.4%` | `6280.6` |
+| `stress_20` | `20×15m` | 20 | `benchmarks/fair_stress_20_compact_lightweight.json` | `PASS` (21) | `0 / 4 / 6 / 0` | `0.00` | `37.01` | `6 / 10` | `0.000` | `93 / 6 (0 ok)` | `41.1%` | `8797.8` |
+| **`stress_20_large`** | **`36×24m`** | **20** | `benchmarks/fair_stress_20_large_lightweight.json` | **`PASS` (21)** | **`4 / 4 / 2 / 0`** | **`1.33`** | **`387.60`** | **`0 / 0`** | **`1.498`** | **`206 / 0`** | `36.7%` | `7027.1` |
 
-> **Phân tích giới hạn phần cứng Gazebo trên ThinkPad P15 Gen 2:**
-> - Ở **5 robot (`standard_5`)**, hệ thống chạy cực kỳ ổn định tại **`RTF = 1.000`** với chỉ **`32.1%` CPU** và **`7.5 GiB` RAM**.
-> - Ở **10 robot (`scale_10`)**, toàn bộ 10 stack Nav2 + AMCL + EKF + Gazebo vẫn khởi động và vượt qua `validate_tf.py` tại `RTF = 0.938`, nhưng **CPU đã chạm `93.2%`** (`11.0 GiB` RAM). Do đó **20 robot Gazebo physics đồng thời vượt quá năng lực 16 luồng CPU của máy này** (không chạy `stress_20` bằng Gazebo để tránh làm đơ máy host).
-
-### 4.3. Bảng B — Lightweight Kinematic Simulation (Tách biệt khỏi Gazebo Physics — Dùng để Stress Test tầng Đội xe/RMF/TF)
-
-| Profile | Số robot | File kết quả | TF Check | Đơn gửi / Xong (110 s) | Throughput (task/min) | Quãng đường (m) | Thời gian chờ (s) | Va chạm | Deadlock | CPU TB (%) | RAM đỉnh (MiB) |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `scale_10` | 10 | `benchmarks/bench_scale_10_lightweight.json` | `PASS` (11) | 8 / 2 | 1.09 | 172.00 | 180.75 | **0** | **0** | **15.4%** | **6221.2** |
-| `stress_20` | 20 | `benchmarks/bench_stress_20_lightweight.json` | `PASS` (21) | 10 / 0 | 0.00 | 16.92 | 387.20 | **0** | **0** | **43.4%** | **6845.9** |
-
-> **Phân tích nút thắt `stress_20` (20 robot trong kho `20 m × 15 m`):**
-> - **Hạ tầng ROS 2 / CycloneDDS / TF / Open-RMF / Dashboard:** Vượt qua hoàn hảo cho 20 robot (`TF VALIDATION PASS`, `0` va chạm, `0` deadlock, CPU `43.4%`, RAM `6.7 GiB`).
-> - **Nút thắt mật độ hình học kho:** Trong diện tích `20 m × 15 m` với 27 nút hành lang, khi spawn 20 robot (10 robot nằm trực tiếp trên các nút trục chính), tỷ lệ lấp đầy nút > 70% khiến thời gian chờ nhường đường tăng cao (`387.2 s`) và các robot không hoàn thành trọn vòng giao hàng trong cửa sổ `110 s`. Để vận hành thông lượng cao với 20 robot, cần cấu hình layout kho lớn hơn (ví dụ `40 m × 30 m` trong `config/warehouse/warehouse_layout.yaml`) và bổ sung số trạm Inbound/Waiting — hoàn toàn không cần sửa mã nguồn lõi.
+## 5. Tài liệu Kiểm toán Phase 7.1 Liên quan
+- [docs/SYSTEM_AUDIT.md](./SYSTEM_AUDIT.md)
+- [docs/OPEN_RMF_INTEGRATION_AUDIT.md](./OPEN_RMF_INTEGRATION_AUDIT.md)
+- [docs/BENCHMARK_METHODOLOGY.md](./BENCHMARK_METHODOLOGY.md)
+- [docs/SCALABILITY_REPORT.md](./SCALABILITY_REPORT.md)
+- [docs/LONG_DURATION_TEST_REPORT.md](./LONG_DURATION_TEST_REPORT.md)
+- [docs/KNOWN_LIMITATIONS.md](./KNOWN_LIMITATIONS.md)

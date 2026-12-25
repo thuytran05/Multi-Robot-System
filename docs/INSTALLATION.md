@@ -95,7 +95,7 @@ Kiểm tra không có xung đột cổng và xem trạng thái host ở chế đ
 make check-env
 ```
 
-*(Nếu cổng `18080` hoặc `15173` đã bị ứng dụng khác sử dụng, mở `.env` và đổi `BACKEND_PORT` / `FRONTEND_PORT`.)*
+*(Nếu cổng `18080` hoặc `15173` đã bị ứng dụng khác sử dụng — hoặc khi chạy một bản clean checkout song song — hãy đổi `COMPOSE_PROJECT_NAME`, `AMR_RESOURCE_PREFIX`, `AMR_ROS_DOMAIN_ID`, `BACKEND_PORT`, `FRONTEND_PORT` trong `.env` để cô lập hoàn toàn container, network và volume.)*
 
 ## 10. Build Docker images
 
@@ -143,10 +143,10 @@ make start-sim FLEET_PROFILE=dev_1 SIM_ENGINE=gazebo SIM_HEADLESS=false
 
 ## 14. Start Open-RMF
 
-Các node lõi Open-RMF (`rmf_traffic_schedule`, `rmf_traffic_blockade`, `rmf_task_dispatcher`) và `amr_fleet_adapter` được tự động khởi chạy đồng bộ cùng `warehouse_system.launch.py`. Kiểm tra trạng thái đội xe Open-RMF `/fleet_states`:
+Các node lõi Open-RMF (`rmf_traffic_schedule`, `rmf_traffic_blockade`, `mutex_group_supervisor`, `rmf_task_dispatcher`) và `amr_fleet_adapter` (`EasyFullControl`) được tự động khởi chạy đồng bộ cùng `warehouse_system.launch.py`. Kiểm tra các robot đã đăng ký vào Open-RMF Traffic Schedule và trạng thái `/fleet_states`:
 ```bash
 docker compose --env-file .env -f docker/compose.yaml exec -T amr_ros bash -c \
-  "source /opt/ros/jazzy/setup.bash && ros2 topic echo /fleet_states --once"
+  "source /opt/ros/jazzy/setup.bash && ros2 topic echo /rmf_traffic/participants --qos-durability transient_local --qos-reliability reliable --once"
 ```
 
 ## 15. Start dashboard
@@ -189,20 +189,20 @@ make validate-tf FLEET_PROFILE=standard_5
 
 ## 19. Chạy scale test 10 robot
 
-- **Chế độ vật lý Gazebo Harmonic (đo tải thực tế laptop):**
+- **Chế độ vật lý Gazebo Harmonic trong kho lớn `36 m × 24 m` (khuyến nghị cho 10 robot):**
   ```bash
-  make scale-10 SIM_ENGINE=gazebo
+  make start-sim FLEET_PROFILE=scale_10_large SIM_ENGINE=gazebo SIM_HEADLESS=true
   ```
-- **Chế độ Lightweight Kinematic (stress test tầng Open-RMF/Traffic/Dashboard tách biệt khỏi Gazebo physics):**
+- **Chế độ Lightweight Kinematic trong kho lớn `36 m × 24 m` (tách biệt khỏi Gazebo physics):**
   ```bash
-  make scale-10 SIM_ENGINE=lightweight
+  make start-sim FLEET_PROFILE=scale_10_large SIM_ENGINE=lightweight SIM_HEADLESS=true
   ```
 
 ## 20. Chạy scale test 20 robot
 
-Profile `stress_20` (20 robot `robot_01..robot_20` qua cấu hình YAML, chạy ở chế độ `lightweight` được tách biệt rõ khỏi Gazebo physics):
+Profile `stress_20_large` (20 robot `robot_01..robot_20` trong kho lớn `36 m × 24 m` có đủ 20 ô đỗ/sạc ngoài trục chính, chạy ở chế độ `lightweight` tách biệt rõ khỏi Gazebo physics):
 ```bash
-make scale-20 SIM_ENGINE=lightweight
+make start-sim FLEET_PROFILE=stress_20_large SIM_ENGINE=lightweight SIM_HEADLESS=true
 ```
 
 ## 21. Chạy headless mode
@@ -239,11 +239,13 @@ make demo-5 SIM_HEADLESS=true
 make benchmark TASK_SEED=42
 ```
 
-Hoặc chỉ định profile và file xuất kết quả cụ thể:
+Hoặc chạy chuẩn hóa theo phương pháp công bằng Phase 7.1 (`seed=42`, `warmup=12s`, `10` đơn giãn cách `6s`, cửa sổ đo `180s`, có kiểm toán ground-truth):
 ```bash
 docker compose --env-file .env -f docker/compose.yaml exec -T amr_ros bash -c \
   "source /opt/ros/jazzy/setup.bash && source /workspace/ros2_ws/install/setup.bash && \
-   python3 /workspace/scripts/run_benchmark.py --profile standard_5 --engine gazebo --seed 42 --tasks 5 --duration 160 --output /workspace/benchmarks/custom_run.json"
+   python3 /workspace/scripts/run_benchmark.py --profile standard_5 --engine gazebo \
+   --seed 42 --trial 1 --tasks 10 --arrival-interval-s 6.0 --warmup-s 12.0 --duration 180.0 \
+   --output /workspace/benchmarks/custom_run.json"
 ```
 
 ## 25. Kiểm tra logs
@@ -315,4 +317,4 @@ docker compose --env-file .env -f docker/compose.yaml restart amr_backend
 
 ---
 
-> **Phạm vi kiểm chứng tài liệu cài đặt:** Toàn bộ các lệnh `make init`, `make check-env`, `make build`, `make up`, `make build-ros`, `make demo-1`, `make demo-5`, `make scale-10`, `make scale-20`, `make validate-tf`, `make test`, `make benchmark`, `make restart`, `make down` và các endpoint REST/WebSocket đã được kiểm chứng trực tiếp trên máy phát triển ThinkPad P15 Gen 2 (Ubuntu 22.04.5 LTS, Docker 29.1.3, Compose 2.40.3) trong môi trường Docker sạch riêng của `warehouse_amr_system`. Chưa thực hiện kiểm chứng trên máy vật lý thứ hai độc lập.
+> **Phạm vi kiểm chứng tài liệu cài đặt (Cập nhật Phase 7.1):** Toàn bộ chuỗi lệnh cài đặt đã được kiểm chứng thực tế bằng **clean `git clone` trong thư mục tạm cô lập** (`/tmp/warehouse_amr_clean_audit`, `COMPOSE_PROJECT_NAME=warehouse_amr_clean_audit`, `AMR_RESOURCE_PREFIX=warehouse_amr_clean_audit`, `AMR_ROS_DOMAIN_ID=88`, ports `18180`/`15273`) chạy song song trên ThinkPad P15 Gen 2 (Ubuntu 22.04.5 LTS, Docker 29.1.3, Compose 2.40.3): `make check-env`, `make up`, `make build-ros`, `make test` (`11 passed`), `make start-sim`, `make validate-tf` (`PASS`), `/api/health`, `make stop-sim`, và `make clean-project` đều PASS mà không đụng chạm các container đang chạy khác (`airport_guide_*`, `warehouse_amr_*`). **Chưa thực hiện kiểm chứng trên một máy vật lý thứ hai hoàn toàn trắng.**

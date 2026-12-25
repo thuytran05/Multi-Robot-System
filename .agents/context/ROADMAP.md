@@ -58,6 +58,15 @@
   - All required documentation verified against actual scripts/Makefile targets.
   - Clean Git history pushed to `thuytran05/Multi-Robot-System`.
 
+## Phase 7.1 — Independent System Audit & Hardening (`PASS`)
+- **Goal:** Independent forensic audit of Open-RMF integration, kinematics/localization/Nav2/safety, task lifecycle & payload integrity, fair benchmark methodology, scalable large warehouse (`36m × 24m`), 30-minute continuous Gazebo soak test, live 9-page browser dashboard audit, and clean-checkout installation verification.
+- **Outcomes Verified:**
+  - Replaced baseline "theater" Open-RMF check with full native `rmf_adapter.Adapter` + `EasyFullControl` + `rmf_traffic_schedule` + `rmf_traffic_blockade` + `mutex_group_supervisor` + `rmf_task_dispatcher` integration.
+  - Hardened safety & task integrity (default-on heartbeat disconnect watchdog, LiDAR slowdown/stop + stale scan guard, ROS sim-clock alignment, payload cancel/charge guards, `resume_fleet` grace window, dead-end dock physical occupancy guard + auto-vacate, progress/starvation/livelock monitors, strict duplicate-publisher TF validation, `scripts/stop_sim.py`).
+  - Engineered synchronized `warehouse_large` (`36m × 24m`) layout (`scale_10_large`, `stress_20_large`) -> `0` GT collisions for 10 & 20 robots without core code changes.
+  - Executed 8 standardized fair benchmarks (`seed=42`, `warmup=12s`, `10 tasks @ 6s`, `180s`, GT collision + AMCL RMSE auditing), 30-min Gazebo soak test + post-fix 6-min regression, 9-page live browser audit, and isolated clean-checkout verification.
+  - Published `docs/SYSTEM_AUDIT.md`, `OPEN_RMF_INTEGRATION_AUDIT.md`, `BENCHMARK_METHODOLOGY.md`, `SCALABILITY_REPORT.md`, `LONG_DURATION_TEST_REPORT.md`, `KNOWN_LIMITATIONS.md`.
+
 ## Phase 8 — Sim2Real Integration (`DEFERRED`)
 - Hardware templates, micro-ROS ESP32-S3, YDLIDAR, MPU6050, encoder calibration, and `docs/HARDWARE_MIGRATION.md` prepared; real hardware bringup deferred until physical robot is available.
 

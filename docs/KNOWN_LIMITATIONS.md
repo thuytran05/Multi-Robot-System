@@ -1,0 +1,37 @@
+# Giới hạn Hệ thống Đã Biết (Known Limitations) — `warehouse_amr_system`
+
+Tài liệu này liệt kê **trung thực và minh bạch** mọi giới hạn phần cứng, mô phỏng, kiến trúc, Open-RMF và phạm vi kiểm chứng còn tồn tại sau Phase 7.1.
+
+---
+
+## 1. Giới hạn Quy mô Gazebo Physics trên Phần cứng Laptop (ThinkPad P15 Gen 2)
+- **Hiện tượng:** Trên Intel Core i7-11850H (8C/16T) + 31 GiB RAM + RTX A3000 (headless rendering), 5 robot Gazebo (`standard_5`) đạt `RTF = 1.000` ở `~32–37%` CPU / `8.0 GiB` RAM, nhưng **10 robot Gazebo (`scale_10_large`) đã chạm `92.6%` CPU / `12.2 GiB` RAM (`RTF = 0.853`)**.
+- **Giới hạn:** Không thể chạy 20 robot Gazebo + Nav2 + AMCL + EKF + GPU LiDAR đồng thời trên máy 16 luồng mà vẫn giữ `RTF >= 0.70`. Các bài kiểm thử 20 robot (`stress_20_large`) được thực hiện bằng `SIM_ENGINE=lightweight` (tách biệt rõ ràng trong mọi báo cáo).
+- **Hướng xử lý tương lai:** Phân tán mô phỏng đa máy hoặc dùng server ≥32 core CPU + GPU rời khi cần chạy 20 robot full physics.
+
+## 2. Giới hạn Mật độ Hình học của Kho Mặc định `20 m × 15 m`
+- **Hiện tượng:** Kho mặc định `20 m × 15 m` (27 nút hành lang) tối ưu cho **1–5 robot**. Khi ép 10 hoặc 20 robot vào `20 m × 15 m` (`scale_10`, `stress_20`), tỷ lệ chiếm dụng nút lên tới 74% và có `1`–`6` va chạm ground-truth trong chế độ lightweight.
+- **Khuyến nghị bắt buộc:** Luôn dùng **`warehouse_large` (`36 m × 24 m`)** (`scale_10_large`, `stress_20_large`) cho đội xe 10–20 robot (đã chứng minh `0` va chạm GT, `min dist >= 1.466 m`).
+
+## 3. Khác biệt giữa `SIM_ENGINE=lightweight` và Gazebo Physics
+- `lightweight_fleet_sim.py` sử dụng động học Differential Drive lý tưởng (không trượt bánh, không va chạm vật lý thân xe, LaserScan phẳng 5 m không dò robot khác) và bộ điều khiển waypoint đơn giản thay vì Nav2 local costmap.
+- Do đó, `lightweight` **chỉ đại diện cho stress-test tầng Open-RMF / ROS 2 / TF / Backend / Dashboard**, không thay thế kiểm chứng tránh vật cản cục bộ bằng LiDAR + Nav2 trong Gazebo Harmonic.
+
+## 4. Phạm vi Kiểm thử Soak Test Dài hạn
+- Đợt soak test 30 phút đầu tiên (`standard_5` Gazebo, `interval=30s`) đã phát hiện lỗi tắc miệng dock cụt `SORTING_B` ở phút 23 (gây `8` va chạm GT và `674 MiB` RSS).
+- Sau khi sửa lỗi (khóa chiếm dụng vật lý + tự động rời dock cụt về `WAIT_*`), bài regression liên tục **6 phút** đạt `0` va chạm GT, `0` near-miss (`min dist = 0.941 m`), `RTF = 1.000`, RSS phẳng (`+2.2 MiB`), nhưng **chưa chạy lại trọn vẹn một chu kỳ 60 phút hậu vá**.
+- Ngoài ra, công suất bền vững của 5 robot trong kho `20 m × 15 m` là khoảng **`1.2–1.33 tasks/min`** (1 đơn mỗi `45–50 s`); tốc độ sinh đơn cao hơn (ví dụ `interval <= 30 s` -> `2.0 tasks/min`) sẽ khiến hàng đợi `pending_tasks` tăng dần theo lý thuyết hàng đợi ($M/M/c$ khi $\lambda > \mu$).
+
+## 5. Phạm vi Kiểm chứng Cài đặt Clean Checkout
+- Quy trình cài đặt trong `docs/INSTALLATION.md` đã được xác minh thực tế qua **clean `git clone` trong thư mục tạm cô lập** (`/tmp/warehouse_amr_clean_audit`, `COMPOSE_PROJECT_NAME=warehouse_amr_clean_audit`, `ROS_DOMAIN_ID=88`, ports `18180/15273`) song song với các dự án khác mà không phụ thuộc file cục bộ.
+- **Giới hạn:** Việc kiểm chứng này chạy trên cùng máy phát triển ThinkPad P15 Gen 2 (Ubuntu 22.04.5 LTS, Docker 29.1.3) với Docker image layer đã có sẵn cache; **chưa thực hiện kiểm chứng trên một máy vật lý thứ hai hoàn toàn trắng**.
+
+## 6. Tham số Phần cứng Giả định (`SIMULATION_ASSUMPTION`) & Hình học URDF
+- Duy nhất `wheel_diameter = 0.087 m` (`wheel_radius = 0.0435 m`) là `CONFIRMED_SPEC`. Toàn bộ các tham số khác (`wheel_separation = 0.32 m`, kích thước khung `0.42×0.36×0.14 m`, khối lượng `7.5 kg`, quán tính, `encoder_cpr`, model YDLIDAR cụ thể, công suất pin 24V/10Ah) đều là `SIMULATION_ASSUMPTION` cần đo đạc thực tế trước Phase 8.
+- Trong `amr_diff_drive.urdf.xacro`, hình hộp khung xe (`base_width=0.36 m`) có giao hình học nhẹ với 2 bánh chủ động (`wheel_separation=0.32 m`); Gazebo bỏ qua va chạm parent-child nên động học vẫn chính xác, cần thay bằng mesh CAD / hốc bánh thật khi sang Phase 8.
+- Cảnh báo log `XML Element[gz_frame_id] not defined in SDF` của Gazebo Harmonic `8.16.0` là đặc tính tương thích ngược vô hại (TF frame `robot_XX/laser_link` & `robot_XX/imu_link` hoạt động chính xác).
+
+## 7. An toàn Phần mềm vs E-Stop Phần cứng & Bảo mật
+- Các nút `Stop Robot` và `Stop Fleet` trên Dashboard và `/fleet/control` là **Software Stop** ở tầng ROS 2; tuyệt đối **không** thay thế mạch **Hardware E-Stop** chuẩn SIL/PL ngắt trực tiếp nguồn động lực motor khi triển khai robot thật ở Phase 8–9.
+- Backend FastAPI + WebSocket mặc định bind nội bộ `127.0.0.1:18080` / `127.0.0.1:15173` chưa bật xác thực JWT/RBAC và chưa bật SROS2/TLS (đã tài liệu hóa lộ trình SROS2/VLAN tại `docs/HARDWARE_MIGRATION.md` cho Phase 9).
+- Lưu trữ mặc định dùng `FileBackedMemoryStorage` (ring buffer giới hạn 500 event + file JSONL), chưa tích hợp cơ sở dữ liệu quan hệ SQLite/PostgreSQL cho truy vấn lịch sử nhiều tháng (interface `StorageBackend` đã sẵn sàng thay thế).

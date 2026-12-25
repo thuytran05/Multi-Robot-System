@@ -1,30 +1,20 @@
 # TEST_STATUS.md — warehouse_amr_system
 
-*Last Updated: 2026-12-25 — All statuses backed by actual executed tests and saved artifacts.*
+*Last Updated: 2026-12-25 — Phase 7.1 Independent System Audit & Hardening (commit `ed1b444` + post-soak fixes).*
 
 ## Automated Suites
 | Suite | Command | Result | Evidence |
 | --- | --- | --- | --- |
-| Unit, Consistency & Backend API/WS | `make test` (`pytest -v tests/`) | `PASS` | `9 passed in 0.54s` |
-| ROS 2 Workspace Build | `make build-ros` | `PASS` | `10 packages finished [8.98s]` |
+| Unit, Consistency & Backend API/WS | `make test` (`pytest -v tests/`) | `PASS` | `11 passed in 0.64s` (incl. `warehouse_large`, payload integrity, progress/livelock/starvation) |
+| ROS 2 Workspace Build | `make build-ros` | `PASS` | `10 packages finished [1.92–2.09s]` |
 | Frontend TypeScript + Vite Build | `docker compose build amr_frontend` | `PASS` | `tsc --noEmit && vite build` clean |
-| TF Consistency (`dev_1`, `standard_5`, `scale_10` Gazebo; `scale_10`, `stress_20` Light) | `scripts/validate_tf.py` | `PASS` | 100% single-owner TF across 1, 5, 10, 20 robots |
+| Strict Single-Owner TF Validation | `scripts/validate_tf.py` | `PASS` | `dev_1` (3), `standard_5` (15), `scale_10_large` Gazebo (30), `stress_20_large` Light (21) — duplicate publishers strictly rejected |
 
-## 15 Mandatory Scenarios Summary
-| # | Scenario | Status | Measured Evidence |
+## Phase 7.1 Audit & Hardening Verifications
+| Check | Scope | Result | Measured Evidence |
 | --- | --- | --- | --- |
-| 1 | Single robot localizes & reaches Nav2 goal | `PASS` | `dev_1` Gazebo: `Nav2 status=4, final_dist=0.14m, elapsed=9.4s` |
-| 2 | 5 robots launch simultaneously (no TF/NS conflicts) | `PASS` | `standard_5` Gazebo: `TF VALIDATION PASS` (15 publishers) |
-| 3 | 5 robots execute independent goals | `PASS` | `standard_5` Gazebo: `3/5` completed in 150-180s, `196.06m`, `0` collisions, `0` deadlocks |
-| 4 | 2 robots cross same intersection | `PASS` | Unit + `standard_5` Gazebo (`0` collisions) |
-| 5 | 2 robots approach narrow aisle head-on | `PASS` | `test_narrow_aisle_head_on_mutex` PASS + mutex locking active in Gazebo |
-| 6 | Robot encounters static obstacle | `PASS` | `pallet_south_01` (unmapped) bypassed via local costmap; `TASK-0001` completed (`68.3s`) |
-| 7 | Robot encounters dynamic obstacle | `PASS` | `pedestrian_01` active in `warehouse_sorting.sdf`; `0` collisions |
-| 8 | Automatic multi-task generation & allocation | `PASS` | Unit deterministic seed test + 23 auto tasks generated in `standard_5` Gazebo |
-| 9 | Low-battery robot routes to charger automatically | `PASS` | `robot_01` at `20%` -> auto-assigned `CHARGER_2`, entered `CHARGING` |
-| 10 | Robot completes charging & returns to fleet | `PASS` | `robot_01` reached `96.51%` -> auto-released charger & returned to `IDLE` |
-| 11 | Dashboard creates task & shows real telemetry | `PASS` | `http://127.0.0.1:15173/api/health` (`live=true, robots=5`) & `POST /api/tasks` created `DASH-TEST-01` |
-| 12 | Stop Fleet halts robots in simulation | `PASS` | Verified on 1 robot and 5 Gazebo robots (`all_stopped=True, all_resumed=True`) |
-| 13 | System restart follows clean procedure | `PASS` | `make restart` clean recovery in 3s; `airport_guide_*` unaffected |
-| 14 | Robot count changed purely via configuration | `PASS` | Verified 1, 5, 10, 20 robots purely via `fleet_profile` YAML |
-| 15 | Scale test 10 and 20 robots | `PARTIAL` | 10 Gazebo PASS TF (`RTF=0.938`, CPU `93.2%`); 20 Lightweight PASS TF (`0` collisions/`0` deadlocks), corridor saturation at 20 robots in `20m×15m` documented |
+| Open-RMF Native Integration | `dev_1`, `standard_5`, `scale_10_large`, `stress_20_large` | `PASS` | Real `/rmf_traffic/participants` (1/5/10/20), live `/rmf_traffic/itinerary_set`, real `rmf_task_dispatcher` bidding, `mutex_group_supervisor`, and concluded RMF traffic negotiations |
+| Fair Benchmarks (`seed=42`, `12s` warmup, `10` tasks @ `6s`, `180s`) | 4 Gazebo (`standard_5` x2 trials) + 4 Lightweight | `PASS` | `standard_5` T1/T2: `1.33` vs `1.33 tasks/min`, `0` GT collisions, AMCL RMSE `0.101–0.105m`, `RTF=1.000`; `scale_10_large` Gazebo: `0` GT collisions, `min 1.466m`, `RTF=0.853`; `stress_20_large` Light: `0` GT collisions, `min 1.498m`, `1.33 tasks/min` |
+| 30-Min Gazebo Soak + Post-Fix Regression | `standard_5` Gazebo (`1800s` + `360s` reg) | `PARTIAL -> PASS (reg)` | 30m soak: `RTF=0.997`, `100%` avail, AMCL RMSE `0.0604m`, `18` done, `robot_03` charged; minute-23 dock standoff fixed -> 6m reg: `0` GT collisions, `0` near-miss (`0.941m`), `RTF=1.000`, RSS `+2.2 MiB` |
+| 9-Page Browser Dashboard E2E | `http://127.0.0.1:15173` on live `standard_5` Gazebo | `PASS` | 9/9 pages PASS, `0` JS console errors, `UI-AUDIT-01` completed end-to-end in `84.0s`, Stop/Resume Fleet + WS reconnect PASS |
+| Clean-Checkout Installation Audit | `/tmp/warehouse_amr_clean_audit` (`ROS_DOMAIN_ID=88`, `18180/15273`) | `PASS` | `check-env`, `up`, `build-ros`, `11/11` pytest, `dev_1` TF PASS, `clean-project`; `airport_guide_*` & `warehouse_amr_*` untouched |

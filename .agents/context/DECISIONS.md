@@ -37,4 +37,13 @@
 ## ADR-007: Backend Architecture (FastAPI + Pluggable Storage)
 - **Status:** Accepted
 - **Context:** Dashboard needs low-latency live map telemetry, robot/task/traffic/charging/analytics views, and real command controls without requiring a separate database server in MVP.
-- **Decision:** Build a Python FastAPI + WebSocket backend inside a ROS 2 Jazzy container that subscribes directly to ROS 2 / Open-RMF topics and invokes ROS 2 services/topics, backed by an abstract `StorageBackend` interface (`FileBackedMemoryStorage` default, SQLite/PostgreSQL-ready).
+- **Consequences:** Low latency, zero external DB setup for MVP, clean upgrade path to PostgreSQL/TimescaleDB.
+
+## ADR-008: Phase 7.1 Open-RMF Single-Authority Unification & Scalable `warehouse_large` Layout
+- **Status:** Accepted
+- **Context:** Phase 7.1 independent audit revealed that commit `29b3955` launched Open-RMF nodes without registering any participants (`participants: []`) and relied on custom `TrafficCoordinator`/`TaskEngine` for routing and dispatch, creating architectural duplication; additionally, 20 robots in `20m × 15m` suffered 74% node saturation and ground-truth collisions.
+- **Decision:**
+  1. Make native Open-RMF (`rmf_adapter.Adapter` + `EasyFullControl` + `rmf_traffic_schedule` + `rmf_traffic_blockade` + `mutex_group_supervisor` + `rmf_task_dispatcher`) the single authoritative traffic/routing/dispatch engine, reducing `TrafficCoordinator` to a non-conflicting safety/progress/livelock auditor and `TaskEngine` to a WMS order book + physical station capacity & payload integrity gate.
+  2. Retain `20m × 15m` (`warehouse_sorting`) as default for 1–5 robots and introduce geometrically engineered `warehouse_large` (`36m × 24m`, 6 inbound, 8 sorting, 8 chargers, 12 waiting bays, 20 off-highway spawn bays) parameterized purely via config with zero core logic changes.
+  3. Parameterize `docker/compose.yaml` container/network/volume names with `${AMR_RESOURCE_PREFIX:-warehouse_amr}` to support parallel isolated clean-checkout testing.
+- **Consequences:** Real RMF schedule registration/itineraries/negotiations verified across 1–20 robots, `0` GT collisions in `scale_10_large` Gazebo and `stress_20_large` Lightweight, and clean-checkout isolation verified alongside running host stacks.
