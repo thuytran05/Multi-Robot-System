@@ -1,0 +1,243 @@
+warehouse_name: automated_sorting_warehouse_large
+dimensions:
+  width: 36.0
+  height: 24.0
+stations:
+  INBOUND_1:
+    type: inbound
+    x: 1.5
+    y: 4.5
+    yaw: 0.0
+    capacity: 1
+    nav_vertex: 0
+  INBOUND_2:
+    type: inbound
+    x: 1.5
+    y: 7.5
+    yaw: 0.0
+    capacity: 1
+    nav_vertex: 1
+  INBOUND_3:
+    type: inbound
+    x: 1.5
+    y: 10.5
+    yaw: 0.0
+    capacity: 1
+    nav_vertex: 2
+  INBOUND_4:
+    type: inbound
+    x: 1.5
+    y: 13.5
+    yaw: 0.0
+    capacity: 1
+    nav_vertex: 3
+  INBOUND_5:
+    type: inbound
+    x: 1.5
+    y: 16.5
+    yaw: 0.0
+    capacity: 1
+    nav_vertex: 4
+  INBOUND_6:
+    type: inbound
+    x: 1.5
+    y: 19.5
+    yaw: 0.0
+    capacity: 1
+    nav_vertex: 5
+  SORTING_A:
+    type: sorting
+    x: 34.5
+    y: 3.6
+    yaw: 3.14159
+    capacity: 1
+    nav_vertex: 6
+  SORTING_B:
+    type: sorting
+    x: 34.5
+    y: 6.0
+    yaw: 3.14159
+    capacity: 1
+    nav_vertex: 7
+  SORTING_C:
+    type: sorting
+    x: 34.5
+    y: 8.4
+    yaw: 3.14159
+    capacity: 1
+    nav_vertex: 8
+  SORTING_D:
+    type: sorting
+    x: 34.5
+    y: 10.8
+    yaw: 3.14159
+    capacity: 1
+    nav_vertex: 9
+  SORTING_E:
+    type: sorting
+    x: 34.5
+    y: 13.2
+    yaw: 3.14159
+    capacity: 1
+    nav_vertex: 10
+  SORTING_F:
+    type: sorting
+    x: 34.5
+    y: 15.6
+    yaw: 3.14159
+    capacity: 1
+    nav_vertex: 11
+  SORTING_G:
+    type: sorting
+    x: 34.5
+    y: 18.0
+    yaw: 3.14159
+    capacity: 1
+    nav_vertex: 12
+  SORTING_H:
+    type: sorting
+    x: 34.5
+    y: 20.4
+    yaw: 3.14159
+    capacity: 1
+    nav_vertex: 13
+  CHARGER_1:
+    type: charger
+    x: 5.5
+    y: 22.8
+    yaw: -1.5708
+    capacity: 1
+    nav_vertex: 14
+  CHARGER_2:
+    type: charger
+    x: 8.5
+    y: 22.8
+    yaw: -1.5708
+    capacity: 1
+    nav_vertex: 15
+  CHARGER_3:
+    type: charger
+    x: 12.5
+    y: 22.8
+    yaw: -1.5708
+    capacity: 1
+    nav_vertex: 16
+  CHARGER_4:
+    type: charger
+    x: 16.0
+    y: 22.8
+    yaw: -1.5708
+    capacity: 1
+    nav_vertex: 17
+  CHARGER_5:
+    type: charger
+    x: 20.0
+    y: 22.8
+    yaw: -1.5708
+    capacity: 1
+    nav_vertex: 18
+  CHARGER_6:
+    type: charger
+    x: 23.5
+    y: 22.8
+    yaw: -1.5708
+    capacity: 1
+    nav_vertex: 19
+  CHARGER_7:
+    type: charger
+    x: 27.5
+    y: 22.8
+    yaw: -1.5708
+    capacity: 1
+    nav_vertex: 20
+  CHARGER_8:
+    type: charger
+    x: 30.5
+    y: 22.8
+    yaw: -1.5708
+    capacity: 1
+    nav_vertex: 21
+  WAIT_1:
+    type: waiting
+    x: 5.0
+    y: 1.2
+    yaw: 1.5708
+    capacity: 1
+    nav_vertex: 22
+  WAIT_2:
+    type: waiting
+    x: 7.2
+    y: 1.2
+    yaw: 1.5708
+    capacity: 1
+    nav_vertex: 23
+  WAIT_3:
+    type: waiting
+    x: 9.2
+    y: 1.2
+    yaw: 1.5708
+    capacity: 1
+    nav_vertex: 24
+  WAIT_4:
+    type: waiting
+    x: 12.2
+    y: 1.2
+    yaw: 1.5708
+    capacity: 1
+    nav_vertex: 25
+  WAIT_5:
+    type: waiting
+    x: 14.4
+    y: 1.2
+    yaw: 1.5708
+    capacity: 1
+    nav_vertex: 26
+  WAIT_6:
+    type: waiting
+    x: 16.4
+    y: 1.2
+    yaw: 1.5708
+    capacity: 1
+    nav_vertex: 27
+  WAIT_7:
+    type: waiting
+    x: 19.6
+    y: 1.2
+    yaw: 1.5708
+    capacity: 1
+    nav_vertex: 28
+  WAIT_8:
+    type: waiting
+    x: 21.8
+    y: 1.2
+    yaw: 1.5708
+    capacity: 1
+    nav_vertex: 29
+  WAIT_9:
+    type: waiting
+    x: 23.8
+    y: 1.2
+    yaw: 1.5708
+    capacity: 1
+    nav_vertex: 30
+  WAIT_10:
+    type: waiting
+    x: 27.2
+    y: 1.2
+    yaw: 1.5708
+    capacity: 1
+    nav_vertex: 31
+  WAIT_11:
+    type: waiting
+    x: 29.4
+    y: 1.2
+    yaw: 1.5708
+    capacity: 1
+    nav_vertex: 32
+  WAIT_12:
+    type: waiting
+    x: 31.4
+    y: 1.2
+    yaw: 1.5708
+    capacity: 1
+    nav_vertex: 33

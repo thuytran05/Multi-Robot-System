@@ -1,16 +1,22 @@
 """
-Graph Routing, Space-Time Reservation, Narrow-Aisle Mutex, and Deadlock Recovery.
+Graph Routing, Traffic Safety Monitoring, Progress/Starvation/Livelock Detection,
+and Deadlock Recovery (`amr_fleet_adapter`).
 
-Works in tandem with Open-RMF Traffic Schedule (`rmf_traffic_schedule`) to provide:
-  - Shortest-path routing over `warehouse_layout.yaml` navigation graph (one-way & two-way lanes).
-  - Node & narrow-aisle mutex locking (prevents head-on & intersection collisions).
-  - Minimum safe following/proximity spacing enforcement.
-  - Wait-for cycle detection (deadlock detection) and safe priority-based rerouting/yielding.
-  - Persistent occupied-zone lock when a robot disconnects or faults (Safety Rule 11).
+In the unified Phase 7.1 Open-RMF architecture:
+  - Open-RMF (`rmf_traffic_schedule`, `rmf_traffic_blockade`, `EasyFullControl`)
+    owns multi-robot itinerary scheduling, mutex enforcement, and space-time negotiation.
+  - `TrafficCoordinator` provides:
+      1. Warehouse graph utilities & station/waypoint coordinate lookups.
+      2. Physical proximity collision (`< 0.50 m`) & near-miss (`< 0.65 m`) auditing.
+      3. Progress monitoring, no-progress timeout, livelock detection, and deadlock tracking
+         (never concluding "zero deadlocks" solely from a cycle counter!).
+      4. Persistent occupied-zone lock tracking for faulted/disconnected robots (Rule 11).
+      5. Standalone graph/mutex coordination APIs (tested independently in unit tests).
 """
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 import math
 from pathlib import Path
@@ -35,25 +41,45 @@ class WaypointInfo:
 class TrafficConflict:
     robot_a: str
     robot_b: str
-    conflict_type: str  # INTERSECTION | NARROW_AISLE | HEAD_ON | FOLLOWING | DEADLOCK
+    conflict_type: str  # INTERSECTION | NARROW_AISLE | HEAD_ON | FOLLOWING | DEADLOCK | NO_PROGRESS | LIVELOCK
     location: str
     resolved_by: str
 
 
-class TrafficCoordinator:
-    """Deterministic industrial traffic & route coordinator over warehouse navigation graph."""
+@dataclass
+class RobotProgressState:
+    last_progress_time: float = 0.0
+    last_progress_xy: tuple[float, float] = (0.0, 0.0)
+    stalled_reported: bool = False
+    recent_waypoints: deque[tuple[float, str]] = field(default_factory=lambda: deque(maxlen=12))
+    livelock_reported_at: float = -1e9
 
-    def __init__(self, layout_path: Path, safe_clearance_m: float = 0.72) -> None:
+
+class TrafficCoordinator:
+    """Traffic safety monitor, progress/livelock auditor, and graph coordinator."""
+
+    # Robot chassis is 0.42m x 0.36m (circumscribed radius 0.277m -> diameter 0.553m).
+    # Hard collision threshold = 0.50m center-to-center; near-miss warning = 0.65m.
+    COLLISION_DIST_M = 0.50
+    NEAR_MISS_DIST_M = 0.65
+
+    def __init__(
+        self,
+        layout_path: Path,
+        safe_clearance_m: float = 0.72,
+        no_progress_timeout_s: float = 28.0,
+    ) -> None:
         with layout_path.open("r", encoding="utf-8") as f:
             self.layout: dict[str, Any] = yaml.safe_load(f)
 
         self.safe_clearance_m = safe_clearance_m
+        self.no_progress_timeout_s = no_progress_timeout_s
         self.graph = nx.DiGraph()
         self.waypoints: dict[str, WaypointInfo] = {}
         self.edge_mutex: dict[tuple[str, str], str] = {}
         self.narrow_edges: set[tuple[str, str]] = set()
 
-        # Runtime lock state
+        # Runtime lock & monitoring state
         self.vertex_locks: dict[str, str] = {}          # wp_id -> robot_id
         self.mutex_owners: dict[str, str] = {}          # mutex_group -> robot_id
         self.blocked_zones: dict[str, str] = {}         # wp_id -> reason (fault/disconnect/manual)
@@ -61,7 +87,13 @@ class TrafficCoordinator:
         self.active_conflicts: list[TrafficConflict] = []
         self.deadlock_count: int = 0
         self.collision_count: int = 0
+        self.near_miss_count: int = 0
+        self.no_progress_count: int = 0
+        self.livelock_count: int = 0
+        self.min_inter_robot_dist_m: float = 999.0
         self._collision_pairs: set[tuple[str, str]] = set()
+        self._near_miss_pairs: set[tuple[str, str]] = set()
+        self._progress: dict[str, RobotProgressState] = {}
 
         self._build_graph()
 
@@ -97,7 +129,6 @@ class TrafficCoordinator:
             dist = math.hypot(wv.x - wu.x, wv.y - wu.y)
             is_narrow = bool(lane.get("narrow_aisle", False))
             mutex = lane.get("mutex_group", "")
-            # Slight cost bias against narrow aisle so robots prefer wide aisle unless shorter
             weight = dist * (1.25 if is_narrow else 1.0)
             self.graph.add_edge(u, v, distance=dist, weight=weight, narrow=is_narrow, mutex=mutex)
             if mutex:
@@ -157,8 +188,10 @@ class TrafficCoordinator:
             total += math.hypot(b.x - a.x, b.y - a.y)
         return total
 
-    def update_occupied_zones(self, robot_poses: dict[str, tuple[float, float]], faulted_robots: set[str]) -> None:
-        """Keep occupied vertices locked and preserve locks for faulted/disconnected robots."""
+    def update_occupied_zones(
+        self, robot_poses: dict[str, tuple[float, float]], faulted_robots: set[str]
+    ) -> None:
+        """Keep occupied zones updated, preserve faulted zones, and audit physical collisions."""
         self.blocked_zones.clear()
         for rid, (rx, ry) in robot_poses.items():
             near = self.nearest_waypoint(rx, ry)
@@ -166,20 +199,93 @@ class TrafficCoordinator:
                 self.blocked_zones[near] = f"Robot {rid} stopped/faulted - zone held"
                 self.vertex_locks[near] = rid
 
-        # Check physical proximity collisions (< 0.42 m center-to-center)
+        # Check physical proximity collisions (< 0.50m) & near-misses (< 0.65m)
         rids = sorted(robot_poses.keys())
         current_colliding: set[tuple[str, str]] = set()
+        current_near: set[tuple[str, str]] = set()
         for i in range(len(rids)):
             for j in range(i + 1, len(rids)):
                 ra, rb = rids[i], rids[j]
                 xa, ya = robot_poses[ra]
                 xb, yb = robot_poses[rb]
-                if math.hypot(xa - xb, ya - yb) < 0.42:
-                    pair = (ra, rb)
+                dist = math.hypot(xa - xb, ya - yb)
+                if dist < self.min_inter_robot_dist_m:
+                    self.min_inter_robot_dist_m = round(dist, 3)
+                pair = (ra, rb)
+                if dist < self.COLLISION_DIST_M:
                     current_colliding.add(pair)
                     if pair not in self._collision_pairs:
                         self.collision_count += 1
+                elif dist < self.NEAR_MISS_DIST_M:
+                    current_near.add(pair)
+                    if pair not in self._near_miss_pairs:
+                        self.near_miss_count += 1
         self._collision_pairs = current_colliding
+        self._near_miss_pairs = current_near
+
+    def monitor_progress(
+        self,
+        now_s: float,
+        active_robot_poses: dict[str, tuple[float, float]],
+        active_robot_waypoints: dict[str, str] | None = None,
+    ) -> tuple[list[str], list[str]]:
+        """
+        Independent progress & livelock monitor for active navigating robots.
+        Returns: (stalled_robots, livelocked_robots)
+        """
+        stalled: list[str] = []
+        livelocked: list[str] = []
+        active_wps = active_robot_waypoints or {}
+
+        # Reset progress state for robots no longer actively navigating
+        for rid in list(self._progress.keys()):
+            if rid not in active_robot_poses:
+                del self._progress[rid]
+
+        for rid, (rx, ry) in active_robot_poses.items():
+            ps = self._progress.get(rid)
+            if ps is None:
+                ps = RobotProgressState(
+                    last_progress_time=now_s,
+                    last_progress_xy=(rx, ry),
+                )
+                wp0 = active_wps.get(rid, "")
+                if wp0:
+                    ps.recent_waypoints.append((now_s, wp0))
+                self._progress[rid] = ps
+                continue
+
+            moved = math.hypot(rx - ps.last_progress_xy[0], ry - ps.last_progress_xy[1])
+            if moved >= 0.20:
+                ps.last_progress_time = now_s
+                ps.last_progress_xy = (rx, ry)
+                ps.stalled_reported = False
+            elif (now_s - ps.last_progress_time) >= self.no_progress_timeout_s:
+                if not ps.stalled_reported:
+                    ps.stalled_reported = True
+                    self.no_progress_count += 1
+                    stalled.append(rid)
+                    self._record_conflict(
+                        rid, "TRAFFIC", "NO_PROGRESS",
+                        active_wps.get(rid, self.nearest_waypoint(rx, ry)),
+                        f"{rid} made <0.20m progress for {self.no_progress_timeout_s:.0f}s -> replanning",
+                    )
+
+            # Livelock check: oscillating A -> B -> A -> B within 30s
+            wp = active_wps.get(rid, "")
+            if wp and (not ps.recent_waypoints or ps.recent_waypoints[-1][1] != wp):
+                ps.recent_waypoints.append((now_s, wp))
+                window = [w for ts, w in ps.recent_waypoints if now_s - ts <= 30.0]
+                if len(window) >= 6 and len(set(window[-6:])) <= 2 and (now_s - ps.livelock_reported_at) > 30.0:
+                    ps.livelock_reported_at = now_s
+                    self.livelock_count += 1
+                    livelocked.append(rid)
+                    self._record_conflict(
+                        rid, "TRAFFIC", "LIVELOCK", wp,
+                        f"{rid} oscillating on {sorted(set(window[-6:]))} -> replanning",
+                    )
+
+        return stalled, livelocked
 
     def request_step_clearance(
         self,
@@ -189,16 +295,11 @@ class TrafficCoordinator:
         robot_poses: dict[str, tuple[float, float]],
         robot_priorities: dict[str, int] | None = None,
     ) -> tuple[bool, str | None, str]:
-        """
-        Check if `robot_id` can safely advance from `curr_wp` -> `next_wp`.
-        Returns: (allowed, blocking_robot_id, conflict_type)
-        """
-        # 1. Blocked zone check (faulted/disconnected robot)
+        """Check if `robot_id` can safely advance from `curr_wp` -> `next_wp`."""
         if next_wp in self.blocked_zones and self.vertex_locks.get(next_wp) != robot_id:
             blocker = self.vertex_locks.get(next_wp, "BLOCKED_ZONE")
             return False, blocker, "BLOCKED_ZONE"
 
-        # 2. Narrow-aisle mutex group check (prevents head-on narrow-aisle conflicts)
         mutex = self.edge_mutex.get((curr_wp, next_wp), "")
         if mutex:
             owner = self.mutex_owners.get(mutex)
@@ -207,7 +308,6 @@ class TrafficCoordinator:
                 self._record_conflict(robot_id, owner, "NARROW_AISLE", mutex, f"{robot_id} yields to {owner}")
                 return False, owner, "NARROW_AISLE"
 
-        # 3. Target vertex reservation check (intersections & stations)
         v_owner = self.vertex_locks.get(next_wp)
         if v_owner is not None and v_owner != robot_id:
             ctype = "INTERSECTION" if self.waypoints[next_wp].is_intersection else "HEAD_ON"
@@ -215,7 +315,6 @@ class TrafficCoordinator:
             self._record_conflict(robot_id, v_owner, ctype, next_wp, f"{robot_id} holds before {next_wp}")
             return False, v_owner, ctype
 
-        # 4. Dynamic spatial proximity check around next_wp
         nx_pos = self.waypoints[next_wp]
         for other_id, (ox, oy) in robot_poses.items():
             if other_id == robot_id:
@@ -228,7 +327,6 @@ class TrafficCoordinator:
                 )
                 return False, other_id, "FOLLOWING"
 
-        # Grant reservation
         self.vertex_locks[next_wp] = robot_id
         if mutex:
             self.mutex_owners[mutex] = robot_id
@@ -265,7 +363,6 @@ class TrafficCoordinator:
                 if curr in chain:
                     cycle = chain[chain.index(curr):]
                     self.deadlock_count += 1
-                    # Deterministic tie-breaker: highest robot_id yields and replans around blocked node
                     victim = sorted(cycle)[-1]
                     if victim not in yield_robots:
                         yield_robots.append(victim)
@@ -282,9 +379,8 @@ class TrafficCoordinator:
     def _record_conflict(
         self, robot_a: str, robot_b: str, conflict_type: str, location: str, resolved_by: str
     ) -> None:
-        # Avoid duplicate consecutive entries
         for c in self.active_conflicts:
-            if c.robot_a == robot_a and c.robot_b == robot_b and c.location == location:
+            if c.robot_a == robot_a and c.robot_b == robot_b and c.location == location and c.conflict_type == conflict_type:
                 return
         self.active_conflicts.append(
             TrafficConflict(
@@ -295,11 +391,14 @@ class TrafficCoordinator:
                 resolved_by=resolved_by,
             )
         )
-        if len(self.active_conflicts) > 25:
-            self.active_conflicts = self.active_conflicts[-25:]
+        if len(self.active_conflicts) > 30:
+            self.active_conflicts = self.active_conflicts[-30:]
 
     def clear_stale_conflicts(self) -> None:
-        self.active_conflicts = [c for c in self.active_conflicts if c.robot_a in self.wait_for]
+        self.active_conflicts = [
+            c for c in self.active_conflicts
+            if c.robot_a in self.wait_for or c.conflict_type in ("NO_PROGRESS", "LIVELOCK", "RMF_NEGOTIATION")
+        ][-25:]
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -318,5 +417,9 @@ class TrafficCoordinator:
             ],
             "deadlock_count": self.deadlock_count,
             "collision_count": self.collision_count,
+            "near_miss_count": self.near_miss_count,
+            "no_progress_count": self.no_progress_count,
+            "livelock_count": self.livelock_count,
+            "min_inter_robot_dist_m": round(self.min_inter_robot_dist_m, 3) if self.min_inter_robot_dist_m < 900 else None,
             "active_conflict_count": len(self.active_conflicts),
         }

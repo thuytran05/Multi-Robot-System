@@ -112,6 +112,9 @@ def _launch_setup(context, *args, **kwargs):
             "initial_yaw": float(yaw),
             "initial_battery_pct": bat,
             "discharge_multiplier": discharge_mult,
+            "require_fleet_heartbeat": True,
+            "heartbeat_timeout_s": 6.0,
+            "heartbeat_startup_grace_s": 25.0,
         }],
     )
     actions.append(agent_node)

@@ -3,6 +3,7 @@ ROS 2 DDS Bridge for FastAPI Backend.
 
 Connects to live ROS 2 topics (`/fleet/state_json`) and `/fleet/control` service.
 Never fabricates telemetry when the robotics stack is offline.
+Dynamically synchronizes active warehouse layout and live simulation engine from ROS 2.
 """
 
 from __future__ import annotations
@@ -35,17 +36,31 @@ class FleetRosBridge:
         self._thread: threading.Thread | None = None
         self._stop_evt = threading.Event()
 
-        self.layout: dict[str, Any] = self._load_yaml(config_dir / "warehouse" / "warehouse_layout.yaml")
+        self._layout_name = "warehouse_sorting"
+        self.layout: dict[str, Any] = self._load_layout_by_name(self._layout_name)
         self.fleet_profiles: list[str] = sorted(
             p.stem for p in (config_dir / "fleet").glob("*.yaml")
         ) if (config_dir / "fleet").exists() else []
 
         self._live_state: dict[str, Any] = {
             "timestamp": 0.0,
+            "sim_time_s": 0.0,
             "fleet_name": "warehouse_amr_fleet",
             "profile_name": os.environ.get("FLEET_PROFILE", "standard_5"),
+            "sim_engine": os.environ.get("SIM_ENGINE", "gazebo"),
+            "warehouse_layout": "warehouse_sorting",
             "fleet_stopped": False,
             "rmf_adapter_active": False,
+            "rmf_metrics": {
+                "easy_full_control_active": False,
+                "participants_count": 0,
+                "participants": [],
+                "itinerary_updates": 0,
+                "negotiations_triggered": 0,
+                "negotiations_concluded": 0,
+                "bids_received": 0,
+                "tasks_dispatched": 0,
+            },
             "auto_tasks_enabled": False,
             "auto_interval_s": 12.0,
             "task_seed": 42,
@@ -55,9 +70,11 @@ class FleetRosBridge:
                 "total_tasks": 0,
                 "completed_tasks": 0,
                 "active_tasks": 0,
+                "paused_tasks": 0,
                 "pending_tasks": 0,
                 "failed_tasks": 0,
                 "cancelled_tasks": 0,
+                "starvation_count": 0,
                 "avg_completion_time_s": 0.0,
                 "success_rate_pct": 0.0,
             },
@@ -68,12 +85,25 @@ class FleetRosBridge:
                 "active_conflicts": [],
                 "deadlock_count": 0,
                 "collision_count": 0,
+                "near_miss_count": 0,
+                "no_progress_count": 0,
+                "livelock_count": 0,
+                "min_inter_robot_dist_m": None,
                 "active_conflict_count": 0,
             },
             "chargers": {},
             "events": [],
         }
         self._throughput_history: list[dict[str, Any]] = []
+
+    def _load_layout_by_name(self, name: str) -> dict[str, Any]:
+        if name == "warehouse_sorting":
+            path = self.config_dir / "warehouse" / "warehouse_layout.yaml"
+        else:
+            path = self.config_dir / "warehouse" / f"{name}_layout.yaml"
+        if not path.exists():
+            path = self.config_dir / "warehouse" / "warehouse_layout.yaml"
+        return self._load_yaml(path)
 
     @staticmethod
     def _load_yaml(path: Path) -> dict[str, Any]:
@@ -116,6 +146,10 @@ class FleetRosBridge:
                 with self._lock:
                     self._live_state = data
                     self._last_rx_wall = now_wall
+                    new_layout = str(data.get("warehouse_layout", "warehouse_sorting"))
+                    if new_layout != self._layout_name:
+                        self._layout_name = new_layout
+                        self.layout = self._load_layout_by_name(new_layout)
                     for ev in data.get("events", [])[-20:]:
                         self.storage.append_event(ev)
                     if not self._throughput_history or (
@@ -156,7 +190,8 @@ class FleetRosBridge:
             snap["ros_error"] = self._ros_error
             snap["simulation_live"] = live
             snap["ros_domain_id"] = int(os.environ.get("ROS_DOMAIN_ID", "77"))
-            snap["sim_engine"] = os.environ.get("SIM_ENGINE", "gazebo")
+            snap["sim_engine"] = snap.get("sim_engine") or os.environ.get("SIM_ENGINE", "gazebo")
+            snap["warehouse_layout"] = snap.get("warehouse_layout") or self._layout_name
             snap["system_metrics"] = {
                 "cpu_pct": round(psutil.cpu_percent(interval=None), 1),
                 "ram_pct": round(psutil.virtual_memory().percent, 1),
@@ -167,7 +202,9 @@ class FleetRosBridge:
             snap["throughput_history"] = list(self._throughput_history)
             return snap
 
-    def send_control(self, command: str, target_id: str = "", payload: dict[str, Any] | None = None) -> tuple[bool, str, dict | None]:
+    def send_control(
+        self, command: str, target_id: str = "", payload: dict[str, Any] | None = None
+    ) -> tuple[bool, str, dict | None]:
         if not self._ros_ready or self._client is None or self._node is None:
             return False, "ROS 2 Fleet Adapter is not connected. Start simulation first (`make demo-5`).", None
 

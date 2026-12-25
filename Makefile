@@ -8,6 +8,7 @@ COMPOSE := docker compose --env-file .env -f docker/compose.yaml
 COMPOSE_GUI := docker compose --env-file .env -f docker/compose.yaml -f docker/compose.gui.yaml
 
 FLEET_PROFILE ?= standard_5
+WAREHOUSE_LAYOUT ?= auto
 SIM_ENGINE ?= gazebo
 SIM_HEADLESS ?= true
 TASK_SEED ?= 42
@@ -63,11 +64,11 @@ restart:
 	$(COMPOSE) up -d
 
 start-sim:
-	$(COMPOSE) exec -d amr_ros bash -c "source /opt/ros/jazzy/setup.bash && source /workspace/ros2_ws/install/setup.bash && ros2 launch amr_bringup warehouse_system.launch.py fleet_profile:=$(FLEET_PROFILE) sim_engine:=$(SIM_ENGINE) headless:=$(SIM_HEADLESS) task_seed:=$(TASK_SEED) > /workspace/benchmarks/logs/sim_launch.log 2>&1"
-	@echo "Launched warehouse_system (profile=$(FLEET_PROFILE), engine=$(SIM_ENGINE), headless=$(SIM_HEADLESS))."
+	$(COMPOSE) exec -d amr_ros bash -c "mkdir -p /workspace/benchmarks/logs && source /opt/ros/jazzy/setup.bash && source /workspace/ros2_ws/install/setup.bash && ros2 launch amr_bringup warehouse_system.launch.py fleet_profile:=$(FLEET_PROFILE) warehouse_layout:=$(WAREHOUSE_LAYOUT) sim_engine:=$(SIM_ENGINE) headless:=$(SIM_HEADLESS) task_seed:=$(TASK_SEED) > /workspace/benchmarks/logs/sim_launch.log 2>&1"
+	@echo "Launched warehouse_system (profile=$(FLEET_PROFILE), layout=$(WAREHOUSE_LAYOUT), engine=$(SIM_ENGINE), headless=$(SIM_HEADLESS))."
 
 stop-sim:
-	-$(COMPOSE) exec -T amr_ros bash -c "pkill -INT -f 'ros2 launch amr_bringup' || true; sleep 2; pkill -TERM -f 'gz sim|nav2|amcl|ekf_node|rmf_|amr_' || true"
+	-$(COMPOSE) exec -T amr_ros python3 /workspace/scripts/stop_sim.py
 
 demo-1: up build-ros
 	$(MAKE) stop-sim

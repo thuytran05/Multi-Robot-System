@@ -127,6 +127,18 @@ export const LiveMapCanvas: React.FC<Props> = ({
       ctx.fillRect(ox, oy, obs.size_x * scale, obs.size_y * scale);
     }
 
+    // Dynamic obstacle patrol paths
+    for (const dyn of layout.dynamic_obstacles || []) {
+      ctx.beginPath();
+      ctx.moveTo(toX(dyn.start_x), toY(dyn.start_y));
+      ctx.lineTo(toX(dyn.end_x), toY(dyn.end_y));
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
     // Stations
     for (const st of layout.stations) {
       const cx = toX(st.x);

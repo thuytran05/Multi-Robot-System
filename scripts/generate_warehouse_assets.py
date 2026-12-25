@@ -31,7 +31,7 @@ def load_layout(path: Path) -> dict[str, Any]:
         return yaml.safe_load(f)
 
 
-def generate_occupancy_map(layout: dict[str, Any], out_dir: Path) -> tuple[Path, Path]:
+def generate_occupancy_map(layout: dict[str, Any], out_dir: Path, prefix: str = "warehouse_sorting") -> tuple[Path, Path]:
     """Generate 2D PGM occupancy map + YAML matching warehouse walls & racks."""
     wh = layout["warehouse"]
     width_m = float(wh["width"])
@@ -75,8 +75,8 @@ def generate_occupancy_map(layout: dict[str, Any], out_dir: Path) -> tuple[Path,
             mark_rect(obs["x"] - hx, obs["x"] + hx, obs["y"] - hy, obs["y"] + hy)
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    pgm_path = out_dir / "warehouse_sorting.pgm"
-    yaml_path = out_dir / "warehouse_sorting.yaml"
+    pgm_path = out_dir / f"{prefix}.pgm"
+    yaml_path = out_dir / f"{prefix}.yaml"
 
     with pgm_path.open("wb") as f:
         header = f"P5\n{px_w} {px_h}\n255\n".encode("ascii")
@@ -84,7 +84,7 @@ def generate_occupancy_map(layout: dict[str, Any], out_dir: Path) -> tuple[Path,
         f.write(grid)
 
     map_meta = {
-        "image": "warehouse_sorting.pgm",
+        "image": f"{prefix}.pgm",
         "mode": "trinary",
         "resolution": res,
         "origin": [0.0, 0.0, 0.0],
@@ -274,7 +274,12 @@ def generate_sdf_world(layout: dict[str, Any], out_path: Path) -> Path:
     return out_path
 
 
-def generate_stations_and_rmf(layout: dict[str, Any], stations_out: Path, rmf_dir: Path) -> tuple[Path, Path]:
+def generate_stations_and_rmf(
+    layout: dict[str, Any],
+    stations_out: Path,
+    rmf_dir: Path,
+    nav_graph_filename: str = "warehouse_nav_graph.yaml",
+) -> tuple[Path, Path]:
     """Generate station registry YAML and Open-RMF compatible nav graph YAML."""
     stations_out.parent.mkdir(parents=True, exist_ok=True)
     rmf_dir.mkdir(parents=True, exist_ok=True)
@@ -371,7 +376,7 @@ def generate_stations_and_rmf(layout: dict[str, Any], stations_out: Path, rmf_di
             }
         },
     }
-    nav_graph_path = rmf_dir / "warehouse_nav_graph.yaml"
+    nav_graph_path = rmf_dir / nav_graph_filename
     with nav_graph_path.open("w", encoding="utf-8") as f:
         yaml.safe_dump(rmf_graph, f, sort_keys=False)
 
@@ -411,17 +416,35 @@ def main() -> None:
         type=Path,
         default=ROOT / "config/warehouse/warehouse_layout.yaml",
     )
+    parser.add_argument(
+        "--prefix",
+        default="warehouse_sorting",
+        help="Asset prefix (`warehouse_sorting` default, or e.g. `warehouse_large`).",
+    )
     args = parser.parse_args()
 
     layout = load_layout(args.layout)
     validate_layout(layout)
 
-    pgm_path, yaml_path = generate_occupancy_map(layout, ROOT / "ros2_ws/src/amr_simulation/maps")
-    sdf_path = generate_sdf_world(layout, ROOT / "ros2_ws/src/amr_simulation/worlds/warehouse_sorting.sdf")
+    prefix = args.prefix
+    stations_out = (
+        ROOT / "config/warehouse/stations.yaml"
+        if prefix == "warehouse_sorting"
+        else ROOT / f"config/warehouse/{prefix}_stations.yaml"
+    )
+    nav_filename = (
+        "warehouse_nav_graph.yaml"
+        if prefix == "warehouse_sorting"
+        else f"{prefix}_nav_graph.yaml"
+    )
+
+    pgm_path, yaml_path = generate_occupancy_map(layout, ROOT / "ros2_ws/src/amr_simulation/maps", prefix=prefix)
+    sdf_path = generate_sdf_world(layout, ROOT / f"ros2_ws/src/amr_simulation/worlds/{prefix}.sdf")
     stations_path, nav_graph_path = generate_stations_and_rmf(
         layout,
-        ROOT / "config/warehouse/stations.yaml",
+        stations_out,
         ROOT / "config/rmf",
+        nav_graph_filename=nav_filename,
     )
 
     print("Generated & validated coordinate-consistent warehouse assets:")

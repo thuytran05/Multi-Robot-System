@@ -1,8 +1,9 @@
-"""Pluggable Storage Interface (File-backed in-memory MVP; SQLite/PostgreSQL ready)."""
+"""Pluggable Storage Interface (File-backed bounded in-memory MVP; SQLite/PostgreSQL ready)."""
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections import deque
 import json
 from pathlib import Path
 from typing import Any
@@ -23,7 +24,7 @@ class StorageBackend(ABC):
 
 
 class FileBackedMemoryStorage(StorageBackend):
-    """In-memory ring buffer + JSONL file persistence for events and benchmark runs."""
+    """Bounded in-memory ring buffer + JSONL file persistence for events and benchmark runs."""
 
     def __init__(self, data_dir: Path, max_memory_events: int = 500) -> None:
         self.data_dir = data_dir
@@ -31,9 +32,18 @@ class FileBackedMemoryStorage(StorageBackend):
         self.events_file = self.data_dir / "events.jsonl"
         self.benchmarks_file = self.data_dir / "benchmarks.jsonl"
         self.max_memory_events = max_memory_events
-        self._events: list[dict[str, Any]] = []
+        self._events: deque[dict[str, Any]] = deque(maxlen=max_memory_events)
+        self._seen_order: deque[tuple[Any, ...]] = deque()
         self._seen_keys: set[tuple[Any, ...]] = set()
+        self._max_seen_keys = max_memory_events * 4
         self._load_existing()
+
+    def _record_seen(self, key: tuple[Any, ...]) -> None:
+        self._seen_keys.add(key)
+        self._seen_order.append(key)
+        while len(self._seen_order) > self._max_seen_keys:
+            old = self._seen_order.popleft()
+            self._seen_keys.discard(old)
 
     def _load_existing(self) -> None:
         if self.events_file.exists():
@@ -42,7 +52,7 @@ class FileBackedMemoryStorage(StorageBackend):
                 try:
                     ev = json.loads(ln)
                     self._events.append(ev)
-                    self._seen_keys.add((ev.get("timestamp"), ev.get("message")))
+                    self._record_seen((ev.get("timestamp"), ev.get("message")))
                 except Exception:
                     continue
 
@@ -50,10 +60,8 @@ class FileBackedMemoryStorage(StorageBackend):
         key = (event.get("timestamp"), event.get("message"))
         if key in self._seen_keys:
             return
-        self._seen_keys.add(key)
+        self._record_seen(key)
         self._events.append(event)
-        if len(self._events) > self.max_memory_events:
-            self._events = self._events[-self.max_memory_events:]
         try:
             with self.events_file.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(event) + "\n")
@@ -61,7 +69,7 @@ class FileBackedMemoryStorage(StorageBackend):
             pass
 
     def get_events(self, limit: int = 100) -> list[dict[str, Any]]:
-        return list(reversed(self._events[-limit:]))
+        return list(reversed(list(self._events)[-limit:]))
 
     def save_benchmark_record(self, record: dict[str, Any]) -> None:
         with self.benchmarks_file.open("a", encoding="utf-8") as f:

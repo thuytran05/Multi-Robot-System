@@ -1,0 +1,761 @@
+building_name: automated_sorting_warehouse_large
+levels:
+  L1:
+    vertices:
+    - - 1.5
+      - 4.5
+      - name: INBOUND_1
+    - - 1.5
+      - 7.5
+      - name: INBOUND_2
+    - - 1.5
+      - 10.5
+      - name: INBOUND_3
+    - - 1.5
+      - 13.5
+      - name: INBOUND_4
+    - - 1.5
+      - 16.5
+      - name: INBOUND_5
+    - - 1.5
+      - 19.5
+      - name: INBOUND_6
+    - - 34.5
+      - 3.6
+      - name: SORTING_A
+    - - 34.5
+      - 6.0
+      - name: SORTING_B
+    - - 34.5
+      - 8.4
+      - name: SORTING_C
+    - - 34.5
+      - 10.8
+      - name: SORTING_D
+    - - 34.5
+      - 13.2
+      - name: SORTING_E
+    - - 34.5
+      - 15.6
+      - name: SORTING_F
+    - - 34.5
+      - 18.0
+      - name: SORTING_G
+    - - 34.5
+      - 20.4
+      - name: SORTING_H
+    - - 5.5
+      - 22.8
+      - name: CHARGER_1
+        is_charger: true
+        is_parking_spot: true
+    - - 8.5
+      - 22.8
+      - name: CHARGER_2
+        is_charger: true
+        is_parking_spot: true
+    - - 12.5
+      - 22.8
+      - name: CHARGER_3
+        is_charger: true
+        is_parking_spot: true
+    - - 16.0
+      - 22.8
+      - name: CHARGER_4
+        is_charger: true
+        is_parking_spot: true
+    - - 20.0
+      - 22.8
+      - name: CHARGER_5
+        is_charger: true
+        is_parking_spot: true
+    - - 23.5
+      - 22.8
+      - name: CHARGER_6
+        is_charger: true
+        is_parking_spot: true
+    - - 27.5
+      - 22.8
+      - name: CHARGER_7
+        is_charger: true
+        is_parking_spot: true
+    - - 30.5
+      - 22.8
+      - name: CHARGER_8
+        is_charger: true
+        is_parking_spot: true
+    - - 5.0
+      - 1.2
+      - name: WAIT_1
+        is_parking_spot: true
+        is_holding_point: true
+    - - 7.2
+      - 1.2
+      - name: WAIT_2
+        is_parking_spot: true
+        is_holding_point: true
+    - - 9.2
+      - 1.2
+      - name: WAIT_3
+        is_parking_spot: true
+        is_holding_point: true
+    - - 12.2
+      - 1.2
+      - name: WAIT_4
+        is_parking_spot: true
+        is_holding_point: true
+    - - 14.4
+      - 1.2
+      - name: WAIT_5
+        is_parking_spot: true
+        is_holding_point: true
+    - - 16.4
+      - 1.2
+      - name: WAIT_6
+        is_parking_spot: true
+        is_holding_point: true
+    - - 19.6
+      - 1.2
+      - name: WAIT_7
+        is_parking_spot: true
+        is_holding_point: true
+    - - 21.8
+      - 1.2
+      - name: WAIT_8
+        is_parking_spot: true
+        is_holding_point: true
+    - - 23.8
+      - 1.2
+      - name: WAIT_9
+        is_parking_spot: true
+        is_holding_point: true
+    - - 27.2
+      - 1.2
+      - name: WAIT_10
+        is_parking_spot: true
+        is_holding_point: true
+    - - 29.4
+      - 1.2
+      - name: WAIT_11
+        is_parking_spot: true
+        is_holding_point: true
+    - - 31.4
+      - 1.2
+      - name: WAIT_12
+        is_parking_spot: true
+        is_holding_point: true
+    - - 3.2
+      - 2.7
+      - name: I_SW
+        is_holding_point: true
+    - - 3.2
+      - 4.5
+      - name: I_W_1
+    - - 3.2
+      - 7.5
+      - name: I_W_2
+    - - 3.2
+      - 9.0
+      - name: I_W_X1
+        is_holding_point: true
+    - - 3.2
+      - 10.5
+      - name: I_W_3
+    - - 3.2
+      - 13.5
+      - name: I_W_4
+    - - 3.2
+      - 15.0
+      - name: I_W_X2
+        is_holding_point: true
+    - - 3.2
+      - 16.5
+      - name: I_W_5
+    - - 3.2
+      - 19.5
+      - name: I_W_6
+    - - 3.2
+      - 21.3
+      - name: I_NW
+        is_holding_point: true
+    - - 5.5
+      - 21.3
+      - name: I_N_C1
+    - - 8.5
+      - 21.3
+      - name: I_N_C2
+    - - 10.5
+      - 21.3
+      - name: I_N_NAR
+        is_holding_point: true
+    - - 12.5
+      - 21.3
+      - name: I_N_C3
+    - - 16.0
+      - 21.3
+      - name: I_N_C4
+    - - 18.0
+      - 21.3
+      - name: I_N_W1
+        is_holding_point: true
+    - - 20.0
+      - 21.3
+      - name: I_N_C5
+    - - 23.5
+      - 21.3
+      - name: I_N_C6
+    - - 25.5
+      - 21.3
+      - name: I_N_W2
+        is_holding_point: true
+    - - 27.5
+      - 21.3
+      - name: I_N_C7
+    - - 30.5
+      - 21.3
+      - name: I_N_C8
+    - - 32.8
+      - 21.3
+      - name: I_NE
+        is_holding_point: true
+    - - 32.8
+      - 20.4
+      - name: I_E_H
+    - - 32.8
+      - 18.0
+      - name: I_E_G
+    - - 32.8
+      - 15.6
+      - name: I_E_F
+    - - 32.8
+      - 15.0
+      - name: I_E_X2
+        is_holding_point: true
+    - - 32.8
+      - 13.2
+      - name: I_E_E
+    - - 32.8
+      - 10.8
+      - name: I_E_D
+    - - 32.8
+      - 9.0
+      - name: I_E_X1
+        is_holding_point: true
+    - - 32.8
+      - 8.4
+      - name: I_E_C
+    - - 32.8
+      - 6.0
+      - name: I_E_B
+    - - 32.8
+      - 3.6
+      - name: I_E_A
+    - - 32.8
+      - 2.7
+      - name: I_SE
+        is_holding_point: true
+    - - 31.4
+      - 2.7
+      - name: I_S_W12
+    - - 29.4
+      - 2.7
+      - name: I_S_W11
+    - - 27.2
+      - 2.7
+      - name: I_S_W10
+    - - 25.5
+      - 2.7
+      - name: I_S_W2A
+        is_holding_point: true
+    - - 23.8
+      - 2.7
+      - name: I_S_W9
+    - - 21.8
+      - 2.7
+      - name: I_S_W8
+    - - 19.6
+      - 2.7
+      - name: I_S_W7
+    - - 18.0
+      - 2.7
+      - name: I_S_W1A
+        is_holding_point: true
+    - - 16.4
+      - 2.7
+      - name: I_S_W6
+    - - 14.4
+      - 2.7
+      - name: I_S_W5
+    - - 12.2
+      - 2.7
+      - name: I_S_W4
+    - - 10.5
+      - 2.7
+      - name: I_S_NAR
+        is_holding_point: true
+    - - 9.2
+      - 2.7
+      - name: I_S_W3
+    - - 7.2
+      - 2.7
+      - name: I_S_W2
+    - - 5.0
+      - 2.7
+      - name: I_S_W1
+    - - 10.5
+      - 9.0
+      - name: I_X1_NAR
+        is_holding_point: true
+    - - 18.0
+      - 9.0
+      - name: I_X1_W1
+        is_holding_point: true
+    - - 25.5
+      - 9.0
+      - name: I_X1_W2
+        is_holding_point: true
+    - - 10.5
+      - 15.0
+      - name: I_X2_NAR
+        is_holding_point: true
+    - - 18.0
+      - 15.0
+      - name: I_X2_W1
+        is_holding_point: true
+    - - 25.5
+      - 15.0
+      - name: I_X2_W2
+        is_holding_point: true
+    lanes:
+    - - 34
+      - 35
+      - {}
+    - - 35
+      - 36
+      - {}
+    - - 36
+      - 37
+      - {}
+    - - 37
+      - 38
+      - {}
+    - - 38
+      - 39
+      - {}
+    - - 39
+      - 40
+      - {}
+    - - 40
+      - 41
+      - {}
+    - - 41
+      - 42
+      - {}
+    - - 42
+      - 43
+      - {}
+    - - 43
+      - 44
+      - {}
+    - - 44
+      - 45
+      - {}
+    - - 45
+      - 46
+      - {}
+    - - 46
+      - 47
+      - {}
+    - - 47
+      - 48
+      - {}
+    - - 48
+      - 49
+      - {}
+    - - 49
+      - 50
+      - {}
+    - - 50
+      - 51
+      - {}
+    - - 51
+      - 52
+      - {}
+    - - 52
+      - 53
+      - {}
+    - - 53
+      - 54
+      - {}
+    - - 54
+      - 55
+      - {}
+    - - 55
+      - 56
+      - {}
+    - - 56
+      - 57
+      - {}
+    - - 57
+      - 58
+      - {}
+    - - 58
+      - 59
+      - {}
+    - - 59
+      - 60
+      - {}
+    - - 60
+      - 61
+      - {}
+    - - 61
+      - 62
+      - {}
+    - - 62
+      - 63
+      - {}
+    - - 63
+      - 64
+      - {}
+    - - 64
+      - 65
+      - {}
+    - - 65
+      - 66
+      - {}
+    - - 66
+      - 67
+      - {}
+    - - 67
+      - 68
+      - {}
+    - - 68
+      - 69
+      - {}
+    - - 69
+      - 70
+      - {}
+    - - 70
+      - 71
+      - {}
+    - - 71
+      - 72
+      - {}
+    - - 72
+      - 73
+      - {}
+    - - 73
+      - 74
+      - {}
+    - - 74
+      - 75
+      - {}
+    - - 75
+      - 76
+      - {}
+    - - 76
+      - 77
+      - {}
+    - - 77
+      - 78
+      - {}
+    - - 78
+      - 79
+      - {}
+    - - 79
+      - 80
+      - {}
+    - - 80
+      - 81
+      - {}
+    - - 81
+      - 34
+      - {}
+    - - 37
+      - 82
+      - {}
+    - - 82
+      - 83
+      - {}
+    - - 83
+      - 84
+      - {}
+    - - 84
+      - 62
+      - {}
+    - - 40
+      - 85
+      - {}
+    - - 85
+      - 86
+      - {}
+    - - 86
+      - 87
+      - {}
+    - - 87
+      - 59
+      - {}
+    - - 78
+      - 82
+      - mutex: large_narrow_s
+        speed_limit: 0.4
+    - - 82
+      - 78
+      - mutex: large_narrow_s
+        speed_limit: 0.4
+    - - 82
+      - 85
+      - mutex: large_narrow_m
+        speed_limit: 0.4
+    - - 85
+      - 82
+      - mutex: large_narrow_m
+        speed_limit: 0.4
+    - - 85
+      - 46
+      - mutex: large_narrow_n
+        speed_limit: 0.4
+    - - 46
+      - 85
+      - mutex: large_narrow_n
+        speed_limit: 0.4
+    - - 74
+      - 83
+      - {}
+    - - 83
+      - 74
+      - {}
+    - - 83
+      - 86
+      - {}
+    - - 86
+      - 83
+      - {}
+    - - 86
+      - 49
+      - {}
+    - - 49
+      - 86
+      - {}
+    - - 70
+      - 84
+      - {}
+    - - 84
+      - 70
+      - {}
+    - - 84
+      - 87
+      - {}
+    - - 87
+      - 84
+      - {}
+    - - 87
+      - 52
+      - {}
+    - - 52
+      - 87
+      - {}
+    - - 35
+      - 0
+      - {}
+    - - 0
+      - 35
+      - {}
+    - - 36
+      - 1
+      - {}
+    - - 1
+      - 36
+      - {}
+    - - 38
+      - 2
+      - {}
+    - - 2
+      - 38
+      - {}
+    - - 39
+      - 3
+      - {}
+    - - 3
+      - 39
+      - {}
+    - - 41
+      - 4
+      - {}
+    - - 4
+      - 41
+      - {}
+    - - 42
+      - 5
+      - {}
+    - - 5
+      - 42
+      - {}
+    - - 65
+      - 6
+      - {}
+    - - 6
+      - 65
+      - {}
+    - - 64
+      - 7
+      - {}
+    - - 7
+      - 64
+      - {}
+    - - 63
+      - 8
+      - {}
+    - - 8
+      - 63
+      - {}
+    - - 61
+      - 9
+      - {}
+    - - 9
+      - 61
+      - {}
+    - - 60
+      - 10
+      - {}
+    - - 10
+      - 60
+      - {}
+    - - 58
+      - 11
+      - {}
+    - - 11
+      - 58
+      - {}
+    - - 57
+      - 12
+      - {}
+    - - 12
+      - 57
+      - {}
+    - - 56
+      - 13
+      - {}
+    - - 13
+      - 56
+      - {}
+    - - 44
+      - 14
+      - {}
+    - - 14
+      - 44
+      - {}
+    - - 45
+      - 15
+      - {}
+    - - 15
+      - 45
+      - {}
+    - - 47
+      - 16
+      - {}
+    - - 16
+      - 47
+      - {}
+    - - 48
+      - 17
+      - {}
+    - - 17
+      - 48
+      - {}
+    - - 50
+      - 18
+      - {}
+    - - 18
+      - 50
+      - {}
+    - - 51
+      - 19
+      - {}
+    - - 19
+      - 51
+      - {}
+    - - 53
+      - 20
+      - {}
+    - - 20
+      - 53
+      - {}
+    - - 54
+      - 21
+      - {}
+    - - 21
+      - 54
+      - {}
+    - - 81
+      - 22
+      - {}
+    - - 22
+      - 81
+      - {}
+    - - 80
+      - 23
+      - {}
+    - - 23
+      - 80
+      - {}
+    - - 79
+      - 24
+      - {}
+    - - 24
+      - 79
+      - {}
+    - - 77
+      - 25
+      - {}
+    - - 25
+      - 77
+      - {}
+    - - 76
+      - 26
+      - {}
+    - - 26
+      - 76
+      - {}
+    - - 75
+      - 27
+      - {}
+    - - 27
+      - 75
+      - {}
+    - - 73
+      - 28
+      - {}
+    - - 28
+      - 73
+      - {}
+    - - 72
+      - 29
+      - {}
+    - - 29
+      - 72
+      - {}
+    - - 71
+      - 30
+      - {}
+    - - 30
+      - 71
+      - {}
+    - - 69
+      - 31
+      - {}
+    - - 31
+      - 69
+      - {}
+    - - 68
+      - 32
+      - {}
+    - - 32
+      - 68
+      - {}
+    - - 67
+      - 33
+      - {}
+    - - 33
+      - 67
+      - {}

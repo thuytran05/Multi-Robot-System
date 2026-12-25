@@ -68,9 +68,12 @@ def get_health() -> dict[str, Any]:
         "ros_bridge_ready": snap["ros_bridge_ready"],
         "simulation_live": snap["simulation_live"],
         "rmf_adapter_active": snap.get("rmf_adapter_active", False),
+        "rmf_metrics": snap.get("rmf_metrics", {}),
         "ros_domain_id": snap["ros_domain_id"],
         "fleet_name": snap["fleet_name"],
         "profile_name": snap["profile_name"],
+        "sim_engine": snap.get("sim_engine", "gazebo"),
+        "warehouse_layout": snap.get("warehouse_layout", "warehouse_sorting"),
         "robot_count": len(snap.get("robots", {})),
         "system_metrics": snap["system_metrics"],
     }

@@ -1,6 +1,12 @@
 """
 Core WMS Task Queue, Deterministic Generator, and Multi-Factor Robot Allocator.
 Scenario-agnostic core: loads inbound/sorting/charger stations from YAML config.
+Hardened in Phase 7.1 with:
+  - Open-RMF task tracking (`rmf_task_id`, `rmf_request_id`)
+  - Exact pause/resume phase/status preservation (`pre_pause_status`)
+  - Payload integrity guard (refuses silent cancel while robot holds parcel)
+  - Anti-starvation wait-time monitoring & priority aging
+  - Distinct completion / in-progress / pending / failed / cancelled metrics
 """
 
 from __future__ import annotations
@@ -19,7 +25,7 @@ class SortingTask:
     pickup_station: str
     dropoff_station: str
     priority: int = 2  # 1=LOW, 2=NORMAL, 3=HIGH, 4=URGENT
-    status: str = "PENDING"  # PENDING|ASSIGNED|PICKING_UP|IN_TRANSIT|DROPPING_OFF|COMPLETED|CANCELLED|PAUSED|FAILED
+    status: str = "PENDING"  # PENDING|DISPATCHED|ASSIGNED|PICKING_UP|IN_TRANSIT|DROPPING_OFF|COMPLETED|CANCELLED|PAUSED|FAILED
     assigned_robot: str = ""
     progress: float = 0.0
     created_time: float = field(default_factory=time.time)
@@ -29,13 +35,18 @@ class SortingTask:
     source: str = "manual"  # manual | auto | charging
     error_message: str = ""
     phase: str = "TO_PICKUP"  # TO_PICKUP | PICKING_UP | TO_DROPOFF | DROPPING_OFF | TO_CHARGER | CHARGING
+    rmf_task_id: str = ""
+    rmf_request_id: str = ""
+    pre_pause_status: str = ""
+    payload_picked_up: bool = False
+    payload_dropped_off: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
 class TaskEngine:
-    """Manages sorting & charging tasks, deterministic WMS generation, and battery-aware bidding."""
+    """Manages WMS sorting & charging tasks, deterministic generation, payload integrity, and metrics."""
 
     def __init__(
         self,
@@ -45,6 +56,7 @@ class TaskEngine:
         seed: int = 42,
         low_battery_pct: float = 25.0,
         critical_battery_pct: float = 12.0,
+        starvation_threshold_s: float = 90.0,
     ) -> None:
         self.inbound_stations = list(inbound_stations)
         self.sorting_stations = list(sorting_stations)
@@ -53,11 +65,14 @@ class TaskEngine:
         self.rng = random.Random(seed)
         self.low_battery_pct = low_battery_pct
         self.critical_battery_pct = critical_battery_pct
+        self.starvation_threshold_s = starvation_threshold_s
 
         self._seq = 0
         self.tasks: dict[str, SortingTask] = {}
         self.auto_enabled: bool = False
         self.auto_interval_s: float = 12.0
+        self.starvation_count: int = 0
+        self._starved_task_ids: set[str] = set()
 
     def reset_seed(self, seed: int) -> None:
         self.seed = seed
@@ -70,10 +85,20 @@ class TaskEngine:
         priority: int = 2,
         parcel_id: str | None = None,
         source: str = "manual",
+        now_s: float | None = None,
     ) -> SortingTask:
         self._seq += 1
         tid = f"TASK-{self._seq:04d}"
         pid = parcel_id or f"PKG-{self.seed}-{self._seq:04d}"
+
+        # Prevent duplicate active parcel_id
+        for existing in self.tasks.values():
+            if (
+                existing.parcel_id == pid
+                and existing.source != "charging"
+                and existing.status not in ("COMPLETED", "CANCELLED", "FAILED")
+            ):
+                raise ValueError(f"Duplicate active parcel_id: {pid} (already in {existing.task_id})")
 
         if not pickup_station:
             pickup_station = self.rng.choice(self.inbound_stations)
@@ -90,6 +115,7 @@ class TaskEngine:
         est_dist = math.hypot(dx - px, dy - py)
         est_dur = round(est_dist / 0.45 + 6.0, 1)
 
+        ts = time.time() if now_s is None else now_s
         task = SortingTask(
             task_id=tid,
             parcel_id=pid,
@@ -97,14 +123,18 @@ class TaskEngine:
             dropoff_station=dropoff_station,
             priority=max(1, min(4, int(priority))),
             source=source,
+            created_time=ts,
             estimated_duration=est_dur,
         )
         self.tasks[tid] = task
         return task
 
-    def create_charging_task(self, robot_id: str, charger_station: str) -> SortingTask:
+    def create_charging_task(
+        self, robot_id: str, charger_station: str, now_s: float | None = None
+    ) -> SortingTask:
         self._seq += 1
         tid = f"CHG-{self._seq:04d}"
+        ts = time.time() if now_s is None else now_s
         task = SortingTask(
             task_id=tid,
             parcel_id=f"CHARGE-{robot_id}",
@@ -113,7 +143,8 @@ class TaskEngine:
             priority=4,
             status="ASSIGNED",
             assigned_robot=robot_id,
-            started_time=time.time(),
+            created_time=ts,
+            started_time=ts,
             estimated_duration=30.0,
             source="charging",
             phase="TO_CHARGER",
@@ -121,28 +152,44 @@ class TaskEngine:
         self.tasks[tid] = task
         return task
 
-    def generate_auto_task(self) -> SortingTask:
+    def generate_auto_task(self, now_s: float | None = None) -> SortingTask:
         priority = self.rng.choices([1, 2, 3, 4], weights=[0.15, 0.55, 0.22, 0.08], k=1)[0]
-        return self.create_task(priority=priority, source="auto")
+        return self.create_task(priority=priority, source="auto", now_s=now_s)
 
-    def cancel_task(self, task_id: str) -> tuple[bool, str]:
+    def cancel_task(
+        self, task_id: str, force: bool = False, now_s: float | None = None
+    ) -> tuple[bool, str]:
         task = self.tasks.get(task_id)
         if not task:
             return False, f"Task {task_id} not found"
-        if task.status in ("COMPLETED", "CANCELLED"):
+        if task.status in ("COMPLETED", "CANCELLED", "FAILED"):
             return False, f"Task {task_id} is already {task.status}"
+
+        # Payload integrity guard: never silently lose a parcel already picked up!
+        if (
+            task.source != "charging"
+            and (task.payload_picked_up or task.phase in ("TO_DROPOFF", "DROPPING_OFF"))
+            and not force
+        ):
+            return (
+                False,
+                f"Cannot cancel {task_id}: robot {task.assigned_robot} is carrying parcel "
+                f"{task.parcel_id}. Complete dropoff or perform manual unload recovery.",
+            )
+
         task.status = "CANCELLED"
-        task.completed_time = time.time()
+        task.completed_time = time.time() if now_s is None else now_s
         return True, f"Task {task_id} cancelled"
 
     def pause_task(self, task_id: str) -> tuple[bool, str]:
         task = self.tasks.get(task_id)
         if not task:
             return False, f"Task {task_id} not found"
-        if task.status not in ("PENDING", "ASSIGNED", "IN_TRANSIT"):
+        if task.status not in ("PENDING", "DISPATCHED", "ASSIGNED", "IN_TRANSIT"):
             return False, f"Cannot pause task in state {task.status}"
+        task.pre_pause_status = task.status
         task.status = "PAUSED"
-        return True, f"Task {task_id} paused"
+        return True, f"Task {task_id} paused (was {task.pre_pause_status})"
 
     def resume_task(self, task_id: str) -> tuple[bool, str]:
         task = self.tasks.get(task_id)
@@ -150,16 +197,26 @@ class TaskEngine:
             return False, f"Task {task_id} not found"
         if task.status != "PAUSED":
             return False, f"Task {task_id} is not paused"
-        task.status = "ASSIGNED" if task.assigned_robot else "PENDING"
-        return True, f"Task {task_id} resumed"
+        if task.pre_pause_status in ("PENDING", "DISPATCHED", "ASSIGNED", "IN_TRANSIT"):
+            task.status = task.pre_pause_status
+        elif task.phase == "TO_DROPOFF" or task.payload_picked_up:
+            task.status = "IN_TRANSIT"
+        elif task.assigned_robot:
+            task.status = "ASSIGNED"
+        else:
+            task.status = "PENDING"
+        task.pre_pause_status = ""
+        return True, f"Task {task_id} resumed ({task.status})"
 
     def reassign_task(self, task_id: str, reason: str = "") -> bool:
         """Re-queue task safely if parcel has not been picked up yet."""
         task = self.tasks.get(task_id)
         if not task or task.source == "charging":
             return False
-        if task.phase in ("TO_PICKUP",):
+        if task.phase == "TO_PICKUP" and not task.payload_picked_up:
             task.assigned_robot = ""
+            task.rmf_task_id = ""
+            task.rmf_request_id = ""
             task.status = "PENDING"
             task.progress = 0.0
             task.error_message = f"Reassigned: {reason}" if reason else ""
@@ -168,6 +225,22 @@ class TaskEngine:
         task.status = "FAILED"
         task.error_message = f"Robot fault while carrying parcel {task.parcel_id}: {reason}"
         return False
+
+    def check_starvation(self, now_s: float | None = None) -> list[SortingTask]:
+        """Detect pending tasks waiting longer than starvation_threshold_s and boost priority."""
+        now = time.time() if now_s is None else now_s
+        newly_starved: list[SortingTask] = []
+        for t in self.tasks.values():
+            if t.source == "charging" or t.status != "PENDING":
+                continue
+            wait_s = now - t.created_time
+            if wait_s >= self.starvation_threshold_s and t.task_id not in self._starved_task_ids:
+                self._starved_task_ids.add(t.task_id)
+                self.starvation_count += 1
+                if t.priority < 4:
+                    t.priority = min(4, t.priority + 1)
+                newly_starved.append(t)
+        return newly_starved
 
     def pending_tasks_sorted(self) -> list[SortingTask]:
         pending = [t for t in self.tasks.values() if t.status == "PENDING"]
@@ -218,19 +291,20 @@ class TaskEngine:
                 continue
             if r.get("state") not in ("IDLE",):
                 continue
-            if r.get("current_task_id"):
+            if r.get("current_task_id") or r.get("has_payload"):
                 continue
 
             rx, ry = float(r.get("x", 0.0)), float(r.get("y", 0.0))
             bat = float(r.get("battery_pct", 100.0))
 
-            # Nearest charger from dropoff
             nearest_c = min(
                 charger_coords,
                 key=lambda c: math.hypot(c[0] - dx, c[1] - dy),
                 default=(4.5, 14.0),
             )
-            req_bat = self.estimate_required_battery_pct((rx, ry), task.pickup_station, task.dropoff_station, nearest_c)
+            req_bat = self.estimate_required_battery_pct(
+                (rx, ry), task.pickup_station, task.dropoff_station, nearest_c
+            )
 
             # HARD SAFETY GATE: do not assign if battery cannot finish trip + reach charger
             if bat < self.low_battery_pct or (bat - req_bat) < self.critical_battery_pct:
@@ -251,7 +325,11 @@ class TaskEngine:
     def summary_metrics(self) -> dict[str, Any]:
         all_tasks = [t for t in self.tasks.values() if t.source != "charging"]
         completed = [t for t in all_tasks if t.status == "COMPLETED"]
-        active = [t for t in all_tasks if t.status in ("ASSIGNED", "PICKING_UP", "IN_TRANSIT", "DROPPING_OFF")]
+        active = [
+            t for t in all_tasks
+            if t.status in ("DISPATCHED", "ASSIGNED", "PICKING_UP", "IN_TRANSIT", "DROPPING_OFF")
+        ]
+        paused = [t for t in all_tasks if t.status == "PAUSED"]
         pending = [t for t in all_tasks if t.status == "PENDING"]
         failed = [t for t in all_tasks if t.status == "FAILED"]
         cancelled = [t for t in all_tasks if t.status == "CANCELLED"]
@@ -267,9 +345,11 @@ class TaskEngine:
             "total_tasks": len(all_tasks),
             "completed_tasks": len(completed),
             "active_tasks": len(active),
+            "paused_tasks": len(paused),
             "pending_tasks": len(pending),
             "failed_tasks": len(failed),
             "cancelled_tasks": len(cancelled),
+            "starvation_count": self.starvation_count,
             "avg_completion_time_s": avg_time,
             "success_rate_pct": round(
                 (len(completed) / max(1, len(completed) + len(failed))) * 100.0, 1

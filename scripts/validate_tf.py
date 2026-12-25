@@ -84,16 +84,28 @@ class TFValidatorNode(Node):
                 except Exception as exc:
                     errors.append(f"MISSING TF {parent} -> {child}: {exc}")
 
-        # 2. Check /tf publishers via ROS graph info for duplicate odom->base_footprint sources
+        # 2. Check /tf publishers via ROS graph info for strict single-publisher ownership
         pub_infos = self.get_publishers_info_by_topic("/tf")
         pub_nodes = [f"{p.node_namespace.rstrip('/')}/{p.node_name}" for p in pub_infos]
+        if len(pub_nodes) != len(set(pub_nodes)):
+            dups = sorted({n for n in pub_nodes if pub_nodes.count(n) > 1})
+            errors.append(f"DUPLICATE TF PUBLISHERS DETECTED on /tf: {dups}")
+
         for rid in self.robot_ids:
             # Gazebo gz_robot_bridge must NEVER publish /tf
             bad_gz = [n for n in pub_nodes if f"/{rid}/gz_robot_bridge" in n]
             if bad_gz:
                 errors.append(f"DUPLICATE TF RISK: Gazebo bridge {bad_gz} is publishing /tf for {rid}!")
 
-            # Check non-monotonic duplicate timestamp bursts on odom -> base_footprint
+            ekf_pubs = [n for n in pub_nodes if n == f"/{rid}/ekf_filter_node"]
+            amcl_pubs = [n for n in pub_nodes if n == f"/{rid}/amcl"]
+            rsp_pubs = [n for n in pub_nodes if n == f"/{rid}/robot_state_publisher"]
+            if len(ekf_pubs) > 1 or len(amcl_pubs) > 1 or len(rsp_pubs) > 1:
+                errors.append(
+                    f"DUPLICATE TF OWNER for {rid}: ekf={len(ekf_pubs)}, amcl={len(amcl_pubs)}, rsp={len(rsp_pubs)}"
+                )
+
+            # Check dynamic TF messages observed on odom -> base_footprint
             edge = (f"{rid}/odom", f"{rid}/base_footprint")
             if self.edge_counts[edge] == 0:
                 errors.append(f"NO DYNAMIC TF MESSAGES observed on {edge[0]} -> {edge[1]}")

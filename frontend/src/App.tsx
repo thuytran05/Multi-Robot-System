@@ -88,7 +88,12 @@ export default function App() {
     const connect = () => {
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       ws = new WebSocket(`${proto}//${window.location.host}/ws`);
-      ws.onopen = () => setWsConnected(true);
+      ws.onopen = () => {
+        setWsConnected(true);
+        // Re-sync layout and latest fleet snapshot on every WebSocket reconnect
+        api.getLayout().then(setLayout).catch(() => {});
+        api.getFleet().then(setSnapshot).catch(() => {});
+      };
       ws.onclose = () => {
         setWsConnected(false);
         if (!closed) setTimeout(connect, 2000);
@@ -127,6 +132,19 @@ export default function App() {
     () => (layout?.stations || []).filter((s) => s.type === 'sorting').map((s) => s.id),
     [layout],
   );
+
+  // Refresh layout automatically if backend switched warehouse layout
+  useEffect(() => {
+    if (snapshot?.warehouse_layout) {
+      api.getLayout().then(setLayout).catch(() => {});
+    }
+  }, [snapshot?.warehouse_layout]);
+
+  // Keep task form stations valid when layout changes
+  useEffect(() => {
+    if (inboundStations.length && !inboundStations.includes(pickup)) setPickup(inboundStations[0]);
+    if (sortingStations.length && !sortingStations.includes(dropoff)) setDropoff(sortingStations[0]);
+  }, [inboundStations, sortingStations, pickup, dropoff]);
 
   const live = Boolean(snapshot?.simulation_live);
   const fleetStopped = Boolean(snapshot?.fleet_stopped);
@@ -286,7 +304,9 @@ export default function App() {
               <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
                 <div className="xl:col-span-2 bg-slate-900 border border-slate-800 rounded-xl p-4">
                   <div className="flex items-center justify-between mb-3">
-                    <h3 className="font-semibold text-sm text-white">Warehouse Live Map (20m × 15m)</h3>
+                    <h3 className="font-semibold text-sm text-white">
+                      Warehouse Live Map ({layout ? `${layout.warehouse.width}m × ${layout.warehouse.height}m` : 'Loading...'})
+                    </h3>
                     <button onClick={() => setPage('live-map')} className="text-xs text-sky-400 hover:underline">
                       Open Full Map →
                     </button>
@@ -587,11 +607,12 @@ export default function App() {
           {/* 5. TRAFFIC MANAGEMENT */}
           {page === 'traffic' && (
             <div className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                <KpiCard label="Active Conflicts" value={String(snapshot?.traffic.active_conflict_count ?? 0)} sub="Live yielding/holds" />
-                <KpiCard label="Narrow Aisle Locks" value={String(Object.keys(snapshot?.traffic.mutex_owners || {}).length)} sub="Mutex groups held" />
-                <KpiCard label="Deadlocks Recovered" value={String(snapshot?.traffic.deadlock_count ?? 0)} sub="Priority rerouting" />
-                <KpiCard label="Collision Count" value={String(snapshot?.traffic.collision_count ?? 0)} sub="Target: 0" />
+              <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+                <KpiCard label="RMF Participants" value={String(snapshot?.rmf_metrics?.participants_count ?? 0)} sub={`Itineraries: ${snapshot?.rmf_metrics?.itinerary_updates ?? 0}`} />
+                <KpiCard label="RMF Negotiations" value={String(snapshot?.rmf_metrics?.negotiations_triggered ?? 0)} sub={`Concluded: ${snapshot?.rmf_metrics?.negotiations_concluded ?? 0}`} />
+                <KpiCard label="Active Conflicts" value={String(snapshot?.traffic.active_conflict_count ?? 0)} sub={`No-Progress: ${snapshot?.traffic.no_progress_count ?? 0} · Livelock: ${snapshot?.traffic.livelock_count ?? 0}`} />
+                <KpiCard label="Deadlocks / Starv." value={`${snapshot?.traffic.deadlock_count ?? 0} / ${snapshot?.task_metrics.starvation_count ?? 0}`} sub="Cycle + aging monitor" />
+                <KpiCard label="Collisions / Near" value={`${snapshot?.traffic.collision_count ?? 0} / ${snapshot?.traffic.near_miss_count ?? 0}`} sub={`Min dist: ${snapshot?.traffic.min_inter_robot_dist_m ?? '—'} m`} />
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -763,9 +784,18 @@ export default function App() {
                 </h3>
                 <InfoRow label="Fleet Name" value={snapshot?.fleet_name || 'warehouse_amr_fleet'} />
                 <InfoRow label="Active Profile" value={snapshot?.profile_name || 'standard_5'} />
+                <InfoRow label="Warehouse Layout" value={snapshot?.warehouse_layout || 'warehouse_sorting'} />
                 <InfoRow label="Simulation Engine" value={snapshot?.sim_engine || 'gazebo'} />
                 <InfoRow label="ROS_DOMAIN_ID" value={String(snapshot?.ros_domain_id ?? 77)} />
-                <InfoRow label="Open-RMF Bindings" value={snapshot?.rmf_adapter_active ? 'ACTIVE (ROS 2 Jazzy)' : 'STANDBY'} />
+                <InfoRow
+                  label="Open-RMF EasyFullControl"
+                  value={
+                    snapshot?.rmf_adapter_active
+                      ? `ACTIVE (${snapshot?.rmf_metrics?.participants_count ?? 0} participants, ${snapshot?.rmf_metrics?.itinerary_updates ?? 0} itineraries)`
+                      : 'STANDBY'
+                  }
+                />
+                <InfoRow label="RMF Tasks Dispatched" value={`${snapshot?.rmf_metrics?.tasks_dispatched ?? 0} (bids: ${snapshot?.rmf_metrics?.bids_received ?? 0})`} />
                 <InfoRow label="Task RNG Seed" value={String(snapshot?.task_seed ?? 42)} />
               </div>
 

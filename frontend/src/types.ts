@@ -58,7 +58,22 @@ export interface TrafficSnapshot {
   active_conflicts: TrafficConflict[];
   deadlock_count: number;
   collision_count: number;
+  near_miss_count?: number;
+  no_progress_count?: number;
+  livelock_count?: number;
+  min_inter_robot_dist_m?: number | null;
   active_conflict_count: number;
+}
+
+export interface RmfMetrics {
+  easy_full_control_active: boolean;
+  participants_count: number;
+  participants: string[];
+  itinerary_updates: number;
+  negotiations_triggered: number;
+  negotiations_concluded: number;
+  bids_received: number;
+  tasks_dispatched: number;
 }
 
 export interface ChargerInfo {
@@ -79,10 +94,13 @@ export interface EventLog {
 
 export interface FleetSnapshot {
   timestamp: number;
+  sim_time_s?: number;
   fleet_name: string;
   profile_name: string;
+  warehouse_layout?: string;
   fleet_stopped: boolean;
   rmf_adapter_active: boolean;
+  rmf_metrics?: RmfMetrics;
   ros_bridge_ready: boolean;
   simulation_live: boolean;
   ros_domain_id: number;
@@ -96,9 +114,11 @@ export interface FleetSnapshot {
     total_tasks: number;
     completed_tasks: number;
     active_tasks: number;
+    paused_tasks?: number;
     pending_tasks: number;
     failed_tasks: number;
     cancelled_tasks: number;
+    starvation_count?: number;
     avg_completion_time_s: number;
     success_rate_pct: number;
   };
@@ -130,6 +150,7 @@ export interface WarehouseLayout {
   };
   racks: Array<{ id: string; x_min: number; x_max: number; y_min: number; y_max: number }>;
   static_obstacles: Array<{ id: string; x: number; y: number; size_x: number; size_y: number }>;
+  dynamic_obstacles?: Array<{ id: string; start_x: number; start_y: number; end_x: number; end_y: number; radius: number }>;
   stations: Array<{ id: string; type: string; x: number; y: number; yaw: number }>;
   waypoints: Array<{ id: string; x: number; y: number; is_intersection?: boolean; is_narrow_aisle?: boolean }>;
   lanes: Array<{ from: string; to: string; bidirectional?: boolean; narrow_aisle?: boolean; mutex_group?: string }>;

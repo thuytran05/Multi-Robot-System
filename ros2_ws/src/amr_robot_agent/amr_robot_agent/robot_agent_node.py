@@ -2,10 +2,15 @@
 Per-Robot Autonomous Agent Node (`amr_robot_agent`).
 
 Responsibilities (Distributed Autonomous Navigation side):
-  1. Velocity Safety Guard (20 Hz): command timeout (0.5s), software stop override,
-     central server heartbeat watchdog, local LiDAR collision stop.
-  2. Battery SOC Simulation: idle/motion power draw, charging state, publishes
-     standard sensor_msgs/BatteryState on /<ns>/battery_state.
+  1. Velocity Safety Guard (20 Hz):
+     - ROS-clock-consistent command timeout (0.5s)
+     - Software stop override (explicitly distinct from physical hardware E-stop)
+     - Central server heartbeat disconnect safe-stop watchdog (enabled by default!)
+     - Local 2D LiDAR front collision zone (±40° cone: slowdown <0.55m, hard stop <0.36m,
+       plus stale-scan freshness guard in Gazebo mode)
+     - Zero velocity enforcement in IDLE / PICKING_UP / DROPPING_OFF / CHARGING / WAITING_TRAFFIC
+  2. Battery SOC Simulation (ROS sim-clock consistent): idle/motion power draw,
+     charging state, publishes standard sensor_msgs/BatteryState on /<ns>/battery_state.
   3. Goal Execution: wraps /<ns>/navigate_to_pose (Nav2) in Gazebo/Real mode,
      or direct kinematic controller in `lightweight` scale mode.
   4. Telemetry: reads localized pose from TF (map -> <ns>/base_footprint, NEVER
@@ -61,9 +66,14 @@ class RobotAgentNode(Node):
         self.declare_parameter("battery_charge_watts", 120.0)
         self.declare_parameter("discharge_multiplier", 1.0)
         self.declare_parameter("cmd_timeout_s", 0.5)
-        self.declare_parameter("front_stop_dist_m", 0.28)
-        self.declare_parameter("require_fleet_heartbeat", False)
+        # laser_link is at x=+0.10m, front bumper at x=+0.21m -> 0.36m = 0.25m ahead of bumper
+        self.declare_parameter("front_stop_dist_m", 0.36)
+        self.declare_parameter("front_slow_dist_m", 0.55)
+        self.declare_parameter("front_cone_deg", 40.0)
+        self.declare_parameter("scan_timeout_s", 2.0)
+        self.declare_parameter("require_fleet_heartbeat", True)
         self.declare_parameter("heartbeat_timeout_s", 6.0)
+        self.declare_parameter("heartbeat_startup_grace_s", 20.0)
 
         self.robot_id: str = str(self.get_parameter("robot_id").value)
         self.robot_profile: str = str(self.get_parameter("robot_profile").value)
@@ -107,11 +117,19 @@ class RobotAgentNode(Node):
         self.connected: bool = True
         self.cmd_timeout_s: float = float(self.get_parameter("cmd_timeout_s").value)
         self.front_stop_dist_m: float = float(self.get_parameter("front_stop_dist_m").value)
+        self.front_slow_dist_m: float = float(self.get_parameter("front_slow_dist_m").value)
+        self.front_cone_rad: float = math.radians(float(self.get_parameter("front_cone_deg").value))
+        self.scan_timeout_s: float = float(self.get_parameter("scan_timeout_s").value)
         self.require_heartbeat: bool = bool(self.get_parameter("require_fleet_heartbeat").value)
         self.heartbeat_timeout_s: float = float(self.get_parameter("heartbeat_timeout_s").value)
-        self.last_heartbeat_wall: float = time.monotonic()
+        self.heartbeat_startup_grace_s: float = float(self.get_parameter("heartbeat_startup_grace_s").value)
+
+        self._started_ros_s: float = self._now_s()
+        self._heartbeat_received: bool = False
+        self.last_heartbeat_s: float = self._started_ros_s
         self.last_nav_cmd: Twist = Twist()
-        self.last_nav_cmd_wall: float = 0.0
+        self.last_nav_cmd_s: float = -1e9
+        self.last_scan_s: float = -1e9
         self.min_front_range: float = 10.0
 
         # Goal tracking
@@ -142,18 +160,25 @@ class RobotAgentNode(Node):
         # Nav2 Action Client
         self.nav2_client = ActionClient(self, NavigateToPose, f"/{self.robot_id}/navigate_to_pose")
 
-        # Timers
-        self._last_tick_wall = time.monotonic()
+        # Timers (driven by ROS clock -> consistent with /clock in Gazebo mode)
+        self._last_tick_s = self._now_s()
         self.safety_timer = self.create_timer(0.05, self._safety_and_control_tick)  # 20 Hz
         self.telemetry_timer = self.create_timer(0.20, self._telemetry_tick)        # 5 Hz
 
         self.get_logger().info(
-            f"RobotAgent started for {self.robot_id} (engine={self.sim_engine}, nav2={self.use_nav2})."
+            f"RobotAgent started for {self.robot_id} (engine={self.sim_engine}, nav2={self.use_nav2}, "
+            f"heartbeat_watchdog={self.require_heartbeat})."
         )
+
+    def _now_s(self) -> float:
+        ns = self.get_clock().now().nanoseconds
+        if ns > 0:
+            return ns * 1e-9
+        return time.monotonic()
 
     def _on_nav_cmd(self, msg: Twist) -> None:
         self.last_nav_cmd = msg
-        self.last_nav_cmd_wall = time.monotonic()
+        self.last_nav_cmd_s = self._now_s()
 
     def _on_odom(self, msg: Odometry) -> None:
         self.linear_vel = float(msg.twist.twist.linear.x)
@@ -162,27 +187,28 @@ class RobotAgentNode(Node):
     def _on_scan(self, msg: LaserScan) -> None:
         if not msg.ranges:
             return
-        # Check front +-30 deg sector
-        n = len(msg.ranges)
         min_d = msg.range_max
         for i, r in enumerate(msg.ranges):
             if not math.isfinite(r) or r < msg.range_min:
                 continue
             angle = msg.angle_min + i * msg.angle_increment
-            # Normalize to [-pi, pi]
             angle = math.atan2(math.sin(angle), math.cos(angle))
-            if abs(angle) <= math.radians(30.0):
+            if abs(angle) <= self.front_cone_rad:
                 if r < min_d:
                     min_d = r
         self.min_front_range = min_d
+        self.last_scan_s = self._now_s()
 
     def _on_heartbeat(self, _msg: String) -> None:
-        self.last_heartbeat_wall = time.monotonic()
+        self._heartbeat_received = True
+        self.last_heartbeat_s = self._now_s()
         if not self.connected:
             self.connected = True
             if self.state == "SAFE_STOP" and not self.software_stopped:
                 self.state = "IDLE"
+                self.nav_state = "IDLE"
                 self.error_message = ""
+                self.get_logger().info(f"{self.robot_id} fleet heartbeat restored -> IDLE.")
 
     def _on_fleet_safety_stop(self, msg: String) -> None:
         try:
@@ -209,7 +235,7 @@ class RobotAgentNode(Node):
 
     def _clear_software_stop(self) -> None:
         self.software_stopped = False
-        if self.state == "SAFE_STOP":
+        if self.state in ("SAFE_STOP", "FAULT"):
             self.state = "IDLE"
             self.nav_state = "IDLE"
             self.error_message = ""
@@ -242,6 +268,10 @@ class RobotAgentNode(Node):
         if action == "set_fault":
             self._activate_software_stop(cmd.get("reason", "Simulated robot fault"))
             self.state = "FAULT"
+            return
+        if action == "clear_payload":
+            self.has_payload = False
+            self.payload_id = ""
             return
 
         if self.software_stopped or not self.connected:
@@ -276,6 +306,9 @@ class RobotAgentNode(Node):
         elif action == "pickup":
             self.state = "PICKING_UP"
             self.nav_state = "IDLE"
+            self.active_goal_xy = None
+            self._cancel_nav2_goal()
+            self.cmd_vel_pub.publish(Twist())
             self.has_payload = True
             self.payload_id = str(cmd.get("parcel_id", "PARCEL"))
             self.current_task_id = str(cmd.get("task_id", self.current_task_id))
@@ -284,6 +317,9 @@ class RobotAgentNode(Node):
         elif action == "dropoff":
             self.state = "DROPPING_OFF"
             self.nav_state = "IDLE"
+            self.active_goal_xy = None
+            self._cancel_nav2_goal()
+            self.cmd_vel_pub.publish(Twist())
             self.has_payload = False
             self.payload_id = ""
             self.task_progress = 1.0
@@ -306,6 +342,7 @@ class RobotAgentNode(Node):
             self.task_progress = 0.0
             self.active_goal_xy = None
             self._cancel_nav2_goal()
+            self.cmd_vel_pub.publish(Twist())
 
     def _send_nav2_goal(self, x: float, y: float, yaw: float) -> None:
         if not self.nav2_client.wait_for_server(timeout_sec=0.5):
@@ -349,7 +386,6 @@ class RobotAgentNode(Node):
         try:
             res = future.result()
             status = res.status
-            # GoalStatus.STATUS_SUCCEEDED == 4
             if status == 4:
                 self.nav_state = "SUCCEEDED"
                 self.active_goal_xy = None
@@ -374,7 +410,7 @@ class RobotAgentNode(Node):
             nyaw = quat_to_yaw(q.x, q.y, q.z, q.w)
 
             step = math.hypot(nx - self.prev_x, ny - self.prev_y)
-            if step < 1.5:  # ignore initial jump
+            if step < 1.5:  # ignore initial TF jump
                 self.distance_traveled_m += step
             self.prev_x, self.prev_y = nx, ny
             self.x, self.y, self.yaw = nx, ny, nyaw
@@ -386,7 +422,7 @@ class RobotAgentNode(Node):
         tw = Twist()
         if self.active_goal_xy is None:
             return tw
-        gx, gy, gyaw = self.active_goal_xy
+        gx, gy, _gyaw = self.active_goal_xy
         dx = gx - self.x
         dy = gy - self.y
         dist = math.hypot(dx, dy)
@@ -405,24 +441,32 @@ class RobotAgentNode(Node):
         return tw
 
     def _safety_and_control_tick(self) -> None:
-        now_wall = time.monotonic()
-        dt = max(0.001, min(0.5, now_wall - self._last_tick_wall))
-        self._last_tick_wall = now_wall
+        now_s = self._now_s()
+        if self._last_tick_s <= 0.0 or now_s < self._last_tick_s:
+            self._last_tick_s = now_s
+        dt = max(0.001, min(0.5, now_s - self._last_tick_s))
+        self._last_tick_s = now_s
 
-        # Heartbeat disconnect check
-        if self.require_heartbeat and (now_wall - self.last_heartbeat_wall > self.heartbeat_timeout_s):
-            self.connected = False
-            if self.state not in ("SAFE_STOP", "FAULT"):
-                self.state = "SAFE_STOP"
-                self.nav_state = "DISCONNECTED_STOP"
-                self.error_message = "Fleet server heartbeat lost - SAFE_STOP engaged"
-                self._cancel_nav2_goal()
+        # Heartbeat disconnect check (after initial startup grace window or once heartbeat seen)
+        if self.require_heartbeat:
+            hb_expired = (
+                (self._heartbeat_received and (now_s - self.last_heartbeat_s) > self.heartbeat_timeout_s)
+                or (not self._heartbeat_received and (now_s - self._started_ros_s) > self.heartbeat_startup_grace_s)
+            )
+            if hb_expired:
+                self.connected = False
+                if self.state not in ("SAFE_STOP", "FAULT"):
+                    self.state = "SAFE_STOP"
+                    self.nav_state = "DISCONNECTED_STOP"
+                    self.error_message = "Fleet server heartbeat lost - SAFE_STOP engaged"
+                    self.active_goal_xy = None
+                    self._cancel_nav2_goal()
 
-        # Waiting time tracking
+        # Waiting time tracking (sim-clock consistent)
         if self.state == "WAITING_TRAFFIC":
             self.waiting_time_s += dt
 
-        # Battery SOC update
+        # Battery SOC update (sim-clock consistent)
         if self.is_charging:
             delta_wh = self.charge_watts * (dt / 3600.0) * max(1.0, self.discharge_mult * 2.0)
             self.battery_pct = min(100.0, self.battery_pct + (delta_wh / self.battery_capacity_wh) * 100.0)
@@ -434,21 +478,37 @@ class RobotAgentNode(Node):
 
         # Compute guarded velocity command
         out_cmd = Twist()
-        if self.software_stopped or not self.connected or self.state in ("SAFE_STOP", "FAULT", "CHARGING", "WAITING_TRAFFIC"):
+        if (
+            self.software_stopped
+            or not self.connected
+            or self.state in ("SAFE_STOP", "FAULT", "CHARGING", "WAITING_TRAFFIC", "PICKING_UP", "DROPPING_OFF")
+        ):
             self.cmd_vel_pub.publish(out_cmd)
             return
 
         if not self.use_nav2:
-            out_cmd = self._compute_lightweight_twist()
+            if self.state == "NAVIGATING":
+                out_cmd = self._compute_lightweight_twist()
         else:
-            if (now_wall - self.last_nav_cmd_wall) <= self.cmd_timeout_s:
+            # Allow Nav2 cmd_vel_nav forwarding (including direct Nav2 action calls in Scenario 1)
+            if (now_s - self.last_nav_cmd_s) <= self.cmd_timeout_s:
                 out_cmd = Twist()
                 out_cmd.linear.x = self.last_nav_cmd.linear.x
                 out_cmd.angular.z = self.last_nav_cmd.angular.z
 
-        # Local LiDAR front collision safety guard (never blocks rotation or backup)
-        if out_cmd.linear.x > 0.0 and self.min_front_range < self.front_stop_dist_m:
-            out_cmd.linear.x = 0.0
+        # Local LiDAR front collision safety guard (proportional slowdown + hard stop + stale scan guard)
+        if out_cmd.linear.x > 0.0:
+            if self.use_nav2 and self.last_scan_s > 0.0 and (now_s - self.last_scan_s) > self.scan_timeout_s:
+                out_cmd.linear.x = 0.0
+            elif self.min_front_range < self.front_stop_dist_m:
+                out_cmd.linear.x = 0.0
+            elif self.min_front_range < self.front_slow_dist_m:
+                scale = max(
+                    0.15,
+                    (self.min_front_range - self.front_stop_dist_m)
+                    / max(0.05, self.front_slow_dist_m - self.front_stop_dist_m),
+                )
+                out_cmd.linear.x *= scale
 
         self.cmd_vel_pub.publish(out_cmd)
 
@@ -456,7 +516,6 @@ class RobotAgentNode(Node):
         self._update_pose_from_tf()
         now_msg = self.get_clock().now().to_msg()
 
-        # Publish standard BatteryState
         bat = BatteryState()
         bat.header.stamp = now_msg
         bat.header.frame_id = f"{self.robot_id}/base_link"
@@ -471,6 +530,10 @@ class RobotAgentNode(Node):
         self.battery_pub.publish(bat)
 
         # Publish RobotTelemetry
+        effective_nav_state = self.nav_state
+        if self.state == "IDLE" and self.use_nav2 and (self._now_s() - self.last_nav_cmd_s) < 1.5:
+            effective_nav_state = "EXTERNAL_NAV2"
+
         tel = RobotTelemetry()
         tel.header.stamp = now_msg
         tel.header.frame_id = "map"
@@ -489,7 +552,7 @@ class RobotAgentNode(Node):
         tel.payload_id = self.payload_id
         tel.current_task_id = self.current_task_id
         tel.task_progress = round(self.task_progress, 3)
-        tel.nav_state = self.nav_state
+        tel.nav_state = effective_nav_state
         tel.localization_ok = self.localization_ok
         tel.connected = self.connected
         tel.software_stopped = self.software_stopped

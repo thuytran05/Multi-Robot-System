@@ -1,9 +1,10 @@
 # ==============================================================================
 # warehouse_amr_system - Isolated Docker Compose Stack
-# Project Name: warehouse_amr_system
-# Network: dedicated bridge (warehouse_amr_net) - NEVER uses network_mode: host
+# Project Name: ${COMPOSE_PROJECT_NAME:-warehouse_amr_system}
+# Network: dedicated bridge - NEVER uses network_mode: host
+# Parameterized so clean-checkout / parallel verification runs never collide!
 # ==============================================================================
-name: warehouse_amr_system
+name: ${COMPOSE_PROJECT_NAME:-warehouse_amr_system}
 
 services:
   amr_ros:
@@ -14,7 +15,7 @@ services:
         USER_UID: ${USER_UID:-1000}
         USER_GID: ${USER_GID:-1000}
     image: warehouse_amr_system/ros2-jazzy:latest
-    container_name: warehouse_amr_ros
+    container_name: ${AMR_RESOURCE_PREFIX:-warehouse_amr}_ros
     restart: unless-stopped
     env_file:
       - path: ../.env
@@ -24,6 +25,7 @@ services:
       - RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-rmw_cyclonedds_cpp}
       - CYCLONEDDS_URI=file:///workspace/config/rmf/cyclonedds.xml
       - FLEET_PROFILE=${FLEET_PROFILE:-standard_5}
+      - WAREHOUSE_LAYOUT=${WAREHOUSE_LAYOUT:-auto}
       - SIM_HEADLESS=${SIM_HEADLESS:-true}
       - SIM_ENGINE=${SIM_ENGINE:-gazebo}
       - USE_SIM_TIME=${USE_SIM_TIME:-true}
@@ -40,6 +42,7 @@ services:
       - ../scripts:/workspace/scripts:ro
       - ../tests:/workspace/tests
       - ../benchmarks:/workspace/benchmarks
+      - ../.git:/workspace/.git:ro
       - warehouse_amr_ros_build:/workspace/ros2_ws/build
       - warehouse_amr_ros_install:/workspace/ros2_ws/install
       - warehouse_amr_ros_log:/workspace/ros2_ws/log
@@ -57,7 +60,7 @@ services:
 
   amr_backend:
     image: warehouse_amr_system/ros2-jazzy:latest
-    container_name: warehouse_amr_backend
+    container_name: ${AMR_RESOURCE_PREFIX:-warehouse_amr}_backend
     depends_on:
       - amr_ros
     restart: unless-stopped
@@ -72,6 +75,7 @@ services:
       - AMR_DATA_DIR=/workspace/benchmarks/logs
       - BACKEND_PORT=18080
       - FLEET_PROFILE=${FLEET_PROFILE:-standard_5}
+      - WAREHOUSE_LAYOUT=${WAREHOUSE_LAYOUT:-auto}
       - SIM_ENGINE=${SIM_ENGINE:-gazebo}
     ports:
       - "127.0.0.1:${BACKEND_PORT:-18080}:18080"
@@ -98,7 +102,7 @@ services:
       context: ..
       dockerfile: docker/frontend.Dockerfile
     image: warehouse_amr_system/frontend:latest
-    container_name: warehouse_amr_frontend
+    container_name: ${AMR_RESOURCE_PREFIX:-warehouse_amr}_frontend
     depends_on:
       - amr_backend
     restart: unless-stopped
@@ -109,13 +113,13 @@ services:
 
 networks:
   warehouse_amr_net:
-    name: warehouse_amr_net
+    name: ${AMR_RESOURCE_PREFIX:-warehouse_amr}_net
     driver: bridge
 
 volumes:
   warehouse_amr_ros_build:
-    name: warehouse_amr_ros_build
+    name: ${AMR_RESOURCE_PREFIX:-warehouse_amr}_ros_build
   warehouse_amr_ros_install:
-    name: warehouse_amr_ros_install
+    name: ${AMR_RESOURCE_PREFIX:-warehouse_amr}_ros_install
   warehouse_amr_ros_log:
-    name: warehouse_amr_ros_log
+    name: ${AMR_RESOURCE_PREFIX:-warehouse_amr}_ros_log
