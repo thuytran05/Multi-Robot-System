@@ -1,0 +1,21 @@
+{
+  "timestamp": "2026-12-25T14:32:45Z",
+  "commit_sha": "unknown",
+  "profile": "dev_1",
+  "sim_engine": "gazebo",
+  "seed": 42,
+  "robot_count": 1,
+  "tasks_dispatched": 2,
+  "tasks_completed": 1,
+  "task_success_rate_pct": 50.0,
+  "makespan_s": 150.0,
+  "throughput_tasks_per_min": 0.4,
+  "avg_completion_time_s": 100.75,
+  "total_distance_m": 52.43,
+  "total_waiting_time_s": 0.0,
+  "collision_count": 0,
+  "deadlock_count": 0,
+  "avg_cpu_pct": 10.9,
+  "peak_ram_mib": 6122.6,
+  "gazebo_rtf": 1.0
+}
