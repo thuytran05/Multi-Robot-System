@@ -1,0 +1,17 @@
+# Phase 8 Template: Differential Drive Encoder & Motor Calibration
+kinematics:
+  wheel_diameter_m: 0.087          # CONFIRMED_SPEC
+  wheel_radius_m: 0.0435           # CONFIRMED_SPEC
+  wheel_separation_m: 0.32         # SIMULATION_ASSUMPTION -> MEASURE center-to-center!
+  encoder_cpr_output_shaft: 1320   # SIMULATION_ASSUMPTION -> MEASURE ticks per 10 wheel revs!
+  motor_driver: "TBD_VERIFY"       # e.g., BTS7960 / L298N / Cytron MDD10A
+  pid_gains:
+    kp: 0.6                        # SIMULATION_ASSUMPTION -> Tune on unloaded wheels first
+    ki: 0.15
+    kd: 0.02
+  calibration_procedure:
+    - "1. Elevate drive wheels off floor; verify positive cmd_vel.linear.x spins BOTH wheels forward."
+    - "2. Verify positive cmd_vel.angular.z spins right wheel forward and left wheel backward."
+    - "3. Rotate wheel manually 10 revolutions; record raw ticks -> encoder_cpr = ticks / 10."
+    - "4. Drive straight 2.00 m on floor; adjust wheel_radius if odometry error > 2%."
+    - "5. Rotate 360 deg in place; adjust wheel_separation if yaw error > 2 deg."

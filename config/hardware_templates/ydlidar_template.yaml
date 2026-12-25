@@ -1,0 +1,24 @@
+# Phase 8 Template: YDLIDAR ROS 2 Jazzy Driver Configuration
+# Exact YDLIDAR model TBD; update baudrate/range/frequency after checking model sticker.
+ydlidar_ros2_driver_node:
+  ros__parameters:
+    port: "/dev/amr_lidar"
+    frame_id: "robot_01/laser_link"
+    ignore_array: ""
+    baudrate: 128000                 # SIMULATION_ASSUMPTION (verify per YDLIDAR X4/G2/T-mini)
+    lidar_type: 1                    # TYPE_TRIANGLE
+    device_type: 0                   # YDLIDAR_TYPE_SERIAL
+    sample_rate: 5
+    abnormal_check_count: 4
+    fixed_resolution: true
+    reversion: false
+    inverted: true
+    auto_reconnect: true
+    isSingleChannel: false
+    intensity: false
+    support_motor_dtr: true
+    angle_max: 180.0
+    angle_min: -180.0
+    range_max: 10.0
+    range_min: 0.14
+    frequency: 8.0

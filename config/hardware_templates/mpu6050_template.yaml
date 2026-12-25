@@ -1,0 +1,12 @@
+# Phase 8 Template: MPU6050 IMU Calibration & EKF Interface Contract
+imu_sensor:
+  model: MPU6050
+  bus: i2c
+  i2c_address: "0x68"
+  frame_id: "robot_01/imu_link"
+  topic: "/robot_01/imu/data"
+  rate_hz: 50
+  calibration_required:
+    - "Gyro Z bias calibration (robot stationary for 5s on boot)"
+    - "Accelerometer mounting orientation check (+Z up, +X forward)"
+    - "Verify angular velocity covariance diagonal (~0.0004 rad^2/s^2)"

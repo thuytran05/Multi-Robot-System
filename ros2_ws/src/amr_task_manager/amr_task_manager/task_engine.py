@@ -1,0 +1,277 @@
+"""
+Core WMS Task Queue, Deterministic Generator, and Multi-Factor Robot Allocator.
+Scenario-agnostic core: loads inbound/sorting/charger stations from YAML config.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+import math
+import random
+import time
+from typing import Any
+
+
+@dataclass
+class SortingTask:
+    task_id: str
+    parcel_id: str
+    pickup_station: str
+    dropoff_station: str
+    priority: int = 2  # 1=LOW, 2=NORMAL, 3=HIGH, 4=URGENT
+    status: str = "PENDING"  # PENDING|ASSIGNED|PICKING_UP|IN_TRANSIT|DROPPING_OFF|COMPLETED|CANCELLED|PAUSED|FAILED
+    assigned_robot: str = ""
+    progress: float = 0.0
+    created_time: float = field(default_factory=time.time)
+    started_time: float = 0.0
+    completed_time: float = 0.0
+    estimated_duration: float = 0.0
+    source: str = "manual"  # manual | auto | charging
+    error_message: str = ""
+    phase: str = "TO_PICKUP"  # TO_PICKUP | PICKING_UP | TO_DROPOFF | DROPPING_OFF | TO_CHARGER | CHARGING
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class TaskEngine:
+    """Manages sorting & charging tasks, deterministic WMS generation, and battery-aware bidding."""
+
+    def __init__(
+        self,
+        inbound_stations: list[str],
+        sorting_stations: list[str],
+        station_coords: dict[str, tuple[float, float]],
+        seed: int = 42,
+        low_battery_pct: float = 25.0,
+        critical_battery_pct: float = 12.0,
+    ) -> None:
+        self.inbound_stations = list(inbound_stations)
+        self.sorting_stations = list(sorting_stations)
+        self.station_coords = dict(station_coords)
+        self.seed = seed
+        self.rng = random.Random(seed)
+        self.low_battery_pct = low_battery_pct
+        self.critical_battery_pct = critical_battery_pct
+
+        self._seq = 0
+        self.tasks: dict[str, SortingTask] = {}
+        self.auto_enabled: bool = False
+        self.auto_interval_s: float = 12.0
+
+    def reset_seed(self, seed: int) -> None:
+        self.seed = seed
+        self.rng = random.Random(seed)
+
+    def create_task(
+        self,
+        pickup_station: str | None = None,
+        dropoff_station: str | None = None,
+        priority: int = 2,
+        parcel_id: str | None = None,
+        source: str = "manual",
+    ) -> SortingTask:
+        self._seq += 1
+        tid = f"TASK-{self._seq:04d}"
+        pid = parcel_id or f"PKG-{self.seed}-{self._seq:04d}"
+
+        if not pickup_station:
+            pickup_station = self.rng.choice(self.inbound_stations)
+        if not dropoff_station:
+            dropoff_station = self.rng.choice(self.sorting_stations)
+
+        if pickup_station not in self.station_coords:
+            raise ValueError(f"Unknown pickup station: {pickup_station}")
+        if dropoff_station not in self.station_coords:
+            raise ValueError(f"Unknown dropoff station: {dropoff_station}")
+
+        px, py = self.station_coords[pickup_station]
+        dx, dy = self.station_coords[dropoff_station]
+        est_dist = math.hypot(dx - px, dy - py)
+        est_dur = round(est_dist / 0.45 + 6.0, 1)
+
+        task = SortingTask(
+            task_id=tid,
+            parcel_id=pid,
+            pickup_station=pickup_station,
+            dropoff_station=dropoff_station,
+            priority=max(1, min(4, int(priority))),
+            source=source,
+            estimated_duration=est_dur,
+        )
+        self.tasks[tid] = task
+        return task
+
+    def create_charging_task(self, robot_id: str, charger_station: str) -> SortingTask:
+        self._seq += 1
+        tid = f"CHG-{self._seq:04d}"
+        task = SortingTask(
+            task_id=tid,
+            parcel_id=f"CHARGE-{robot_id}",
+            pickup_station=charger_station,
+            dropoff_station=charger_station,
+            priority=4,
+            status="ASSIGNED",
+            assigned_robot=robot_id,
+            started_time=time.time(),
+            estimated_duration=30.0,
+            source="charging",
+            phase="TO_CHARGER",
+        )
+        self.tasks[tid] = task
+        return task
+
+    def generate_auto_task(self) -> SortingTask:
+        priority = self.rng.choices([1, 2, 3, 4], weights=[0.15, 0.55, 0.22, 0.08], k=1)[0]
+        return self.create_task(priority=priority, source="auto")
+
+    def cancel_task(self, task_id: str) -> tuple[bool, str]:
+        task = self.tasks.get(task_id)
+        if not task:
+            return False, f"Task {task_id} not found"
+        if task.status in ("COMPLETED", "CANCELLED"):
+            return False, f"Task {task_id} is already {task.status}"
+        task.status = "CANCELLED"
+        task.completed_time = time.time()
+        return True, f"Task {task_id} cancelled"
+
+    def pause_task(self, task_id: str) -> tuple[bool, str]:
+        task = self.tasks.get(task_id)
+        if not task:
+            return False, f"Task {task_id} not found"
+        if task.status not in ("PENDING", "ASSIGNED", "IN_TRANSIT"):
+            return False, f"Cannot pause task in state {task.status}"
+        task.status = "PAUSED"
+        return True, f"Task {task_id} paused"
+
+    def resume_task(self, task_id: str) -> tuple[bool, str]:
+        task = self.tasks.get(task_id)
+        if not task:
+            return False, f"Task {task_id} not found"
+        if task.status != "PAUSED":
+            return False, f"Task {task_id} is not paused"
+        task.status = "ASSIGNED" if task.assigned_robot else "PENDING"
+        return True, f"Task {task_id} resumed"
+
+    def reassign_task(self, task_id: str, reason: str = "") -> bool:
+        """Re-queue task safely if parcel has not been picked up yet."""
+        task = self.tasks.get(task_id)
+        if not task or task.source == "charging":
+            return False
+        if task.phase in ("TO_PICKUP",):
+            task.assigned_robot = ""
+            task.status = "PENDING"
+            task.progress = 0.0
+            task.error_message = f"Reassigned: {reason}" if reason else ""
+            return True
+        # If robot already holds parcel, cannot teleport parcel; mark FAILED for operator recovery
+        task.status = "FAILED"
+        task.error_message = f"Robot fault while carrying parcel {task.parcel_id}: {reason}"
+        return False
+
+    def pending_tasks_sorted(self) -> list[SortingTask]:
+        pending = [t for t in self.tasks.values() if t.status == "PENDING"]
+        # Highest priority first, then FIFO (oldest created_time)
+        pending.sort(key=lambda t: (-t.priority, t.created_time))
+        return pending
+
+    def estimate_required_battery_pct(
+        self,
+        robot_xy: tuple[float, float],
+        pickup_station: str,
+        dropoff_station: str,
+        nearest_charger_xy: tuple[float, float],
+    ) -> float:
+        """Conservative energy margin to finish trip AND reach nearest charger."""
+        px, py = self.station_coords[pickup_station]
+        dx, dy = self.station_coords[dropoff_station]
+        cx, cy = nearest_charger_xy
+        total_dist = (
+            math.hypot(px - robot_xy[0], py - robot_xy[1])
+            + math.hypot(dx - px, dy - py)
+            + math.hypot(cx - dx, cy - dy)
+        )
+        # ~0.25% SOC per meter conservative estimate + 5% safety reserve
+        return total_dist * 0.25 + 5.0
+
+    def select_best_robot(
+        self,
+        task: SortingTask,
+        robots: dict[str, dict[str, Any]],
+        charger_coords: list[tuple[float, float]],
+        traffic_congestion: float = 0.0,
+    ) -> str | None:
+        """
+        Multi-factor industrial task allocation:
+        Considers availability, battery feasibility margin, travel distance/ETA,
+        current queue, priority, and traffic condition.
+        """
+        px, py = self.station_coords[task.pickup_station]
+        dx, dy = self.station_coords[task.dropoff_station]
+        trip_dist = math.hypot(dx - px, dy - py)
+
+        best_rid: str | None = None
+        best_cost = float("inf")
+
+        for rid, r in robots.items():
+            if r.get("software_stopped") or not r.get("connected", True):
+                continue
+            if r.get("state") not in ("IDLE",):
+                continue
+            if r.get("current_task_id"):
+                continue
+
+            rx, ry = float(r.get("x", 0.0)), float(r.get("y", 0.0))
+            bat = float(r.get("battery_pct", 100.0))
+
+            # Nearest charger from dropoff
+            nearest_c = min(
+                charger_coords,
+                key=lambda c: math.hypot(c[0] - dx, c[1] - dy),
+                default=(4.5, 14.0),
+            )
+            req_bat = self.estimate_required_battery_pct((rx, ry), task.pickup_station, task.dropoff_station, nearest_c)
+
+            # HARD SAFETY GATE: do not assign if battery cannot finish trip + reach charger
+            if bat < self.low_battery_pct or (bat - req_bat) < self.critical_battery_pct:
+                continue
+
+            dist_to_pickup = math.hypot(px - rx, py - ry)
+            est_eta_s = (dist_to_pickup + trip_dist) / 0.50
+            battery_penalty = max(0.0, (60.0 - bat) * 0.15)
+            traffic_penalty = traffic_congestion * 2.0
+            cost = est_eta_s + battery_penalty + traffic_penalty
+
+            if cost < best_cost:
+                best_cost = cost
+                best_rid = rid
+
+        return best_rid
+
+    def summary_metrics(self) -> dict[str, Any]:
+        all_tasks = [t for t in self.tasks.values() if t.source != "charging"]
+        completed = [t for t in all_tasks if t.status == "COMPLETED"]
+        active = [t for t in all_tasks if t.status in ("ASSIGNED", "PICKING_UP", "IN_TRANSIT", "DROPPING_OFF")]
+        pending = [t for t in all_tasks if t.status == "PENDING"]
+        failed = [t for t in all_tasks if t.status == "FAILED"]
+        cancelled = [t for t in all_tasks if t.status == "CANCELLED"]
+
+        durations = [
+            (t.completed_time - t.started_time)
+            for t in completed
+            if t.completed_time > t.started_time > 0
+        ]
+        avg_time = round(sum(durations) / len(durations), 2) if durations else 0.0
+
+        return {
+            "total_tasks": len(all_tasks),
+            "completed_tasks": len(completed),
+            "active_tasks": len(active),
+            "pending_tasks": len(pending),
+            "failed_tasks": len(failed),
+            "cancelled_tasks": len(cancelled),
+            "avg_completion_time_s": avg_time,
+            "success_rate_pct": round(
+                (len(completed) / max(1, len(completed) + len(failed))) * 100.0, 1
+            ) if (completed or failed) else 100.0,
+        }

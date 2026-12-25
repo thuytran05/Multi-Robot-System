@@ -1,0 +1,14 @@
+# Phase 8 Template: Fleet Wi-Fi & CycloneDDS Network Isolation Configuration
+network:
+  fleet_subnet: "192.168.50.0/24"
+  central_server_ip: "192.168.50.10"
+  robots:
+    robot_01: "192.168.50.101"
+    robot_02: "192.168.50.102"
+    robot_03: "192.168.50.103"
+  ros_domain_id: 77
+  rmw_implementation: rmw_cyclonedds_cpp
+  security_notes:
+    - "ROS_DOMAIN_ID is NOT a security boundary; deploy dedicated VLAN + WPA3 + firewall."
+    - "Enable SROS2 DDS Security (keystore/enclaves) before production warehouse rollout."
+    - "Bind Fleet Dashboard backend behind authenticated reverse proxy if accessed off localhost."

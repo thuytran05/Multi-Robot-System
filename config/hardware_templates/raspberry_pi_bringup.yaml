@@ -1,0 +1,14 @@
+# Phase 8 Template: Raspberry Pi Onboard ROS 2 Jazzy Configuration
+robot_id: robot_01
+ros_distro: jazzy
+ros_domain_id: 77
+rmw_implementation: rmw_cyclonedds_cpp
+namespace_prefix: "/robot_01"
+use_sim_time: false
+udev_rules:
+  esp32_serial: "/dev/amr_esp32"   # Map by USB vendor/product ID
+  ydlidar_serial: "/dev/amr_lidar" # Map by USB serial adapter
+services:
+  microros_agent_baud: 921600
+  ekf_frequency_hz: 50.0
+  robot_agent_heartbeat_timeout_s: 3.0

@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>amr_hardware</name>
+  <version>0.1.0</version>
+  <description>Sim2Real hardware bringup templates for Raspberry Pi, ESP32-S3 micro-ROS, YDLIDAR, and MPU6050 (Phase 8 Deferred).</description>
+  <maintainer email="chimcanhcut790@gmail.com">thuytran05</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>amr_description</exec_depend>
+  <exec_depend>amr_localization</exec_depend>
+  <exec_depend>amr_navigation</exec_depend>
+  <exec_depend>amr_robot_agent</exec_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

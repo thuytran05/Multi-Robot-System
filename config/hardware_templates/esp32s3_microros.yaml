@@ -1,0 +1,31 @@
+# Phase 8 Template: ESP32-S3 micro-ROS Firmware & Agent Contract
+# DO NOT FLASH without verifying hardware pinout & encoder CPR on real robot.
+mcu: esp32-s3
+transport: serial   # serial or wifi_udp (prefer USB serial for low-latency reliability)
+serial_device: "/dev/amr_esp32"
+baud_rate: 921600
+ros_domain_id: 77
+namespace: "/robot_01"
+
+topics:
+  subscribe:
+    - name: "cmd_vel"
+      type: "geometry_msgs/msg/Twist"
+      watchdog_timeout_ms: 500       # Active motor stop if cmd_vel stale > 500 ms
+  publish:
+    - name: "odom/unfiltered"
+      type: "nav_msgs/msg/Odometry"
+      rate_hz: 30
+    - name: "imu/data"
+      type: "sensor_msgs/msg/Imu"
+      rate_hz: 50
+    - name: "joint_states"
+      type: "sensor_msgs/msg/JointState"
+      rate_hz: 30
+    - name: "battery_state"
+      type: "sensor_msgs/msg/BatteryState"
+      rate_hz: 2
+
+safety:
+  hardware_estop_pin: "TBD_MEASURE"  # Dedicated physical NC relay cutting motor power
+  software_watchdog_enabled: true    # Fix legacy issue: ensure WDT_TIMEOUT is enabled!

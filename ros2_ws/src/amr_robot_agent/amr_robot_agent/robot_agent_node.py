@@ -1,0 +1,520 @@
+"""
+Per-Robot Autonomous Agent Node (`amr_robot_agent`).
+
+Responsibilities (Distributed Autonomous Navigation side):
+  1. Velocity Safety Guard (20 Hz): command timeout (0.5s), software stop override,
+     central server heartbeat watchdog, local LiDAR collision stop.
+  2. Battery SOC Simulation: idle/motion power draw, charging state, publishes
+     standard sensor_msgs/BatteryState on /<ns>/battery_state.
+  3. Goal Execution: wraps /<ns>/navigate_to_pose (Nav2) in Gazebo/Real mode,
+     or direct kinematic controller in `lightweight` scale mode.
+  4. Telemetry: reads localized pose from TF (map -> <ns>/base_footprint, NEVER
+     ground truth) and publishes RobotTelemetry on /<ns>/robot_status and
+     /fleet/robot_telemetry.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import time
+from typing import Any
+
+from amr_interfaces.msg import RobotTelemetry
+from geometry_msgs.msg import PoseStamped, Twist
+from nav2_msgs.action import NavigateToPose
+from nav_msgs.msg import Odometry
+import rclpy
+from rclpy.action import ActionClient
+from rclpy.duration import Duration
+from rclpy.node import Node
+from rclpy.qos import QoSProfile, ReliabilityPolicy
+from sensor_msgs.msg import BatteryState, LaserScan
+from std_msgs.msg import String
+import tf2_ros
+
+
+def quat_to_yaw(x: float, y: float, z: float, w: float) -> float:
+    siny_cosp = 2.0 * (w * z + x * y)
+    cosy_cosp = 1.0 - 2.0 * (y * y + z * z)
+    return math.atan2(siny_cosp, cosy_cosp)
+
+
+def yaw_to_quat(yaw: float) -> tuple[float, float, float, float]:
+    return (0.0, 0.0, math.sin(yaw * 0.5), math.cos(yaw * 0.5))
+
+
+class RobotAgentNode(Node):
+    def __init__(self) -> None:
+        super().__init__("robot_agent")
+
+        self.declare_parameter("robot_id", "robot_01")
+        self.declare_parameter("robot_profile", "diff_drive")
+        self.declare_parameter("sim_engine", "gazebo")
+        self.declare_parameter("initial_x", 4.5)
+        self.declare_parameter("initial_y", 1.0)
+        self.declare_parameter("initial_yaw", 1.5708)
+        self.declare_parameter("initial_battery_pct", 100.0)
+        self.declare_parameter("battery_capacity_wh", 240.0)
+        self.declare_parameter("battery_idle_watts", 18.0)
+        self.declare_parameter("battery_drive_watts", 45.0)
+        self.declare_parameter("battery_charge_watts", 120.0)
+        self.declare_parameter("discharge_multiplier", 1.0)
+        self.declare_parameter("cmd_timeout_s", 0.5)
+        self.declare_parameter("front_stop_dist_m", 0.28)
+        self.declare_parameter("require_fleet_heartbeat", False)
+        self.declare_parameter("heartbeat_timeout_s", 6.0)
+
+        self.robot_id: str = str(self.get_parameter("robot_id").value)
+        self.robot_profile: str = str(self.get_parameter("robot_profile").value)
+        self.sim_engine: str = str(self.get_parameter("sim_engine").value)
+
+        # Pose & velocity (localized via TF map -> <ns>/base_footprint)
+        self.x: float = float(self.get_parameter("initial_x").value)
+        self.y: float = float(self.get_parameter("initial_y").value)
+        self.yaw: float = float(self.get_parameter("initial_yaw").value)
+        self.prev_x: float = self.x
+        self.prev_y: float = self.y
+        self.linear_vel: float = 0.0
+        self.angular_vel: float = 0.0
+        self.localization_ok: bool = False
+        self.distance_traveled_m: float = 0.0
+        self.waiting_time_s: float = 0.0
+
+        # Battery model
+        self.battery_pct: float = float(self.get_parameter("initial_battery_pct").value)
+        self.battery_capacity_wh: float = float(self.get_parameter("battery_capacity_wh").value)
+        self.idle_watts: float = float(self.get_parameter("battery_idle_watts").value)
+        self.drive_watts: float = float(self.get_parameter("battery_drive_watts").value)
+        self.charge_watts: float = float(self.get_parameter("battery_charge_watts").value)
+        self.discharge_mult: float = float(self.get_parameter("discharge_multiplier").value)
+        self.is_charging: bool = False
+
+        # Operational state
+        self.state: str = "IDLE"
+        self.nav_state: str = "IDLE"
+        self.has_payload: bool = False
+        self.payload_id: str = ""
+        self.current_task_id: str = ""
+        self.task_progress: float = 0.0
+        self.current_waypoint: str = ""
+        self.destination_station: str = ""
+        self.route_waypoints: list[str] = []
+        self.error_message: str = ""
+
+        # Safety state
+        self.software_stopped: bool = False
+        self.connected: bool = True
+        self.cmd_timeout_s: float = float(self.get_parameter("cmd_timeout_s").value)
+        self.front_stop_dist_m: float = float(self.get_parameter("front_stop_dist_m").value)
+        self.require_heartbeat: bool = bool(self.get_parameter("require_fleet_heartbeat").value)
+        self.heartbeat_timeout_s: float = float(self.get_parameter("heartbeat_timeout_s").value)
+        self.last_heartbeat_wall: float = time.monotonic()
+        self.last_nav_cmd: Twist = Twist()
+        self.last_nav_cmd_wall: float = 0.0
+        self.min_front_range: float = 10.0
+
+        # Goal tracking
+        self.active_goal_xy: tuple[float, float, float] | None = None
+        self.nav2_goal_handle: Any = None
+        self.nav2_goal_seq: int = 0
+        self.use_nav2: bool = (self.sim_engine == "gazebo")
+
+        # TF listener
+        self.tf_buffer = tf2_ros.Buffer()
+        self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
+
+        # Publishers
+        self.cmd_vel_pub = self.create_publisher(Twist, f"/{self.robot_id}/cmd_vel", 10)
+        self.battery_pub = self.create_publisher(BatteryState, f"/{self.robot_id}/battery_state", 10)
+        self.status_pub = self.create_publisher(RobotTelemetry, f"/{self.robot_id}/robot_status", 10)
+        self.fleet_pub = self.create_publisher(RobotTelemetry, "/fleet/robot_telemetry", 20)
+
+        # Subscriptions
+        sensor_qos = QoSProfile(depth=5, reliability=ReliabilityPolicy.BEST_EFFORT)
+        self.create_subscription(Twist, f"/{self.robot_id}/cmd_vel_nav", self._on_nav_cmd, 10)
+        self.create_subscription(Odometry, f"/{self.robot_id}/odom", self._on_odom, 10)
+        self.create_subscription(LaserScan, f"/{self.robot_id}/scan", self._on_scan, sensor_qos)
+        self.create_subscription(String, f"/{self.robot_id}/agent_command", self._on_agent_command, 10)
+        self.create_subscription(String, "/fleet/heartbeat", self._on_heartbeat, 10)
+        self.create_subscription(String, "/fleet/safety_stop", self._on_fleet_safety_stop, 10)
+
+        # Nav2 Action Client
+        self.nav2_client = ActionClient(self, NavigateToPose, f"/{self.robot_id}/navigate_to_pose")
+
+        # Timers
+        self._last_tick_wall = time.monotonic()
+        self.safety_timer = self.create_timer(0.05, self._safety_and_control_tick)  # 20 Hz
+        self.telemetry_timer = self.create_timer(0.20, self._telemetry_tick)        # 5 Hz
+
+        self.get_logger().info(
+            f"RobotAgent started for {self.robot_id} (engine={self.sim_engine}, nav2={self.use_nav2})."
+        )
+
+    def _on_nav_cmd(self, msg: Twist) -> None:
+        self.last_nav_cmd = msg
+        self.last_nav_cmd_wall = time.monotonic()
+
+    def _on_odom(self, msg: Odometry) -> None:
+        self.linear_vel = float(msg.twist.twist.linear.x)
+        self.angular_vel = float(msg.twist.twist.angular.z)
+
+    def _on_scan(self, msg: LaserScan) -> None:
+        if not msg.ranges:
+            return
+        # Check front +-30 deg sector
+        n = len(msg.ranges)
+        min_d = msg.range_max
+        for i, r in enumerate(msg.ranges):
+            if not math.isfinite(r) or r < msg.range_min:
+                continue
+            angle = msg.angle_min + i * msg.angle_increment
+            # Normalize to [-pi, pi]
+            angle = math.atan2(math.sin(angle), math.cos(angle))
+            if abs(angle) <= math.radians(30.0):
+                if r < min_d:
+                    min_d = r
+        self.min_front_range = min_d
+
+    def _on_heartbeat(self, _msg: String) -> None:
+        self.last_heartbeat_wall = time.monotonic()
+        if not self.connected:
+            self.connected = True
+            if self.state == "SAFE_STOP" and not self.software_stopped:
+                self.state = "IDLE"
+                self.error_message = ""
+
+    def _on_fleet_safety_stop(self, msg: String) -> None:
+        try:
+            data = json.loads(msg.data)
+        except Exception:
+            return
+        action = data.get("action", "")
+        target = data.get("target_id", "ALL")
+        if target not in ("ALL", self.robot_id):
+            return
+        if action == "stop":
+            self._activate_software_stop(data.get("reason", "Fleet SOFTWARE_STOP"))
+        elif action == "resume":
+            self._clear_software_stop()
+
+    def _activate_software_stop(self, reason: str) -> None:
+        self.software_stopped = True
+        self.state = "SAFE_STOP"
+        self.nav_state = "STOPPED"
+        self.error_message = f"SOFTWARE_STOP: {reason}"
+        self.active_goal_xy = None
+        self._cancel_nav2_goal()
+        self.cmd_vel_pub.publish(Twist())
+
+    def _clear_software_stop(self) -> None:
+        self.software_stopped = False
+        if self.state == "SAFE_STOP":
+            self.state = "IDLE"
+            self.nav_state = "IDLE"
+            self.error_message = ""
+
+    def _cancel_nav2_goal(self) -> None:
+        if self.nav2_goal_handle is not None:
+            try:
+                self.nav2_goal_handle.cancel_goal_async()
+            except Exception:
+                pass
+            self.nav2_goal_handle = None
+
+    def _on_agent_command(self, msg: String) -> None:
+        try:
+            cmd = json.loads(msg.data)
+        except Exception as exc:
+            self.get_logger().warning(f"Invalid agent_command JSON: {exc}")
+            return
+
+        action = cmd.get("action", "")
+        if action == "stop_robot":
+            self._activate_software_stop(cmd.get("reason", "Operator Stop Robot"))
+            return
+        if action == "resume_robot":
+            self._clear_software_stop()
+            return
+        if action == "set_battery":
+            self.battery_pct = max(0.0, min(100.0, float(cmd.get("battery_pct", self.battery_pct))))
+            return
+        if action == "set_fault":
+            self._activate_software_stop(cmd.get("reason", "Simulated robot fault"))
+            self.state = "FAULT"
+            return
+
+        if self.software_stopped or not self.connected:
+            self.get_logger().warning(
+                f"{self.robot_id} ignoring command '{action}' while stopped/disconnected."
+            )
+            return
+
+        if action == "navigate_to":
+            gx = float(cmd["x"])
+            gy = float(cmd["y"])
+            gyaw = float(cmd.get("yaw", 0.0))
+            self.current_task_id = str(cmd.get("task_id", self.current_task_id))
+            self.destination_station = str(cmd.get("destination", ""))
+            self.current_waypoint = str(cmd.get("waypoint", ""))
+            self.route_waypoints = list(cmd.get("route", []))
+            self.task_progress = float(cmd.get("progress", self.task_progress))
+            self.is_charging = False
+            self.state = "NAVIGATING"
+            self.nav_state = "ACTIVE"
+            self.active_goal_xy = (gx, gy, gyaw)
+            if self.use_nav2:
+                self._send_nav2_goal(gx, gy, gyaw)
+
+        elif action == "hold_traffic":
+            self.state = "WAITING_TRAFFIC"
+            self.nav_state = "HOLDING"
+            self.active_goal_xy = None
+            self._cancel_nav2_goal()
+            self.cmd_vel_pub.publish(Twist())
+
+        elif action == "pickup":
+            self.state = "PICKING_UP"
+            self.nav_state = "IDLE"
+            self.has_payload = True
+            self.payload_id = str(cmd.get("parcel_id", "PARCEL"))
+            self.current_task_id = str(cmd.get("task_id", self.current_task_id))
+            self.task_progress = float(cmd.get("progress", 0.45))
+
+        elif action == "dropoff":
+            self.state = "DROPPING_OFF"
+            self.nav_state = "IDLE"
+            self.has_payload = False
+            self.payload_id = ""
+            self.task_progress = 1.0
+
+        elif action == "start_charging":
+            self.state = "CHARGING"
+            self.nav_state = "DOCKED"
+            self.is_charging = True
+            self.active_goal_xy = None
+            self._cancel_nav2_goal()
+            self.cmd_vel_pub.publish(Twist())
+
+        elif action == "idle":
+            self.state = "IDLE"
+            self.nav_state = "IDLE"
+            self.is_charging = False
+            self.current_task_id = ""
+            self.destination_station = ""
+            self.route_waypoints = []
+            self.task_progress = 0.0
+            self.active_goal_xy = None
+            self._cancel_nav2_goal()
+
+    def _send_nav2_goal(self, x: float, y: float, yaw: float) -> None:
+        if not self.nav2_client.wait_for_server(timeout_sec=0.5):
+            self.nav_state = "NAV2_UNAVAILABLE"
+            return
+        self.nav2_goal_seq += 1
+        seq = self.nav2_goal_seq
+        goal = NavigateToPose.Goal()
+        goal.pose = PoseStamped()
+        goal.pose.header.frame_id = "map"
+        goal.pose.header.stamp = self.get_clock().now().to_msg()
+        goal.pose.pose.position.x = x
+        goal.pose.pose.position.y = y
+        qx, qy, qz, qw = yaw_to_quat(yaw)
+        goal.pose.pose.orientation.x = qx
+        goal.pose.pose.orientation.y = qy
+        goal.pose.pose.orientation.z = qz
+        goal.pose.pose.orientation.w = qw
+
+        send_future = self.nav2_client.send_goal_async(goal)
+        send_future.add_done_callback(lambda f, s=seq: self._on_nav2_goal_response(f, s))
+
+    def _on_nav2_goal_response(self, future: Any, seq: int) -> None:
+        if seq != self.nav2_goal_seq:
+            return
+        try:
+            handle = future.result()
+        except Exception:
+            self.nav_state = "FAILED"
+            return
+        if not handle or not handle.accepted:
+            self.nav_state = "REJECTED"
+            return
+        self.nav2_goal_handle = handle
+        res_future = handle.get_result_async()
+        res_future.add_done_callback(lambda f, s=seq: self._on_nav2_result(f, s))
+
+    def _on_nav2_result(self, future: Any, seq: int) -> None:
+        if seq != self.nav2_goal_seq:
+            return
+        try:
+            res = future.result()
+            status = res.status
+            # GoalStatus.STATUS_SUCCEEDED == 4
+            if status == 4:
+                self.nav_state = "SUCCEEDED"
+                self.active_goal_xy = None
+            elif status == 5:
+                self.nav_state = "CANCELED"
+            else:
+                self.nav_state = f"ABORTED_{status}"
+        except Exception:
+            self.nav_state = "FAILED"
+
+    def _update_pose_from_tf(self) -> None:
+        try:
+            tf = self.tf_buffer.lookup_transform(
+                "map",
+                f"{self.robot_id}/base_footprint",
+                rclpy.time.Time(),
+                timeout=Duration(seconds=0.05),
+            )
+            nx = float(tf.transform.translation.x)
+            ny = float(tf.transform.translation.y)
+            q = tf.transform.rotation
+            nyaw = quat_to_yaw(q.x, q.y, q.z, q.w)
+
+            step = math.hypot(nx - self.prev_x, ny - self.prev_y)
+            if step < 1.5:  # ignore initial jump
+                self.distance_traveled_m += step
+            self.prev_x, self.prev_y = nx, ny
+            self.x, self.y, self.yaw = nx, ny, nyaw
+            self.localization_ok = True
+        except Exception:
+            self.localization_ok = False
+
+    def _compute_lightweight_twist(self) -> Twist:
+        tw = Twist()
+        if self.active_goal_xy is None:
+            return tw
+        gx, gy, gyaw = self.active_goal_xy
+        dx = gx - self.x
+        dy = gy - self.y
+        dist = math.hypot(dx, dy)
+        if dist < 0.16:
+            self.nav_state = "SUCCEEDED"
+            self.active_goal_xy = None
+            return tw
+        target_yaw = math.atan2(dy, dx)
+        err_yaw = math.atan2(math.sin(target_yaw - self.yaw), math.cos(target_yaw - self.yaw))
+        if abs(err_yaw) > 0.45:
+            tw.angular.z = max(-1.2, min(1.2, 1.8 * err_yaw))
+            tw.linear.x = 0.08
+        else:
+            tw.angular.z = max(-1.0, min(1.0, 1.6 * err_yaw))
+            tw.linear.x = min(0.60, max(0.18, 0.9 * dist))
+        return tw
+
+    def _safety_and_control_tick(self) -> None:
+        now_wall = time.monotonic()
+        dt = max(0.001, min(0.5, now_wall - self._last_tick_wall))
+        self._last_tick_wall = now_wall
+
+        # Heartbeat disconnect check
+        if self.require_heartbeat and (now_wall - self.last_heartbeat_wall > self.heartbeat_timeout_s):
+            self.connected = False
+            if self.state not in ("SAFE_STOP", "FAULT"):
+                self.state = "SAFE_STOP"
+                self.nav_state = "DISCONNECTED_STOP"
+                self.error_message = "Fleet server heartbeat lost - SAFE_STOP engaged"
+                self._cancel_nav2_goal()
+
+        # Waiting time tracking
+        if self.state == "WAITING_TRAFFIC":
+            self.waiting_time_s += dt
+
+        # Battery SOC update
+        if self.is_charging:
+            delta_wh = self.charge_watts * (dt / 3600.0) * max(1.0, self.discharge_mult * 2.0)
+            self.battery_pct = min(100.0, self.battery_pct + (delta_wh / self.battery_capacity_wh) * 100.0)
+        else:
+            speed_ratio = min(1.0, abs(self.linear_vel) / 0.80)
+            watts = self.idle_watts + self.drive_watts * speed_ratio
+            delta_wh = watts * (dt / 3600.0) * self.discharge_mult
+            self.battery_pct = max(0.0, self.battery_pct - (delta_wh / self.battery_capacity_wh) * 100.0)
+
+        # Compute guarded velocity command
+        out_cmd = Twist()
+        if self.software_stopped or not self.connected or self.state in ("SAFE_STOP", "FAULT", "CHARGING", "WAITING_TRAFFIC"):
+            self.cmd_vel_pub.publish(out_cmd)
+            return
+
+        if not self.use_nav2:
+            out_cmd = self._compute_lightweight_twist()
+        else:
+            if (now_wall - self.last_nav_cmd_wall) <= self.cmd_timeout_s:
+                out_cmd = Twist()
+                out_cmd.linear.x = self.last_nav_cmd.linear.x
+                out_cmd.angular.z = self.last_nav_cmd.angular.z
+
+        # Local LiDAR front collision safety guard (never blocks rotation or backup)
+        if out_cmd.linear.x > 0.0 and self.min_front_range < self.front_stop_dist_m:
+            out_cmd.linear.x = 0.0
+
+        self.cmd_vel_pub.publish(out_cmd)
+
+    def _telemetry_tick(self) -> None:
+        self._update_pose_from_tf()
+        now_msg = self.get_clock().now().to_msg()
+
+        # Publish standard BatteryState
+        bat = BatteryState()
+        bat.header.stamp = now_msg
+        bat.header.frame_id = f"{self.robot_id}/base_link"
+        bat.voltage = 21.0 + 4.2 * (self.battery_pct / 100.0)
+        bat.percentage = float(self.battery_pct / 100.0)
+        bat.power_supply_status = (
+            BatteryState.POWER_SUPPLY_STATUS_CHARGING
+            if self.is_charging
+            else BatteryState.POWER_SUPPLY_STATUS_DISCHARGING
+        )
+        bat.present = True
+        self.battery_pub.publish(bat)
+
+        # Publish RobotTelemetry
+        tel = RobotTelemetry()
+        tel.header.stamp = now_msg
+        tel.header.frame_id = "map"
+        tel.robot_id = self.robot_id
+        tel.robot_profile = self.robot_profile
+        tel.state = self.state
+        tel.x = self.x
+        tel.y = self.y
+        tel.yaw = self.yaw
+        tel.linear_vel = self.linear_vel
+        tel.angular_vel = self.angular_vel
+        tel.battery_pct = round(self.battery_pct, 2)
+        tel.battery_voltage = round(bat.voltage, 2)
+        tel.is_charging = self.is_charging
+        tel.has_payload = self.has_payload
+        tel.payload_id = self.payload_id
+        tel.current_task_id = self.current_task_id
+        tel.task_progress = round(self.task_progress, 3)
+        tel.nav_state = self.nav_state
+        tel.localization_ok = self.localization_ok
+        tel.connected = self.connected
+        tel.software_stopped = self.software_stopped
+        tel.error_message = self.error_message
+        tel.current_waypoint = self.current_waypoint
+        tel.destination_station = self.destination_station
+        tel.route_waypoints = self.route_waypoints
+        tel.distance_traveled_m = round(self.distance_traveled_m, 2)
+        tel.waiting_time_s = round(self.waiting_time_s, 2)
+
+        self.status_pub.publish(tel)
+        self.fleet_pub.publish(tel)
+
+
+def main(args=None) -> None:
+    rclpy.init(args=args)
+    node = RobotAgentNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()
