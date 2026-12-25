@@ -1,0 +1,121 @@
+# ==============================================================================
+# warehouse_amr_system - Isolated Docker Compose Stack
+# Project Name: warehouse_amr_system
+# Network: dedicated bridge (warehouse_amr_net) - NEVER uses network_mode: host
+# ==============================================================================
+name: warehouse_amr_system
+
+services:
+  amr_ros:
+    build:
+      context: ..
+      dockerfile: docker/ros2.Dockerfile
+      args:
+        USER_UID: ${USER_UID:-1000}
+        USER_GID: ${USER_GID:-1000}
+    image: warehouse_amr_system/ros2-jazzy:latest
+    container_name: warehouse_amr_ros
+    restart: unless-stopped
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      - ROS_DOMAIN_ID=${AMR_ROS_DOMAIN_ID:-77}
+      - RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-rmw_cyclonedds_cpp}
+      - CYCLONEDDS_URI=file:///workspace/config/rmf/cyclonedds.xml
+      - FLEET_PROFILE=${FLEET_PROFILE:-standard_5}
+      - SIM_HEADLESS=${SIM_HEADLESS:-true}
+      - SIM_ENGINE=${SIM_ENGINE:-gazebo}
+      - USE_SIM_TIME=${USE_SIM_TIME:-true}
+      - TASK_SEED=${TASK_SEED:-42}
+      - AUTO_TASK_ENABLED=${AUTO_TASK_ENABLED:-false}
+      - AUTO_TASK_INTERVAL_SEC=${AUTO_TASK_INTERVAL_SEC:-12.0}
+      - DISPLAY=${DISPLAY:-:1}
+      - QT_X11_NO_MITSHM=1
+      - LIBGL_ALWAYS_SOFTWARE=${LIBGL_ALWAYS_SOFTWARE:-1}
+    volumes:
+      - ../ros2_ws:/workspace/ros2_ws
+      - ../backend:/workspace/backend:ro
+      - ../config:/workspace/config:ro
+      - ../scripts:/workspace/scripts:ro
+      - ../tests:/workspace/tests
+      - ../benchmarks:/workspace/benchmarks
+      - warehouse_amr_ros_build:/workspace/ros2_ws/build
+      - warehouse_amr_ros_install:/workspace/ros2_ws/install
+      - warehouse_amr_ros_log:/workspace/ros2_ws/log
+    networks:
+      - warehouse_amr_net
+    stdin_open: true
+    tty: true
+    command: >
+      bash -c "
+        if [ -f /workspace/ros2_ws/install/setup.bash ]; then
+          source /workspace/ros2_ws/install/setup.bash;
+        fi;
+        exec sleep infinity
+      "
+
+  amr_backend:
+    image: warehouse_amr_system/ros2-jazzy:latest
+    container_name: warehouse_amr_backend
+    depends_on:
+      - amr_ros
+    restart: unless-stopped
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      - ROS_DOMAIN_ID=${AMR_ROS_DOMAIN_ID:-77}
+      - RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-rmw_cyclonedds_cpp}
+      - CYCLONEDDS_URI=file:///workspace/config/rmf/cyclonedds.xml
+      - AMR_CONFIG_DIR=/workspace/config
+      - AMR_DATA_DIR=/workspace/benchmarks/logs
+      - BACKEND_PORT=18080
+      - FLEET_PROFILE=${FLEET_PROFILE:-standard_5}
+      - SIM_ENGINE=${SIM_ENGINE:-gazebo}
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-18080}:18080"
+    volumes:
+      - ../backend:/workspace/backend
+      - ../config:/workspace/config:ro
+      - ../ros2_ws:/workspace/ros2_ws:ro
+      - ../benchmarks:/workspace/benchmarks
+      - warehouse_amr_ros_build:/workspace/ros2_ws/build:ro
+      - warehouse_amr_ros_install:/workspace/ros2_ws/install:ro
+    networks:
+      - warehouse_amr_net
+    working_dir: /workspace/backend
+    command: >
+      bash -c "
+        if [ -f /workspace/ros2_ws/install/setup.bash ]; then
+          source /workspace/ros2_ws/install/setup.bash;
+        fi;
+        exec python3 -m uvicorn app.main:app --host 0.0.0.0 --port 18080
+      "
+
+  amr_frontend:
+    build:
+      context: ..
+      dockerfile: docker/frontend.Dockerfile
+    image: warehouse_amr_system/frontend:latest
+    container_name: warehouse_amr_frontend
+    depends_on:
+      - amr_backend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-15173}:8080"
+    networks:
+      - warehouse_amr_net
+
+networks:
+  warehouse_amr_net:
+    name: warehouse_amr_net
+    driver: bridge
+
+volumes:
+  warehouse_amr_ros_build:
+    name: warehouse_amr_ros_build
+  warehouse_amr_ros_install:
+    name: warehouse_amr_ros_install
+  warehouse_amr_ros_log:
+    name: warehouse_amr_ros_log

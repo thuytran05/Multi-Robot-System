@@ -1,0 +1,18 @@
+# Optional GUI & GPU acceleration overlay:
+# docker compose -f docker/compose.yaml -f docker/compose.gui.yaml up -d
+services:
+  amr_ros:
+    environment:
+      - DISPLAY=${DISPLAY:-:1}
+      - LIBGL_ALWAYS_SOFTWARE=0
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=graphics,utility,compute
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

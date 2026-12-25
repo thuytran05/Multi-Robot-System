@@ -1,0 +1,11 @@
+# KNOWN_ISSUES.md — warehouse_amr_system
+
+| ID | Severity | Component | Description | Status / Mitigation |
+| --- | --- | --- | --- | --- |
+| KI-001 | Info | Host Environment | Host runs `airport_guide_backend` (`ROS_DOMAIN_ID=44`, port `8000`) and `airport_guide_frontend` (port `5173`), plus host ROS 2 Humble (`ROS_DOMAIN_ID=0`). | **Mitigated:** Compose project `warehouse_amr_system`, bridge `warehouse_amr_net`, `AMR_ROS_DOMAIN_ID=77`, ports `18080`/`15173`. Verified untouched. |
+| KI-002 | Info | Hardware Spec | Physical dimensions, mass, inertia, `wheel_separation`, `encoder_cpr`, exact YDLIDAR model, and battery specs are unmeasured. | **Mitigated:** Configurable in YAML/Xacro, tagged `SIMULATION_ASSUMPTION` in `HARDWARE_SPEC.md` and `docs/HARDWARE_MIGRATION.md`. |
+| KI-003 | Resolved | CycloneDDS | Default CycloneDDS RTPS `MaxAutoParticipantIndex=120` exhausted when launching >= 5 full Nav2 stacks. | **Fixed:** Added `config/rmf/cyclonedds.xml` (`<ParticipantIndex>none</ParticipantIndex>`); verified up to 10 Gazebo robots and 20 lightweight robots. |
+| KI-004 | Resolved | Nav2 Preemption | Preempting `bt_navigator` at the exact tick `controller_server` finishes a hop could cause premature `SUCCEEDED`. | **Fixed:** Added monotonic `nav2_goal_seq` in `amr_robot_agent` and automatic hop retry in `amr_fleet_adapter`. |
+| KI-005 | Resolved | Dead-End Dock Blocking | Dispatching 2 robots concurrently to the same capacity-1 inbound spur caused head-on exit blocking. | **Fixed:** Clockwise one-way main highways + `capacity=1` pickup reservation + spur-exit yield recovery (`0` deadlocks verified). |
+| KI-006 | Limitation | Hardware Scaling | ThinkPad P15 Gen 2 CPU hits `93.2%` at 10 simultaneous Gazebo+Nav2 robots (`RTF=0.938`). | **Documented:** Use `SIM_ENGINE=lightweight` for 20-robot fleet/traffic stress tests; strictly separated in `docs/TEST_REPORT.md`. |
+| KI-007 | Limitation | Warehouse Density (`stress_20`) | 20 robots inside a compact `20 m × 15 m` (27-node) warehouse cause high corridor wait time (`387.2 s`) despite `0` collisions and `0` deadlocks. | **Documented:** Expand `config/warehouse/warehouse_layout.yaml` (e.g., `40 m × 30 m`) for high-throughput 20-robot operation. |

@@ -1,0 +1,48 @@
+# ROS 2 build artifacts
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+build/
+install/
+log/
+
+# Environment & secrets
+.env
+*.pem
+*.key
+*.secret
+secrets/
+.docker/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# Frontend / Node
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+
+# Logs & temporary benchmark captures
+*.log
+*.bag
+*.db3
+*.mcap
+/tmp/
+benchmarks/raw/
+benchmarks/logs/
+.coverage
+
+# IDE & OS
+.vscode/*.log
+.idea/
+.DS_Store
+Thumbs.db
+*~
+*.swp

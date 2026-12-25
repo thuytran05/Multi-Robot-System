@@ -1,0 +1,40 @@
+# DECISIONS.md — Architecture & Engineering Decisions
+
+## ADR-001: Docker & ROS 2 Isolation from Co-Existing Host Projects
+- **Status:** Accepted
+- **Context:** Host ThinkPad P15 Gen 2 runs `airport_guide_backend` (`ROS_DOMAIN_ID=44`, port `8000`) and `airport_guide_frontend` (port `5173`), plus host ROS 2 Humble (`ROS_DOMAIN_ID=0`).
+- **Decision:** Use Compose project name `warehouse_amr_system`, dedicated bridge network `warehouse_amr_net`, configurable `ROS_DOMAIN_ID=77`, RMW `rmw_cyclonedds_cpp`, exposed ports `18080` (backend) and `15173` (frontend), and non-privileged containers without `--network=host`.
+- **Consequences:** Zero risk of interfering with existing containers, DDS traffic, or ports.
+
+## ADR-002: Antigravity Customization Structure
+- **Status:** Accepted
+- **Context:** Antigravity supports `AGENTS.md`, `.agents/rules/*.md`, and `.agents/skills/<name>/SKILL.md` (which replaced deprecated `.agents/workflows/*.md` and provides `/<name>` slash-command invocation).
+- **Decision:** Put root summary in `AGENTS.md`, 16 detailed rules in `.agents/rules/`, 20 domain skills + 20 workflow skills in `.agents/skills/`, 12 context docs in `.agents/context/`, and 4 templates in `.agents/templates/`.
+
+## ADR-003: Single-Source-of-Truth Warehouse Coordinate System
+- **Status:** Accepted
+- **Context:** Warehouse SDF world, occupancy grid map (`.pgm`/`.yaml`), Open-RMF nav graph, station YAML, and dashboard live map must never drift out of sync.
+- **Decision:** Define `config/warehouse/warehouse_layout.yaml` (`20.0 m x 15.0 m`, origin `(0.0, 0.0)`) as the single source of truth, paired with a deterministic generator script that emits and validates the SDF world, occupancy map, RMF nav graph, and station registry.
+
+## ADR-004: Multi-Robot TF Ownership & Frame Prefixing
+- **Status:** Accepted
+- **Context:** Multi-robot Gazebo + EKF + AMCL systems frequently fail due to duplicate `odom -> base_footprint` TF publishers or colliding unprefixed frame names.
+- **Decision:** Use shared `map` frame and per-robot frame prefix `robot_XX/`. Strictly enforce single TF owner:
+  - `map -> robot_XX/odom`: `/robot_XX/amcl`
+  - `robot_XX/odom -> robot_XX/base_footprint`: `/robot_XX/ekf_filter_node` (Gazebo DiffDrive TF disabled)
+  - `robot_XX/base_footprint -> ...`: `/robot_XX/robot_state_publisher`
+
+## ADR-005: Open-RMF Native Jazzy Integration
+- **Status:** Accepted
+- **Context:** Verified `ros-jazzy-rmf-fleet-adapter-python` (`2.7.3`), `ros-jazzy-rmf-traffic-ros2` (`2.7.3`), `ros-jazzy-rmf-task-ros2` (`2.7.3`), `ros-jazzy-rmf-battery` (`0.3.1`), and `ros-jazzy-rmf-building-map-tools` (`1.9.4`) are natively available for ROS 2 Jazzy + Ubuntu 24.04.
+- **Decision:** Integrate native Open-RMF (`rmf_traffic_schedule`, `rmf_traffic_blockade`, `rmf_task_dispatcher`, `rmf_fleet_adapter` EasyFullControl) directly rather than re-inventing a custom fleet/traffic core. Supplement with a thin domain-specific WMS sorting task generator (`amr_task_manager`) and fleet safety supervisor (`amr_fleet_adapter`) for warehouse sorting rules, battery guards, and software stop controls.
+
+## ADR-006: Dual Simulation Backend (`gazebo` Physics + `lightweight` Scale Mode)
+- **Status:** Accepted
+- **Context:** Running 5 robots in Gazebo Harmonic with LiDAR + Nav2 + EKF + AMCL fits comfortably on ThinkPad P15 Gen 2 (i7-11850H, 31 GB RAM, RTX A3000), while 10–20 simultaneous full Gazebo+Nav2 instances may hit CPU/RTF limits.
+- **Decision:** Support full Gazebo Harmonic physics for `dev_1`, `standard_5`, and scale probing (`scale_10`, `stress_20`), PLUS an explicitly labeled `lightweight` kinematic simulation profile using the exact same ROS 2 robot interfaces and Open-RMF stack for 10–20 robot fleet/traffic stress tests. Benchmark reports strictly separate Gazebo physics results from lightweight simulation results.
+
+## ADR-007: Backend Architecture (FastAPI + Pluggable Storage)
+- **Status:** Accepted
+- **Context:** Dashboard needs low-latency live map telemetry, robot/task/traffic/charging/analytics views, and real command controls without requiring a separate database server in MVP.
+- **Decision:** Build a Python FastAPI + WebSocket backend inside a ROS 2 Jazzy container that subscribes directly to ROS 2 / Open-RMF topics and invokes ROS 2 services/topics, backed by an abstract `StorageBackend` interface (`FileBackedMemoryStorage` default, SQLite/PostgreSQL-ready).
