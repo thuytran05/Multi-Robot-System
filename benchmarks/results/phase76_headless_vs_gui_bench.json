@@ -1,0 +1,152 @@
+{
+  "phase": "7.6",
+  "commit": "bb56729",
+  "profile": "standard_5",
+  "layout": "warehouse_large",
+  "boot_s": 13.6,
+  "tf_validation": "PASS",
+  "pedestrian_check": {
+    "status": "PASS",
+    "samples": 60,
+    "first_pose": [
+      18.0,
+      12.963,
+      0.0
+    ],
+    "last_pose": [
+      18.0,
+      15.618,
+      0.0
+    ],
+    "delta_y_m": 2.655,
+    "y_span_m": 2.655,
+    "min_rack_clearance_m": 1.05,
+    "in_corridor_bounds": true
+  },
+  "gui_lifecycle": {
+    "attach_rc": 0,
+    "duplicate_gui_guard_ok": true,
+    "detach_rc": 0,
+    "server_pids_before": [
+      "16464",
+      "16467"
+    ],
+    "server_pids_after": [
+      "16464",
+      "16467"
+    ],
+    "server_survived_unchanged": true,
+    "opengl_info": [
+      "direct rendering: Yes",
+      "OpenGL vendor string: NVIDIA Corporation",
+      "OpenGL renderer string: NVIDIA RTX A3000 Laptop GPU/PCIe/SSE2",
+      "OpenGL version string: 4.6.0 NVIDIA 580.196.07"
+    ],
+    "screenshot": {
+      "captured": true,
+      "method": "ffmpeg_x11grab",
+      "window_id": "0x400001a",
+      "path": "/home/thuytran/Multi-Robot-System/benchmarks/results/gazebo_gui_familiar_phase76.png"
+    }
+  },
+  "project_cpu_trend_audit": {
+    "status": "PASS",
+    "all_live_samples": 130,
+    "steady_state_samples": 105,
+    "steady_min_pct": 37.8,
+    "steady_avg_pct": 44.8,
+    "steady_max_pct": 54.8,
+    "false_zero_drops_lt10": 0,
+    "false_spikes_gt85": 0
+  },
+  "phases": {
+    "A_headless_before_gui": {
+      "phase": "headless_before_gui",
+      "wall_s": 30.9,
+      "sim_s": 30.9,
+      "rtf": 0.999,
+      "host_cpu_avg_pct": 48.9,
+      "host_cpu_peak_pct": 50.7,
+      "project_cpu_avg_pct": 40.9,
+      "project_cpu_peak_pct": 42.4,
+      "api_project_cpu_min_pct": 37.8,
+      "api_project_cpu_avg_pct": 40.8,
+      "api_project_cpu_peak_pct": 43.2,
+      "host_ram_avg_gb": 7.92,
+      "project_ram_avg_gb": 3.01,
+      "gpu_util_avg_pct": 4.5,
+      "gpu_util_peak_pct": 5.0,
+      "vram_peak_mib": 104.0,
+      "by_process_core_pct_avg": {
+        "backend_uvicorn": 6.0,
+        "browser": 27.2,
+        "gz_sim_server": 53.8,
+        "ide_agent": 37.3,
+        "other_host": 27.8,
+        "ros2_nodes": 683.2,
+        "xorg_compositor": 10.2
+      },
+      "tasks_completed_end": 0,
+      "tasks_active_end": 3
+    },
+    "B_gui_attached_balanced": {
+      "phase": "gui_attached_balanced",
+      "wall_s": 31.4,
+      "sim_s": 31.4,
+      "rtf": 1.001,
+      "host_cpu_avg_pct": 57.7,
+      "host_cpu_peak_pct": 59.2,
+      "project_cpu_avg_pct": 51.7,
+      "project_cpu_peak_pct": 52.6,
+      "api_project_cpu_min_pct": 47.9,
+      "api_project_cpu_avg_pct": 51.2,
+      "api_project_cpu_peak_pct": 53.9,
+      "host_ram_avg_gb": 8.48,
+      "project_ram_avg_gb": 3.43,
+      "gpu_util_avg_pct": 26.8,
+      "gpu_util_peak_pct": 28.0,
+      "vram_peak_mib": 397.0,
+      "by_process_core_pct_avg": {
+        "backend_uvicorn": 5.0,
+        "browser": 26.9,
+        "gz_sim_gui": 73.0,
+        "gz_sim_server": 58.1,
+        "ide_agent": 36.6,
+        "other_host": 24.2,
+        "ros2_nodes": 653.4,
+        "xorg_compositor": 10.2
+      },
+      "tasks_completed_end": 0,
+      "tasks_active_end": 3
+    },
+    "C_headless_after_gui_close": {
+      "phase": "headless_after_gui_close",
+      "wall_s": 31.0,
+      "sim_s": 31.0,
+      "rtf": 1.001,
+      "host_cpu_avg_pct": 44.5,
+      "host_cpu_peak_pct": 46.3,
+      "project_cpu_avg_pct": 41.3,
+      "project_cpu_peak_pct": 42.2,
+      "api_project_cpu_min_pct": 38.2,
+      "api_project_cpu_avg_pct": 41.0,
+      "api_project_cpu_peak_pct": 42.9,
+      "host_ram_avg_gb": 8.01,
+      "project_ram_avg_gb": 3.12,
+      "gpu_util_avg_pct": 0.0,
+      "gpu_util_peak_pct": 0.0,
+      "vram_peak_mib": 104.0,
+      "by_process_core_pct_avg": {
+        "backend_uvicorn": 4.7,
+        "browser": 26.9,
+        "gz_sim_server": 59.9,
+        "ide_agent": 36.2,
+        "other_host": 72.4,
+        "ros2_nodes": 645.2,
+        "xorg_compositor": 10.2
+      },
+      "tasks_completed_end": 0,
+      "tasks_active_end": 3
+    }
+  }
+}

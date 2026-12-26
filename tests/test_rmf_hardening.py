@@ -80,13 +80,32 @@ def test_task_engine_per_robot_metrics_and_rmf_cancel_flag():
 
 
 def test_warehouse_sdf_contains_explicit_gui_camera_and_lighting():
-    """Verify generated SDF worlds include explicit <scene> and <gui> camera to avoid black/blank viewport."""
+    """Verify generated SDF worlds include <scene> lighting, 30 Hz SceneBroadcaster, no broken <actor>,
+    and familiar external Gazebo GUI configs provide EntityTree, ComponentInspector & warehouse camera."""
     for sdf_rel in (
         "ros2_ws/src/amr_simulation/worlds/warehouse_sorting.sdf",
         "ros2_ws/src/amr_simulation/worlds/warehouse_large.sdf",
     ):
         txt = (ROOT / sdf_rel).read_text(encoding="utf-8")
         assert "<scene>" in txt
-        assert "<gui fullscreen=" in txt
-        assert "<camera_pose>" in txt
-        assert "<engine>ogre2</engine>" in txt
+        assert "<dynamic_pose_hertz>30</dynamic_pose_hertz>" in txt
+        assert "<actor " not in txt, "Broken SDF <actor> must be replaced by physical model!"
+        assert "<gui " not in txt, "World SDF must not override familiar default Gazebo GUI layout!"
+
+    for gui_cfg in (
+        "config/gazebo/gui_balanced.config",
+        "config/gazebo/gui_high.config",
+    ):
+        gtxt = (ROOT / gui_cfg).read_text(encoding="utf-8")
+        assert "<engine>ogre2</engine>" in gtxt
+        assert "<camera_pose>" in gtxt
+        assert 'filename="EntityTree"' in gtxt
+        assert 'filename="ComponentInspector"' in gtxt
+        assert 'filename="WorldControl"' in gtxt
+        assert 'filename="WorldStats"' in gtxt
+
+    ped_sdf = (ROOT / "ros2_ws/src/amr_simulation/models/pedestrian_large_01.sdf").read_text(encoding="utf-8")
+    assert "<collision " in ped_sdf
+    assert "<visual " in ped_sdf
+    assert "gz-sim-velocity-control-system" in ped_sdf
+    assert "gz-sim-odometry-publisher-system" in ped_sdf

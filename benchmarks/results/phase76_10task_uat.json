@@ -1,0 +1,252 @@
+{
+  "phase": "7.6",
+  "commit": "bb56729",
+  "profile": "standard_5_charge_test",
+  "layout": "warehouse_large",
+  "mode": "gpu_headless_with_pedestrian",
+  "seed": 42,
+  "boot_s": 13.6,
+  "verdict": "FAIL",
+  "tf_validation": {
+    "status": "PASS"
+  },
+  "nav_detour_audit": {
+    "status": "FAIL",
+    "non_target_station_detour_count": 2
+  },
+  "project_cpu_and_ram_audit": {
+    "status": "PASS",
+    "steady_samples": 297,
+    "steady_proj_cpu_min_pct": 35.7,
+    "steady_proj_cpu_avg_pct": 39.0,
+    "steady_proj_cpu_max_pct": 46.3,
+    "false_zero_drops_lt10": 0,
+    "false_spikes_gt85": 0,
+    "project_ram_peak_gb": 3.3
+  },
+  "resource_monitor_api": {
+    "status": "PASS",
+    "samples_recorded": 309,
+    "summary": {
+      "cpu_pct": 41.5,
+      "ram_pct": 30.2,
+      "ram_used_gb": 8.19,
+      "ram_total_gb": 31.06,
+      "simulation_live": true,
+      "host_cpu_current_pct": 41.6,
+      "host_cpu_10s_pct": 41.5,
+      "host_cpu_peak_pct": 51.5,
+      "project_cpu_current_pct": 37.7,
+      "project_cpu_10s_pct": 37.4,
+      "project_cpu_peak_pct": 39.6,
+      "be_cpu_current_pct": 0.2,
+      "ros_cpu_current_pct": 37.5,
+      "host_ram_10s_pct": 30.2,
+      "project_ram_gb": 3.3,
+      "project_ram_pct": 10.6,
+      "gpu_util_current_pct": 4.0,
+      "gpu_util_10s_pct": 4.4,
+      "gpu_util_peak_pct": 5.0,
+      "gpu_vram_used_mib": 104.0,
+      "gpu_vram_total_mib": 6144.0,
+      "gpu_vram_pct": 1.7,
+      "gazebo_rtf": 1.0,
+      "sample_count": 300,
+      "last_sample_ts": 1798278372.924
+    },
+    "stats": {
+      "window_min": 30,
+      "samples": 925,
+      "host_cpu_avg": 43.6,
+      "host_cpu_peak": 91.3,
+      "project_cpu_avg": 39.0,
+      "project_cpu_peak": 85.0,
+      "host_ram_avg": 29.7,
+      "host_ram_peak": 30.3,
+      "gpu_util_avg": 3.7,
+      "gpu_util_peak": 5.0
+    }
+  },
+  "route_integrity": {
+    "status": "PASS",
+    "total_navigating_route_checks": 1484,
+    "tail_mismatches_count": 0,
+    "tail_mismatches": [],
+    "mission_route_source_counts": {
+      "rmf_itinerary": 1421,
+      "rmf_itinerary_plus_graph": 63
+    },
+    "nav2_path_live_samples": 1508,
+    "leg_samples": {
+      "pickup_inbound": 487,
+      "dropoff_sorting": 650,
+      "charger": 96,
+      "wait_bay": 251
+    }
+  },
+  "e2e_10task_uat": {
+    "status": "FAIL",
+    "wall_duration_s": 895.0,
+    "sim_duration_s": 894.9,
+    "rtf_avg": 1.0,
+    "expected_task_count": 10,
+    "exact_completed_count": 10,
+    "completion_rate_pct": 100.0,
+    "exact_failed_ids": [],
+    "exact_missing_ids": [],
+    "final_pending_tasks": 0,
+    "final_active_tasks": 0,
+    "per_robot_completed": {
+      "robot_01": 3,
+      "robot_02": 3,
+      "robot_03": 2,
+      "robot_04": 2
+    },
+    "auto_charge_r5": {
+      "triggered": true,
+      "charger": "CHARGER_7",
+      "completed": true
+    },
+    "manual_charge_r2": {
+      "triggered": true,
+      "charger": "CHARGER_7",
+      "idempotency_verified": true,
+      "completed": true
+    },
+    "invariant_violations": [],
+    "unknown_idle_events": [],
+    "idle_reason_histogram": {
+      "NO_ELIGIBLE_TASK": 793,
+      "WAITING_RMF_ASSIGNMENT": 129,
+      "PICKUP_STATION_OCCUPIED": 50,
+      "DROPOFF_STATION_OCCUPIED": 89,
+      "MOVING_TO_WAITING_BAY": 200,
+      "MOVING_TO_CHARGER": 96,
+      "CHARGING": 321,
+      "NAVIGATION_BLOCKED": 6,
+      "CHARGE_COMPLETE": 3,
+      "VACATING_CHARGER": 7
+    },
+    "traffic": {
+      "vertex_locks": {},
+      "mutex_owners": {},
+      "blocked_zones": {},
+      "active_conflicts": [],
+      "deadlock_count": 0,
+      "collision_count": 0,
+      "obb_collision_count": 0,
+      "near_miss_count": 2,
+      "no_progress_count": 0,
+      "livelock_count": 0,
+      "min_inter_robot_dist_m": 0.614,
+      "min_obb_clearance_m": 0.104,
+      "active_conflict_count": 0,
+      "nav_detour_count": 2
+    },
+    "rmf_metrics": {
+      "easy_full_control_active": true,
+      "participants_count": 5,
+      "participants": [
+        "robot_01",
+        "robot_02",
+        "robot_03",
+        "robot_04",
+        "robot_05"
+      ],
+      "itinerary_updates": 191,
+      "negotiations_triggered": 4,
+      "negotiations_concluded": 4,
+      "bids_received": 10,
+      "tasks_dispatched": 10
+    },
+    "final_chargers": {
+      "CHARGER_1": "AVAILABLE(res=-,occ=-)",
+      "CHARGER_2": "AVAILABLE(res=-,occ=-)",
+      "CHARGER_3": "AVAILABLE(res=-,occ=-)",
+      "CHARGER_4": "AVAILABLE(res=-,occ=-)",
+      "CHARGER_5": "AVAILABLE(res=-,occ=-)",
+      "CHARGER_6": "AVAILABLE(res=-,occ=-)",
+      "CHARGER_7": "AVAILABLE(res=-,occ=-)",
+      "CHARGER_8": "AVAILABLE(res=-,occ=-)"
+    },
+    "final_robots": {
+      "robot_01": "IDLE@WAIT_9(NO_ELIGIBLE_TASK, bat=96.57%)",
+      "robot_02": "NAVIGATING@I_N_C7(MOVING_TO_WAITING_BAY, bat=94.99%)",
+      "robot_03": "IDLE@WAIT_11(NO_ELIGIBLE_TASK, bat=84.95%)",
+      "robot_04": "IDLE@WAIT_10(NO_ELIGIBLE_TASK, bat=78.93%)",
+      "robot_05": "IDLE@WAIT_12(NO_ELIGIBLE_TASK, bat=94.08%)"
+    },
+    "exact_task_records": [
+      {
+        "task_id": "TASK-0001",
+        "parcel_id": "P75-01",
+        "route": "INBOUND_1->SORTING_A",
+        "status": "COMPLETED",
+        "assigned_robot": "robot_01"
+      },
+      {
+        "task_id": "TASK-0002",
+        "parcel_id": "P75-02",
+        "route": "INBOUND_2->SORTING_B",
+        "status": "COMPLETED",
+        "assigned_robot": "robot_02"
+      },
+      {
+        "task_id": "TASK-0003",
+        "parcel_id": "P75-03",
+        "route": "INBOUND_3->SORTING_C",
+        "status": "COMPLETED",
+        "assigned_robot": "robot_03"
+      },
+      {
+        "task_id": "TASK-0004",
+        "parcel_id": "P75-04",
+        "route": "INBOUND_4->SORTING_D",
+        "status": "COMPLETED",
+        "assigned_robot": "robot_04"
+      },
+      {
+        "task_id": "TASK-0005",
+        "parcel_id": "P75-05",
+        "route": "INBOUND_1->SORTING_A",
+        "status": "COMPLETED",
+        "assigned_robot": "robot_01"
+      },
+      {
+        "task_id": "TASK-0007",
+        "parcel_id": "P75-06",
+        "route": "INBOUND_2->SORTING_C",
+        "status": "COMPLETED",
+        "assigned_robot": "robot_02"
+      },
+      {
+        "task_id": "TASK-0008",
+        "parcel_id": "P75-07",
+        "route": "INBOUND_3->SORTING_B",
+        "status": "COMPLETED",
+        "assigned_robot": "robot_04"
+      },
+      {
+        "task_id": "TASK-0009",
+        "parcel_id": "P75-08",
+        "route": "INBOUND_4->SORTING_A",
+        "status": "COMPLETED",
+        "assigned_robot": "robot_02"
+      },
+      {
+        "task_id": "TASK-0010",
+        "parcel_id": "P75-09",
+        "route": "INBOUND_1->SORTING_D",
+        "status": "COMPLETED",
+        "assigned_robot": "robot_03"
+      },
+      {
+        "task_id": "TASK-0011",
+        "parcel_id": "P75-10",
+        "route": "INBOUND_2->SORTING_D",
+        "status": "COMPLETED",
+        "assigned_robot": "robot_01"
+      }
+    ]
+  }
+}

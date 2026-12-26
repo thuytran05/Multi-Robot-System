@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import sys
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "ros2_ws/src/amr_fleet_adapter"))
@@ -111,3 +112,83 @@ def test_system_resource_monitor_bounded_ring_buffer_and_api() -> None:
         r30 = client.get("/api/resources?window_min=30")
         assert r30.status_code == 200
         assert r30.json()["window_min"] == 30
+
+
+def test_resource_monitor_zero_false_zero_or_spike_on_duplicate_ros_samples():
+    """Phase 7.6 P0: Sampling beat mismatch (duplicate ROS read then 2s jump) must NEVER cause 0% drop or 100% spike."""
+    from app.resource_monitor import SystemResourceMonitor
+
+    n_cpus = 16
+    # Steady 40% ROS container CPU = 0.40 * 16 * 1e6 = 6,400,000 usec per second
+    rate_usec_per_s = int(0.40 * n_cpus * 1_000_000)
+
+    # Simulate realistic beat: seq 1 (t=10.0), seq 2 (t=11.0), DUPLICATE seq 2 (t=11.0 while nvidia-smi runs),
+    # then seq 3 (t=12.4 with 1.4s of CPU), then PID restart (counter reset), then SIM STOPPED!
+    ros_frames = [
+        {"simulation_live": True, "sim_time_s": 10.0, "ros_container_metrics": {"cpu_usage_usec": 10_000_000, "ram_bytes": 2_000_000_000, "sample_mono_s": 100.0, "sample_seq": 1, "pid": 42}},
+        {"simulation_live": True, "sim_time_s": 11.0, "ros_container_metrics": {"cpu_usage_usec": 10_000_000 + rate_usec_per_s, "ram_bytes": 2_000_000_000, "sample_mono_s": 101.0, "sample_seq": 2, "pid": 42}},
+        # Duplicate read (same sample_seq=2, same sample_mono_s=101.0)
+        {"simulation_live": True, "sim_time_s": 12.0, "ros_container_metrics": {"cpu_usage_usec": 10_000_000 + rate_usec_per_s, "ram_bytes": 2_000_000_000, "sample_mono_s": 101.0, "sample_seq": 2, "pid": 42}},
+        # Next ROS sample arrives 1.4s later with 1.4s of accumulated CPU
+        {"simulation_live": True, "sim_time_s": 13.4, "ros_container_metrics": {"cpu_usage_usec": 10_000_000 + int(2.4 * rate_usec_per_s), "ram_bytes": 2_000_000_000, "sample_mono_s": 102.4, "sample_seq": 3, "pid": 42}},
+        # Container / process restart (counter reset + new pid=99)
+        {"simulation_live": True, "sim_time_s": 14.4, "ros_container_metrics": {"cpu_usage_usec": 500_000, "ram_bytes": 2_000_000_000, "sample_mono_s": 103.4, "sample_seq": 1, "pid": 99}},
+        # Simulation stopped
+        {"simulation_live": False, "sim_time_s": None, "ros_container_metrics": {}},
+    ]
+    idx = {"i": 0}
+
+    def _provider():
+        i = min(idx["i"], len(ros_frames) - 1)
+        return ros_frames[i]
+
+    mon = SystemResourceMonitor(_provider, max_samples=50, interval_s=1.0)
+    mon._n_cpus = n_cpus  # deterministic normalization matching rate_usec_per_s
+
+    ros_readings = []
+    for k in range(1, len(ros_frames)):
+        idx["i"] = k
+        mon._sample_once()
+        ros_readings.append(mon._history[-1])
+
+    # Frame 1 (seq 2): ~40.0%
+    assert ros_readings[0]["ros_cpu_pct"] == pytest.approx(40.0, abs=0.2)
+    # Frame 2 (DUPLICATE seq 2): must HOLD 40.0%, NOT drop to 0%!
+    assert ros_readings[1]["ros_cpu_pct"] == pytest.approx(40.0, abs=0.2)
+    # Frame 3 (seq 3 after 1.4s): must stay 40.0%, NOT spike to 56% or 98%!
+    assert ros_readings[2]["ros_cpu_pct"] == pytest.approx(40.0, abs=0.2)
+    # Frame 4 (counter reset): must NOT emit spike!
+    assert ros_readings[3]["ros_cpu_pct"] is None or ros_readings[3]["ros_cpu_pct"] <= 45.0
+    # Frame 5 (simulation stopped): explicitly marked stopped with ros_cpu_pct=None & gazebo_rtf=None
+    assert ros_readings[4]["simulation_live"] is False
+    assert ros_readings[4]["ros_cpu_pct"] is None
+    assert ros_readings[4]["gazebo_rtf"] is None
+
+
+def test_pedestrian_swept_volume_and_nav_graph_holding_policy():
+    """Phase 7.6 P0/P1: Pedestrian swept volume clears racks/walls; terminal stations are never RMF holding points."""
+    import yaml
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import generate_warehouse_assets as gen
+
+    layout = gen.load_layout(ROOT / "config/warehouse/warehouse_large_layout.yaml")
+    # Valid layout must pass swept-volume check
+    gen.validate_layout(layout)
+
+    # Deliberately place pedestrian across rack_r2_c2 -> validate_layout MUST reject it
+    bad_layout = yaml.safe_load(yaml.safe_dump(layout))
+    bad_layout["dynamic_obstacles"][0]["start_x"] = 14.0
+    bad_layout["dynamic_obstacles"][0]["end_x"] = 14.0
+    with pytest.raises(ValueError, match="overlaps rack"):
+        gen.validate_layout(bad_layout)
+
+    # Verify RMF nav graph holding point policy
+    with (ROOT / "config/rmf/warehouse_large_nav_graph.yaml").open("r", encoding="utf-8") as f:
+        ng = yaml.safe_load(f)
+    verts = ng["levels"]["L1"]["vertices"]
+    for _x, _y, props in verts:
+        name = props.get("name", "")
+        if name.startswith(("INBOUND_", "SORTING_", "CHARGER_")):
+            assert not props.get("is_holding_point", False), f"Terminal station {name} must NOT be holding point!"
+        elif name.startswith("WAIT_"):
+            assert props.get("is_holding_point", False), f"Wait bay {name} SHOULD be holding point!"
