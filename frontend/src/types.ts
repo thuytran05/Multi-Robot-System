@@ -49,6 +49,11 @@ export interface RobotTelemetry {
   loaded_distance_m?: number;
   empty_distance_m?: number;
   utilization_pct?: number;
+  nav2_goals_sent?: number;
+  nav2_goals_cancelled?: number;
+  unnecessary_stops_count?: number;
+  operator_assist_required?: boolean;
+  operator_assist_reason?: string;
   pose_wall_ts?: number;
   distance_traveled_m: number;
   waiting_time_s: number;
@@ -156,6 +161,48 @@ export interface EventLog {
   task_id?: string;
 }
 
+export interface CorridorDefinition {
+  corridor_id: string;
+  corridor_type: 'WIDE_CORRIDOR' | 'NARROW_CORRIDOR' | 'INTERSECTION' | 'TERMINAL_STATION' | string;
+  centerline: Array<[number, number]>;
+  polygon: Array<[number, number]>;
+  clear_width_m: number;
+  permitted_directions: string[];
+  speed_limit_mps: number;
+  holding_areas: string[];
+  entry_exit_boundaries: string[];
+  passing_capable: boolean;
+  reservation_policy: string;
+  mutex_groups: string[];
+  blockage_state: string;
+  blockage_reason: string;
+}
+
+export interface CorridorBlockage {
+  from: string;
+  to: string;
+  state: string;
+  reason: string;
+  owner_robot: string;
+  corridor_id: string;
+  ttl_s: number | null;
+  created_sim_s: number;
+  last_confirmed_sim_s: number;
+}
+
+export interface CorridorNetworkSnapshot {
+  geometry_spec: {
+    robot_width_m: number;
+    robot_length_m: number;
+    two_way_min_clear_width_m: number;
+    one_way_min_clear_width_m: number;
+    wide_dual_lane_separation_m: number;
+  };
+  corridors: CorridorDefinition[];
+  blockages: CorridorBlockage[];
+  active_blockage_count: number;
+}
+
 export interface FleetSnapshot {
   timestamp: number;
   server_wall_ts?: number;
@@ -164,11 +211,15 @@ export interface FleetSnapshot {
   profile_name: string;
   warehouse_layout?: string;
   coordination_mode?: string;
+  navigation_mode?: string;
+  controller_type?: string;
   fleet_stopped: boolean;
   rmf_adapter_active: boolean;
   rmf_metrics?: RmfMetrics & { active_mutex_locks?: number };
   amr_metrics?: {
     coordination_mode: string;
+    navigation_mode?: string;
+    controller_type?: string;
     throughput_tasks_per_hr: number;
     total_distance_m: number;
     loaded_distance_m: number;
@@ -178,7 +229,11 @@ export interface FleetSnapshot {
     total_waiting_time_s: number;
     total_replans: number;
     blocked_aisle_count: number;
+    total_nav2_goals_sent?: number;
+    total_nav2_goals_cancelled?: number;
+    total_unnecessary_stops?: number;
   };
+  corridor_network?: CorridorNetworkSnapshot;
   work_stations?: Record<string, WaitBayInfo & { station_type?: string }>;
   ros_bridge_ready: boolean;
   simulation_live: boolean;

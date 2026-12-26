@@ -3,6 +3,7 @@ import {
   Crosshair,
   Eye,
   GitBranch,
+  Layers,
   Maximize2,
   Route,
   ZoomIn,
@@ -98,9 +99,11 @@ export const LiveMapCanvas: React.FC<Props> = ({
   const staticCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const routeTrackerRef = useRef<RouteProgressTracker>(new RouteProgressTracker());
 
-  // Two-layer operational controls (Phase 7.3+7.5): RMF Planned ON, Nav2 Path OFF, no Actual Trail
+  // Two-layer operational controls (Phase 7.3+7.5+7.8): RMF Planned ON, Nav2 Path OFF, no Actual Trail
+  // Optional Corridor Debug Overlay is OFF by default so the Light Theme canvas stays ultra-clean!
   const [showRmfRoutes, setShowRmfRoutes] = useState(true);
   const [showNav2Paths, setShowNav2Paths] = useState(false);
+  const [showCorridorDebug, setShowCorridorDebug] = useState(false);
   const [selectedOnly, setSelectedOnly] = useState(false);
   const [view, setView] = useState<ViewTransform>({ zoom: 1, panX: 0, panY: 0 });
   const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
@@ -111,6 +114,7 @@ export const LiveMapCanvas: React.FC<Props> = ({
   const optionsRef = useRef({
     showRmfRoutes,
     showNav2Paths,
+    showCorridorDebug,
     selectedOnly,
     selectedRobotId,
     hoveredRobotId: null as string | null,
@@ -118,6 +122,7 @@ export const LiveMapCanvas: React.FC<Props> = ({
   });
   optionsRef.current.showRmfRoutes = showRmfRoutes;
   optionsRef.current.showNav2Paths = showNav2Paths;
+  optionsRef.current.showCorridorDebug = showCorridorDebug;
   optionsRef.current.selectedOnly = selectedOnly;
   optionsRef.current.selectedRobotId = selectedRobotId;
   optionsRef.current.view = view;
@@ -321,6 +326,103 @@ export const LiveMapCanvas: React.FC<Props> = ({
       }
 
       // 2. Live 6-State Charger Status Pads (ALWAYS amber/orange charger identity + lightning icon, NEVER sorting green!)
+      // 2a. Optional Corridor Debug Overlay (OFF by default — Phase 7.8): corridor polygons, lane directions, mutexes & holding points
+      if (opts.showCorridorDebug && snap?.corridor_network?.corridors) {
+        ctx.save();
+        for (const corr of snap.corridor_network.corridors) {
+          const poly = corr.polygon;
+          if (poly && poly.length >= 3) {
+            ctx.beginPath();
+            ctx.moveTo(toX(poly[0][0]), toY(poly[0][1]));
+            for (let i = 1; i < poly.length; i++) {
+              ctx.lineTo(toX(poly[i][0]), toY(poly[i][1]));
+            }
+            ctx.closePath();
+            const isNarrow = corr.corridor_type === 'NARROW_CORRIDOR';
+            const isBlocked = corr.blockage_state && corr.blockage_state !== 'CLEAR';
+            ctx.fillStyle = isBlocked
+              ? 'rgba(220, 38, 38, 0.14)'
+              : isNarrow
+                ? 'rgba(217, 119, 6, 0.13)'
+                : 'rgba(16, 185, 129, 0.09)';
+            ctx.strokeStyle = isBlocked
+              ? 'rgba(220, 38, 38, 0.55)'
+              : isNarrow
+                ? 'rgba(217, 119, 6, 0.55)'
+                : 'rgba(5, 150, 105, 0.38)';
+            ctx.lineWidth = isNarrow || isBlocked ? 1.5 : 1.0;
+            ctx.fill();
+            ctx.stroke();
+
+            // Corridor label & width
+            const cx = poly.reduce((acc, p) => acc + p[0], 0) / poly.length;
+            const cy = poly.reduce((acc, p) => acc + p[1], 0) / poly.length;
+            ctx.fillStyle = isBlocked ? '#B91C1C' : isNarrow ? '#B45309' : '#047857';
+            ctx.font = 'bold 8px monospace';
+            ctx.textAlign = 'center';
+            const tag = isBlocked
+              ? `${corr.corridor_id} [${corr.blockage_state}]`
+              : `${corr.corridor_id} (${corr.clear_width_m.toFixed(1)}m)`;
+            ctx.fillText(tag, toX(cx), toY(cy));
+          }
+
+          // Holding area markers
+          for (const hWp of corr.holding_areas || []) {
+            const hv = verts[hWp];
+            if (!hv) continue;
+            ctx.beginPath();
+            ctx.arc(toX(hv.x), toY(hv.y), clamp(0.28 * scale, 4, 8), 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(37, 99, 235, 0.15)';
+            ctx.fill();
+            ctx.strokeStyle = '#2563EB';
+            ctx.lineWidth = 1.2;
+            ctx.stroke();
+          }
+        }
+
+        // Directed dual-lane arrows from layout lanes
+        for (const ln of layout.lanes || []) {
+          const u = verts[ln.from];
+          const v = verts[ln.to];
+          if (!u || !v || ln.bidirectional) continue;
+          const ux = toX(u.x);
+          const uy = toY(u.y);
+          const vx = toX(v.x);
+          const vy = toY(v.y);
+          const ang = Math.atan2(vy - uy, vx - ux);
+          const mx = (ux + vx) / 2;
+          const my = (uy + vy) / 2;
+          ctx.beginPath();
+          ctx.moveTo(ux, uy);
+          ctx.lineTo(vx, vy);
+          ctx.strokeStyle = ln.narrow_aisle ? 'rgba(217, 119, 6, 0.45)' : 'rgba(37, 99, 235, 0.28)';
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+          // Arrowhead at midpoint
+          ctx.beginPath();
+          ctx.moveTo(mx + Math.cos(ang) * 4.5, my + Math.sin(ang) * 4.5);
+          ctx.lineTo(mx + Math.cos(ang + 2.5) * 4.5, my + Math.sin(ang + 2.5) * 4.5);
+          ctx.lineTo(mx + Math.cos(ang - 2.5) * 4.5, my + Math.sin(ang - 2.5) * 4.5);
+          ctx.closePath();
+          ctx.fillStyle = ln.narrow_aisle ? '#D97706' : '#2563EB';
+          ctx.fill();
+        }
+
+        // Active RMF mutex lock badges
+        const mxOwners = snap.traffic?.mutex_owners || {};
+        for (const [mName, owner] of Object.entries(mxOwners)) {
+          const stKey = mName.startsWith('station_') ? mName.slice(8) : mName.startsWith('large_narrow_') ? 'I_X1_NAR_EB' : '';
+          const mv = stKey ? verts[stKey] : undefined;
+          if (!mv) continue;
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+          ctx.font = 'bold 8px monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(`🔒 ${mName}:${owner}`, toX(mv.x), toY(mv.y) - 14);
+        }
+        ctx.textAlign = 'left';
+        ctx.restore();
+      }
+
       const nextChargers: typeof renderedChargersRef.current = {};
       if (snap && snap.chargers) {
         const sz = clamp(0.85 * scale, 12, 28);
@@ -867,6 +969,15 @@ export const LiveMapCanvas: React.FC<Props> = ({
               icon={<Eye className="w-3.5 h-3.5" />}
               label="Selected Only"
               title="Isolate only the selected robot and its active routes"
+            />
+          )}
+          {!compact && (
+            <ToggleBtn
+              active={showCorridorDebug}
+              onClick={() => setShowCorridorDebug((v) => !v)}
+              icon={<Layers className="w-3.5 h-3.5" />}
+              label="Corridors"
+              title="Optional debug overlay: corridor polygons, keep-right lane directions, RMF mutexes & holding areas (OFF by default)"
             />
           )}
         </div>
