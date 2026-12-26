@@ -355,3 +355,22 @@ make demo-5-gpu ENABLE_PEDESTRIAN=false  # Tùy chọn tắt vật cản động
 ```
 
 Chi tiết kiến trúc & benchmark Headless vs GUI xem tại [docs/GAZEBO_GUI_GUIDE.md](./GAZEBO_GUI_GUIDE.md) và [docs/PHASE_7_6_REPORT.md](./PHASE_7_6_REPORT.md).
+
+---
+
+## Phụ lục Phase 7.8.1 — Lệnh Vận hành & Kiểm thử Thủ công Nhanh
+
+Sau khi đã `make build` và `make build-ros` (biên dịch plugin C++ `amr_navigation::CorridorGraphPlanner` trong `amr_navigation`), người dùng có thể dùng trực tiếp bộ lệnh gọn không ép build lại ROS:
+
+```bash
+make run                  # Khởi chạy 5 robot GPU Headless (CorridorGraphPlanner + DWB + Precision Docking)
+make gui                  # Gắn Gazebo 3D GUI vào sim đang chạy
+make gui-stop             # Đóng CHỈ Gazebo GUI (sim & đơn hàng tiếp tục chạy)
+make status               # Kiểm tra trạng thái robot, docking, đơn hàng, an toàn & CPU/RTF
+make test-3               # Chạy kiểm thử nhanh 3 đơn (hoặc make test-5 / make test-10, thêm FRESH=1 để reset sạch)
+make test-summary         # Xem tổng hợp các lần chạy thủ công (benchmarks/manual_runs/)
+make reset-sim            # Reset sạch phiên mô phỏng 5 robot
+make stop                 # Dừng CHỈ mô phỏng (container & Dashboard vẫn bật)
+```
+
+Hướng dẫn kiểm thử thủ công chi tiết xem tại [docs/MANUAL_TEST_GUIDE.md](./MANUAL_TEST_GUIDE.md) và báo cáo kỹ thuật tại [docs/PHASE_7_8_1_REPORT.md](./PHASE_7_8_1_REPORT.md).

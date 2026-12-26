@@ -38,25 +38,40 @@ make build-frontend
 
 ---
 
-## 4. Chạy 5 robot Gazebo 3D GUI & Bật/Tắt GUI Nóng (Phase 7.6)
+## 4. Chạy nhanh & Kiểm thử Thủ công (Phase 7.8.1 — Khuyến nghị)
 
-Hệ thống tách riêng **Gazebo Physics Server (`gz sim -r -s`)** và **Gazebo GUI Client (`gz sim -g`)** (đầy đủ Entity Tree, Component Inspector, Transform Control, World Control như Linorobot2):
+Hệ thống tách riêng **Gazebo Physics Server (`gz sim -r -s`)** và **Gazebo GUI Client (`gz sim -g`)**, mặc định sử dụng **`CorridorGraphPlanner` + `DWB` + `PrecisionDockingController`**, và không ép rebuild ROS mỗi lần chạy:
 
 ```bash
-# Cách khuyến nghị: chạy 5 robot GPU Server, sau đó bật/tắt GUI bất kỳ lúc nào mà không mất đơn!
-make demo-5-gpu
-make gazebo-gui                    # Mở Gazebo GUI quen thuộc (profile Balanced)
-make gazebo-gui GUI_QUALITY=high   # Hoặc profile High đầy đủ công cụ
-make gazebo-gui-stop               # Đóng CHỈ GUI — robot, đơn hàng & Dashboard chạy tiếp bình thường!
+# Khởi chạy nhanh 5 robot GPU Server (không ép colcon build)
+make run
 
-# Hoặc khởi động ngay kèm sẵn GUI:
+# Xem nhanh trạng thái 5 robot, docking, đơn hàng & an toàn
+make status
+
+# Mở / đóng Gazebo GUI quen thuộc bất kỳ lúc nào mà không mất đơn!
+make gui                           # Mở Gazebo GUI (profile Balanced; hoặc GUI_QUALITY=high)
+make gui-stop                      # Đóng CHỈ GUI — robot, đơn hàng & Dashboard chạy tiếp!
+
+# Chạy kiểm thử nhanh 3 / 5 / 10 đơn (mặc định inject; thêm FRESH=1 để reset sạch)
+make test-3
+make test-5 TASK_SEED=781
+make test-10 FRESH=1
+make test-summary                  # Xem tổng hợp các lần chạy thủ công gần đây
+
+# Reset sạch hoặc dừng chỉ mô phỏng (giữ container & Dashboard)
+make reset-sim
+make stop
+
+# Hoặc khởi động kèm rebuild ROS + GUI ngay từ đầu:
+make demo-5-gpu
 make demo-5-gui
 
 # Tùy chọn tắt người đi bộ động (mặc định bật):
 make demo-5-gpu ENABLE_PEDESTRIAN=false
 ```
 
-*(Nếu gặp lỗi xác thực X11 trên máy host, chạy `xhost +local:docker` rồi chạy lại `make gazebo-gui`. Chi tiết xem tại [GAZEBO_GUI_GUIDE.md](./GAZEBO_GUI_GUIDE.md).)*
+*(Chi tiết toàn bộ quy trình test thủ công xem [docs/MANUAL_TEST_GUIDE.md](./MANUAL_TEST_GUIDE.md). Nếu gặp lỗi xác thực X11 trên máy host, chạy `xhost +local:docker` rồi chạy lại `make gui`.)*
 
 ---
 
@@ -90,13 +105,17 @@ make scenario-6       # Robot Failure Recovery
 make scenarios-all    # Chạy cả 6 kịch bản
 make bench-amr-vs-agv # So sánh công bằng AMR Intelligent vs AGV Baseline
 
-# Chạy các kịch bản & benchmark Phase 7.8 (Hybrid Corridor Navigation + DWB/RPP/MPPI)
-make demo-5-gpu CONTROLLER_TYPE=dwb NAVIGATION_MODE=corridor_continuous # Mặc định Phase 7.8
-make demo-5-gpu CONTROLLER_TYPE=rpp NAVIGATION_MODE=waypoint_legacy     # Chế độ đối chứng 7.7
+# Chạy các kịch bản & benchmark Phase 7.8 / 7.8.1 (CorridorGraphPlanner + DWB + Precision Docking)
+make run                                                                            # Mặc định 7.8.1: corridor_graph + dwb
+make demo-5-gpu PLANNER_TYPE=navfn CONTROLLER_TYPE=dwb                              # Đối chứng NavfnPlanner
+make demo-5-gpu CONTROLLER_TYPE=rpp NAVIGATION_MODE=waypoint_legacy                 # Chế độ đối chứng 7.7
 make bench-controllers # So sánh RPP vs DWB vs MPPI trên Gazebo 5 robot
-make scenarios-78      # 7 kịch bản S1–S7 (Continuous Nav, Wide Passing, Narrow Mutex, Auto-Reopen...)
+make scenarios-78      # 7 kịch bản Phase 7.8 S1–S7
 make bench-78-vs-77    # Benchmark công bằng Phase 7.7 vs Phase 7.8 (cùng 6/6 đơn)
-make uat-78-10task     # Nghiệm thu E2E 5 robot, 10 đơn
+make uat-78-10task     # Nghiệm thu E2E Phase 7.8
+python3 scripts/run_phase781_scenarios.py                  # Kịch bản Phase 7.8.1 (S1, S2, S3/S6, D8)
+python3 scripts/run_phase781_targeted_s4_s5_s7_dock.py     # Kịch bản S4, S5, S7, D3 (Phase 7.8.1)
+python3 scripts/run_phase781_final_10task_uat.py           # Nghiệm thu E2E 10 đơn Phase 7.8.1
 ```
 
 > **Lưu ý chuyển chế độ an toàn:** Mọi lệnh `make demo-*`, `make up*` đều tự động gọi `make stop-sim` trước khi chuyển chế độ CPU / GPU / GUI, đảm bảo không để lại tiến trình ROS 2/Gazebo cũ và không gây xung đột container.

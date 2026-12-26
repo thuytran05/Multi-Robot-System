@@ -120,3 +120,17 @@ Tài liệu này liệt kê **trung thực và minh bạch** mọi giới hạn 
   - Trong bài UAT 10 đơn mật độ cao (`phase78_10task_uat.json`), dù đạt `10/10` trong `320.2 s` (`112.4/hr`, `0` deadlock), vẫn xuất hiện `1` sự kiện AMCL/OBB overlap (`-0.206 m`, verdict `PARTIAL`); lớp bảo vệ `Cooperative Fleet Proximity Yield (< 0.85 m)` và lọc sentinel mutex `uint64(-1)` đã được bổ sung hậu UAT nhưng chưa chạy lại lần UAT 10 đơn thứ hai để tuân thủ ràng buộc chạy tối đa 1 lần UAT 10 đơn của Phase 7.8.
   - Khi bật lớp debug tùy chọn `Corridors` trên Dashboard, nhãn chữ `station_*` có thể hơi chồng nhẹ lên nhãn trạm `INBOUND_*`/`SORTING_*` ở mức zoom 100% (mặc định tắt nên không ảnh hưởng giao diện vận hành chính).
   - Các giới hạn phần cứng laptop, clean-checkout trên cùng host và phạm vi deferred Phase 8–9 vẫn giữ nguyên.
+
+---
+
+## Cập nhật Phase 7.8.1 (2026-12-27)
+- **Đã khắc phục triệt để trong Phase 7.8.1:**
+  - Đường Nav2 Global Path cắt chéo ngoài mạng lưới hành lang (thay `NavfnPlanner` bằng C++ `amr_navigation::CorridorGraphPlanner` chạy trực tiếp trong từng `/<ns>/planner_server`, `596` mẫu kiểm toán `0` rack violations, `max_off_graph = 0.63 m`).
+  - Sự kiện OBB overlap (`-0.206 m`) và bão hủy goal của `coop_yield` cũ (thay bằng Asymmetric Cooperative Speed Governor `set_coop_speed_scale` không hủy goal + AMCL hardening `alpha1..5=0.05, z_hit=0.65, z_rand=0.30` -> E2E S8 đạt `10/10 PASS`, `0` collisions, **`min_obb_clearance = +0.091 m`**).
+  - Mở lại hành lang mù theo TTL (thay bằng Sensor-Verified Reopening bằng chùm tia LiDAR hẹp `±4°` median, xác minh thực tế ở `S5`).
+  - Thiếu kiểm soát tư thế dừng tại trạm (triển khai `PrecisionDockingController` & thông số docking cho đủ 34 trạm -> **`28/28` dockings `100%` verified**, `max_pos = 0.0766 m`, `max_yaw = 0.97°`, chặn vật cản trong bay ở `D8`, tự phục hồi lệch `56.4° -> 1.65°` ở `D3`).
+- **Giới hạn trung thực còn tồn tại:**
+  - **Đánh đổi thời gian của Precision Docking:** Chu trình `PRE_DOCKING -> ALIGNING -> DOCKING -> UNDOCKING` thêm `~12–15 s` mỗi lần dừng trạm so với dừng lỏng Phase 7.8 (đánh đổi có chủ đích để đảm bảo độ chính xác đỗ công nghiệp `<= 8 cm`, `<= 1°`).
+  - **Hai trường `project_ram_mb` và `gpu_util_avg_pct` báo `null` / `N/A` trong snapshot backend hiện tại** (`phase781_10task_uat.json`, `make status`), trong khi Host/Project CPU và Gazebo RTF vẫn đo đầy đủ (`54.1%` / `46.4%` / `0.998`).
+  - **Tier-3 forced narrow-aisle deadlock recovery** được kiểm chứng qua unit test (`test_phase78_narrow_corridor_tier2_reroute_and_tier3_bounded_recovery`), còn live Gazebo `S4` đã chặn xung đột ở Tier-1 trước khi đối đầu (`0` deadlock).
+  - **Cảm biến docking vật lý (AprilTag/contact/charger voltage/lift), clean-install trên máy vật lý thứ hai và Phases 8–9** vẫn giữ trạng thái deferred (`DockingSensorInterface` đã sẵn sàng ghép nối).

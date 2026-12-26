@@ -243,3 +243,23 @@ Chi tiết đầy đủ xem [docs/PHASE_7_8_REPORT.md](./PHASE_7_8_REPORT.md).
 - **So sánh Công bằng Phase 7.7 vs Phase 7.8 (`phase78_vs_77_bench.json` — cùng 6/6 đơn):** Cả hai **`PASS (6/6)`**, `0` va chạm, `0` deadlock. Phase 7.8 đạt makespan **`241.8 s` vs `336.3 s` (`-28.1%`)**, throughput **`89.3` vs `64.2 tasks/hr` (`+39.1%`)**, avg task **`158.99 s` vs `224.29 s` (`-29.1%`)**, unnecessary stops **`7` vs `32` (`-78.1%`)**, Nav2 goals **`37` vs `205` (`-82.0%`)**, `min_obb_clearance = 0.433 m`, `Proj CPU 41.4%`, `RAM 2777.2 MB`, `RTF = 0.999`.
 - **10-Task E2E UAT (`phase78_10task_uat.json`):** **`10/10`** hoàn thành trong `320.2 s` (`112.4 tasks/hr`, cân bằng `2/2/2/2/2`, `pending=0`, `active=0`, `39` goals, `4` stops, `0` deadlocks/detours, `RTF=1.001`), xếp **`PARTIAL`** trung thực do `1` sự kiện AMCL/OBB overlap (`-0.206 m`); đã bổ sung hậu UAT bộ lọc mutex `uint64(-1)` + Cooperative AMCL Proximity Yield (`< 0.85 m`) và vượt `40/40` unit tests.
 - **Live Browser Audit (`http://127.0.0.1:15173`):** Light Theme `0` lỗi JS console, đúng 2 toggle tuyến đường (`RMF Planned` ON, `Nav2 Path` OFF, không có Actual Trail), toggle **`Corridors`** debug overlay OFF mặc định & hiển thị đúng polygon/hướng làn/holding points khi bật, wheel zoom `scrollY = 0 px`.
+
+---
+
+## 16. Kết quả Nghiệm thu Phase 7.8.1 — Autonomous Graph-Based Navigation, Precision Docking & Manual Testing (2026-12-27)
+
+Chi tiết đầy đủ xem [docs/PHASE_7_8_1_REPORT.md](./PHASE_7_8_1_REPORT.md) và [docs/MANUAL_TEST_GUIDE.md](./MANUAL_TEST_GUIDE.md).
+
+- **Unit & Frontend Tests (`make test`):** **`46 / 46 PASS`** (`36/36` Python pytest gồm 6 test mới `tests/test_phase781_autonomy_docking.py` kiểm thử 34-station docking specs, `PrecisionDockingController` FSM/re-approach/retry bound, sensor-verified corridor reopening & asymmetric speed governor + `10/10` TypeScript `pathProjection.test.ts`).
+- **Per-Robot C++ Global Planner Plugin (`ros2 plugin list`):** `amr_navigation::CorridorGraphPlanner [base: nav2_core::GlobalPlanner]` chạy nội bộ trong `/<ns>/planner_server` của cả 5 robot.
+- **Bộ kịch bản tập trung S1–S7 + D3/D8 (`benchmarks/results/phase781_scenarios_s1_s7.json`):** **`PASS (8 / 8)`** trên 5 robot Gazebo full physics:
+  - `S1_autonomous_graph_planning`: **`PASS`** (`2` goals cho đơn 2 chặng, `56` mẫu Nav2 path, `max_off_graph=0.574m`, **`0` rack violations**).
+  - `S2_continuous_tracking_and_docking`: **`PASS`** (`0` unnecessary stops, đủ `[ALIGNING, DOCKING, DOCKED, UNDOCKING]`, `INBOUND_2` `0.0515m / 0.06°`, `SORTING_G` `0.0526m / 0.03°`).
+  - `D3_bad_yaw_live_recovery`: **`PASS`** (xoay lệch `56.4°` -> tự phục hồi về `1.65°`, `pos_err=0.0321m`).
+  - `D8_obstructed_docking_bay_guard`: **`PASS`** (thùng vật lý trong `INBOUND_1` -> LiDAR sau phát hiện `0.45m`, chặn false pickup, chuyển `DOCKING_FAILED` sau 2 lần thử).
+  - `S3_S6_wide_passing_and_intersections`: **`PASS`** (`4/4` đơn, `wide_simultaneous=True`, `0` collisions, `min_obb=0.476m`, `14/14` dockings verified, `max_yaw=1.55°`).
+  - `S4_narrow_corridor_coordination`: **`PASS`** (`2/2` đơn, `0` collisions, `0` deadlocks).
+  - `S5_physical_obstacle_sensor_reopen`: **`PASS`** (rào chắn vật lý tại `(13.8, 9.0)` -> LiDAR thực `0.53m` -> reroute hoàn thành `SORTING_C` -> giữ `CLEARING` quá TTL `25s` không tự mở mù -> gỡ rào chắn -> `robot_03` xác nhận trống bằng chùm tia LiDAR hẹp `±4°` -> mở lại `CLEAR`).
+  - `S7_charging_precision_docking`: **`PASS`** (`robot_01@CHARGER_7` `0.0538m / 0.05°` và `robot_03@CHARGER_8` `0.044m / 0.07°` đồng thời, `0` double-booking).
+- **Nghiệm thu Cuối S8 — 5 Robot, 10 Đơn E2E (`benchmarks/results/phase781_10task_uat.json`):** **`verdict: "PASS"`** — **`10 / 10`** (`TASK-0001..TASK-0010`, `seed=781`, `pending=0, active=0`, `3/2/3/1/1`, `makespan=748.1s`, `avg=171.2s`, `33` goals, `3` stops, `841.29m`), **`CorridorGraphPlanner`** (`596` mẫu Nav2 path, `max_off_graph=0.63m`, **`0` rack violations**), **`28/28` dockings (`20/20` work ops) `100%` verified** (`mean_pos=0.0531m`, `max_pos=0.0766m`, `mean_yaw=0.21°`, `max_yaw=0.97°`), **`0` collisions**, **`min_obb_clearance = +0.091 m`** (0 OBB overlap), `0` deadlocks/livelocks/detours, `387` RMF itineraries, `4` negotiations, **`RTF = 0.998`**, `Host CPU 54.1%`, `Proj CPU 46.4%` (`63.4%` peak).
+- **Live Browser Visual Audit (`http://127.0.0.1:15173`, `docs/assets/dashboard_phase781_graph_nav.png`):** **`PASS`** (`0` console errors; 5 đường Nav2 Path bám thẳng trục hành lang bo góc mượt 0 cắt chéo; 2 toggle tuyến chuẩn; mũi tên hướng trạm trong `Corridors` overlay; `Testing Tools` gập mặc định với `+1/+3/+5/+10`; Inspector hiện `CorridorGraphPlanner` & `Docking State (Δp, Δψ)`; wheel zoom `scrollY = 0`).

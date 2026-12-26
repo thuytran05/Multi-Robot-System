@@ -2,9 +2,9 @@
 
 Hệ thống quản lý và tự hành đa robot (Multi-Robot AMR Platform) xây dựng theo kiến trúc công nghiệp chuẩn trên **Ubuntu 24.04 + ROS 2 Jazzy + Gazebo Harmonic + Nav2 + `robot_localization` EKF + AMCL + Native Open-RMF + FastAPI + React/TypeScript**.
 
-- **Phạm vi vận hành tiêu chuẩn (Phase 7.3–7.7):** **5 robot Differential Drive** (`wheel_diameter = 0.087 m`) chạy full-physics **Gazebo Harmonic 8.16.0** (tách riêng Physics Server `gz sim -r -s` và GUI Client `gz sim -g`, bật/tắt GUI nóng không gián đoạn nhiệm vụ) trên bản đồ kho phân loại rộng **`warehouse_large` (`36 m × 24 m`)** (6 trạm Inbound, 8 trạm Sorting, 8 trạm Sạc, 12 ô Chờ, vật cản động vật lý `pedestrian_large_01`), kèm profile **1 robot (`dev_1`)** phục vụ debug và phát triển. Kiến trúc hoàn toàn cấu hình qua YAML, không hardcode số lượng robot.
-- **Kiến trúc AMR Thực thụ (Phase 7.7):** Centralized Fleet Management (Native Open-RMF `EasyFullControl` + `rmf_traffic_schedule` + `rmf_traffic_blockade` + `rmf_mutex_group_supervisor` cho 22 trạm & 9 đoạn hành lang hai chiều + `rmf_task_dispatcher` + `StationResourceManager` OBB 2D cho đủ 4 loại trạm + phân công thông minh đa yếu tố `TaskEngine` + đổi tuyến toàn cục phối hợp Open-RMF khi LiDAR/Nav2 phát hiện tắc hành lang) kết hợp Distributed Autonomous Navigation (per-robot EKF + AMCL + Nav2 + Safety Agent 360°).
-- **Dashboard Industrial Light Theme 60 FPS & System Resources 1 Hz:** Live Map Dual-Layer Canvas 2D nền sáng chuẩn công nghiệp (`#F1F5F9` / `#FFFFFF`), chuẩn hóa màu 4 loại trạm (`INBOUND` xanh dương, `SORTING` xanh lá, `CHARGER` cam vàng + `⚡` cố định mọi trạng thái, `WAIT` xám), **RMF Planned Route nguyên tử không vòng lặp** (phân biệt rõ nét đứt **RMF Confirmed** với nét chấm **Graph Preview**) và **Nav2 Path** nét liền độc lập (rút ngắn liên tục theo polyline), bảng chỉ số vận hành AMR (Throughput, Loaded/Empty Deadhead, Utilization, Replans, Blocker/Negotiation), biểu đồ **System Resources 1 Hz** tách biệt Host vs Docker Project CPU/RAM/GPU/RTF (`5m/15m/30m`), hỗ trợ **NVIDIA GPU Headless EGL** và **Gazebo 3D GUI**.
+- **Phạm vi vận hành tiêu chuẩn (Phase 7.3–7.8.1):** **5 robot Differential Drive** (`wheel_diameter = 0.087 m`) chạy full-physics **Gazebo Harmonic 8.16.0** (tách riêng Physics Server `gz sim -r -s` và GUI Client `gz sim -g`, bật/tắt GUI nóng không gián đoạn nhiệm vụ) trên bản đồ kho phân loại rộng **`warehouse_large` (`36 m × 24 m`)** (6 trạm Inbound, 8 trạm Sorting, 8 trạm Sạc, 12 ô Chờ đều có đầy đủ thông số Precision Docking, vật cản động vật lý `pedestrian_large_01`), kèm profile **1 robot (`dev_1`)** phục vụ debug và phát triển. Kiến trúc hoàn toàn cấu hình qua YAML, không hardcode số lượng robot.
+- **Kiến trúc Autonomous Graph-Based AMR (Phase 7.8.1):** Centralized Fleet Management (Native Open-RMF `EasyFullControl` + `rmf_traffic_schedule` + `rmf_traffic_blockade` + `rmf_mutex_group_supervisor` + `rmf_task_dispatcher` + `StationResourceManager` OBB 2D + phát `/fleet/corridor_constraints` + mở lại hành lang được xác nhận bằng LiDAR thực + Asymmetric Cooperative Speed Governor) kết hợp Distributed Autonomous Navigation độc lập trên từng robot (per-robot EKF + AMCL hardened + **C++ `amr_navigation::CorridorGraphPlanner`** plugin trong `/<ns>/planner_server` tự lập Global Path theo đồ thị có hướng + DWB controller + **`PrecisionDockingController`** kiểm soát vị trí & góc đỗ trên 34 trạm + Safety Agent 360°).
+- **Dashboard Industrial Light Theme 60 FPS & Bộ công cụ Manual Testing:** Live Map Dual-Layer Canvas 2D nền sáng chuẩn công nghiệp (`#F1F5F9` / `#FFFFFF`), chuẩn hóa màu 4 loại trạm (`INBOUND` xanh dương, `SORTING` xanh lá, `CHARGER` cam vàng + `⚡` cố định mọi trạng thái, `WAIT` xám), đúng 2 toggle tuyến độc lập (**RMF Planned** bật mặc định, **Nav2 Path** tắt mặc định, không có Actual Trail), lớp debug **Corridors** (tắt mặc định, có mũi tên hướng đỗ trạm), bảng **Testing Tools** gập gọn mặc định (`+1/+3/+5/+10` đơn, seed, Export JSON, Reset Session), Inspector hiển thị `CorridorGraphPlanner` & `Docking State (Δp, Δψ)`, biểu đồ **System Resources 1 Hz** (`5m/15m/30m`), hỗ trợ **NVIDIA GPU Headless EGL** và **Gazebo 3D GUI**.
 - **Cô lập tuyệt đối trên máy phát triển:** Docker Compose project `warehouse_amr_system`, bridge network riêng `warehouse_amr_net`, `ROS_DOMAIN_ID=77`, cổng nội bộ `18080` / `15173`.
 
 ## Bắt đầu nhanh (Quick Start)
@@ -13,27 +13,32 @@ Hệ thống quản lý và tự hành đa robot (Multi-Robot AMR Platform) xây
 # Kiểm tra môi trường & GPU NVIDIA
 make check-env && make check-gpu
 
-# Chạy 5 robot trên kho rộng 36m x 24m (tách Server/GUI giống Linorobot2):
-make demo-5-gpu       # 5 robot Gazebo Server (NVIDIA GPU EGL — khuyến nghị, sẵn sàng gắn GUI)
-make gazebo-gui       # Mở cửa sổ Gazebo GUI quen thuộc gắn vào mô phỏng đang chạy (Balanced)
-make gazebo-gui-stop  # Đóng CHỈ Gazebo GUI (vật lý, đơn hàng & Dashboard tiếp tục chạy)
-make demo-5-gui       # Khởi động ngay 5 robot + Gazebo GUI quen thuộc (NVIDIA GPU)
+# Vận hành & Kiểm thử nhanh (Phase 7.8.1 — không ép rebuild ROS):
+make run              # Chạy 5 robot GPU Headless (DWB + CorridorGraphPlanner + Precision Docking)
+make gui              # Mở cửa sổ Gazebo GUI quen thuộc gắn vào mô phỏng đang chạy
+make gui-stop         # Đóng CHỈ Gazebo GUI (vật lý, đơn hàng & Dashboard tiếp tục chạy)
+make status           # Xem trạng thái 5 robot, docking, đơn hàng, an toàn & CPU/RTF
+make test-3           # Bơm & theo dõi 3 đơn hàng (hoặc make test-5 / make test-10, thêm FRESH=1 để reset sạch)
+make test-summary     # Xem tổng hợp các phiên test thủ công gần đây
+make reset-sim        # Reset sạch mô phỏng 5 robot
+make stop             # Dừng CHỈ tiến trình mô phỏng (giữ container & Dashboard)
+
+# Các lệnh khởi chạy đầy đủ (kèm rebuild ROS / chọn 1 robot debug / CPU fallback):
+make demo-5-gpu       # 5 robot Gazebo Server (NVIDIA GPU EGL)
+make demo-5-gui       # Khởi động ngay 5 robot + Gazebo GUI (NVIDIA GPU)
 make demo-5           # 5 robot Gazebo Headless (CPU fallback)
-
-# Chế độ 1 robot debug:
-make demo-1-gpu   # hoặc make demo-1-gui / make demo-1
-
-# Chạy 6 kịch bản chứng minh năng lực AMR & benchmark AMR vs AGV (Phase 7.7):
-make scenario-1   # .. make scenario-6 hoặc make scenarios-all
-make bench-amr-vs-agv
+make demo-1-gpu       # 1 robot debug (hoặc make demo-1-gui / make demo-1)
 ```
 
-Mở trung tâm điều hành tại `http://127.0.0.1:15173`. Chi tiết xem tại [docs/QUICK_START.md](./docs/QUICK_START.md).
+Mở trung tâm điều hành tại `http://127.0.0.1:15173`. Xem hướng dẫn nhanh tại [docs/QUICK_START.md](./docs/QUICK_START.md) và hướng dẫn kiểm thử thủ công tại [docs/MANUAL_TEST_GUIDE.md](./docs/MANUAL_TEST_GUIDE.md).
 
 ## Tài liệu Dự án (Tiếng Việt)
 
+- **Hướng dẫn Kiểm thử Thủ công (Phase 7.8.1):** [docs/MANUAL_TEST_GUIDE.md](./docs/MANUAL_TEST_GUIDE.md)
 - **Khởi chạy nhanh (cho máy đã cài Docker):** [docs/QUICK_START.md](./docs/QUICK_START.md)
 - **Cài đặt từng bước (30 mục copy-paste):** [docs/INSTALLATION.md](./docs/INSTALLATION.md)
+- **Báo cáo Nghiệm thu Phase 7.8.1 (Autonomous Graph Planner, Precision Docking & Manual Testing):** [docs/PHASE_7_8_1_REPORT.md](./docs/PHASE_7_8_1_REPORT.md)
+- **Báo cáo Nghiệm thu Phase 7.8 (Hybrid Corridor-Based Navigation & DWB/RPP/MPPI):** [docs/PHASE_7_8_REPORT.md](./docs/PHASE_7_8_REPORT.md)
 - **Báo cáo Nghiệm thu Phase 7.7 (AMR Autonomy, Traffic Coordination & Route Integrity):** [docs/PHASE_7_7_REPORT.md](./docs/PHASE_7_7_REPORT.md)
 - **Báo cáo Nghiệm thu Phase 7.6 & Hướng dẫn Gazebo Server/GUI:** [docs/PHASE_7_6_REPORT.md](./docs/PHASE_7_6_REPORT.md) · [docs/GAZEBO_GUI_GUIDE.md](./docs/GAZEBO_GUI_GUIDE.md)
 - **Báo cáo Nghiệm thu Phase 7.5 & Profiling Hiệu năng Runtime:** [docs/PHASE_7_5_REPORT.md](./docs/PHASE_7_5_REPORT.md) · [docs/RUNTIME_PERFORMANCE_PROFILING.md](./docs/RUNTIME_PERFORMANCE_PROFILING.md)
@@ -55,5 +60,5 @@ Mở trung tâm điều hành tại `http://127.0.0.1:15173`. Chi tiết xem t�
 - `backend/`: FastAPI + WebSocket 10 Hz server kết nối ROS 2 DDS.
 - `frontend/`: Commercial AMR Control Center (React + TypeScript + Tailwind + 60 FPS Live Map Canvas).
 - `docker/` & `.devcontainer/`: Cấu hình Docker Compose cô lập (CPU / GPU Headless EGL / GPU GUI).
-- `scripts/` & `tests/`: Công cụ sinh tài sản kho, kiểm tra TF, mở/đóng Gazebo GUI nóng (`gazebo_gui.sh`), 6 kịch bản AMR (`run_phase77_scenarios.py`), benchmark AMR vs AGV (`run_phase77_amr_vs_agv_bench.py`), UAT 10 đơn và unit tests (`make test`: 38/38 PASS).
+- `scripts/` & `tests/`: Công cụ sinh tài sản kho, kiểm tra TF, mở/đóng Gazebo GUI nóng (`gazebo_gui.sh`), bộ công cụ kiểm thử thủ công (`manual_test.py`), kịch bản & UAT Phase 7.7–7.8.1, và unit tests tự động (`make test`: **46/46 PASS**).
 - `.agents/`: 16 Rules, 20 Domain Skills, 20 Workflow Skills, 12 Persistent Context docs và 4 Templates cho Antigravity.
