@@ -22,6 +22,11 @@ export interface RobotTelemetry {
   current_waypoint: string;
   destination_station: string;
   route_waypoints: string[];
+  rmf_itinerary?: Array<[number, number]>;
+  nav2_path?: Array<[number, number]>;
+  target_xy?: [number, number] | null;
+  is_vacating?: boolean;
+  pose_wall_ts?: number;
   distance_traveled_m: number;
   waiting_time_s: number;
 }
@@ -58,10 +63,12 @@ export interface TrafficSnapshot {
   active_conflicts: TrafficConflict[];
   deadlock_count: number;
   collision_count: number;
+  obb_collision_count?: number;
   near_miss_count?: number;
   no_progress_count?: number;
   livelock_count?: number;
   min_inter_robot_dist_m?: number | null;
+  min_obb_clearance_m?: number | null;
   active_conflict_count: number;
 }
 
@@ -94,6 +101,7 @@ export interface EventLog {
 
 export interface FleetSnapshot {
   timestamp: number;
+  server_wall_ts?: number;
   sim_time_s?: number;
   fleet_name: string;
   profile_name: string;
@@ -120,6 +128,7 @@ export interface FleetSnapshot {
     cancelled_tasks: number;
     starvation_count?: number;
     avg_completion_time_s: number;
+    per_robot_completed?: Record<string, number>;
     success_rate_pct: number;
   };
   traffic: TrafficSnapshot;

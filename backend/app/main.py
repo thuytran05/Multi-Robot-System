@@ -14,6 +14,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import os
 from pathlib import Path
+import time
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
@@ -265,10 +266,19 @@ def get_settings() -> dict[str, Any]:
 @app.websocket("/ws")
 async def websocket_fleet_stream(ws: WebSocket) -> None:
     await ws.accept()
+    tick = 0
     try:
         while True:
-            await ws.send_json(bridge.get_snapshot())
-            await asyncio.sleep(0.25)  # 4 Hz live telemetry stream
+            snap = bridge.get_snapshot()
+            snap["server_wall_ts"] = round(time.time(), 4)
+            # Keep 10 Hz WebSocket frames compact by capping inline events to 40 (full history via /api/logs)
+            if isinstance(snap.get("events"), list) and len(snap["events"]) > 40:
+                snap["events"] = snap["events"][-40:]
+            if tick % 5 != 0 and isinstance(snap.get("throughput_history"), list) and len(snap["throughput_history"]) > 30:
+                snap["throughput_history"] = snap["throughput_history"][-30:]
+            await ws.send_json(snap)
+            tick += 1
+            await asyncio.sleep(0.10)  # 10 Hz live telemetry stream for smooth 60 FPS canvas interpolation
     except WebSocketDisconnect:
         return
     except Exception:

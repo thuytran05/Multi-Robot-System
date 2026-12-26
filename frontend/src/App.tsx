@@ -12,7 +12,6 @@ import {
   OctagonAlert,
   Play,
   Pause,
-  RefreshCw,
   ScrollText,
   Settings as SettingsIcon,
   ShieldAlert,
@@ -21,7 +20,8 @@ import {
 } from 'lucide-react';
 import { api } from './api';
 import { LiveMapCanvas } from './components/LiveMapCanvas';
-import type { FleetSnapshot, WarehouseLayout } from './types';
+import { useFleetStream } from './hooks/useFleetStream';
+import { getRobotColor, getStateVisual } from './utils/robotPalette';
 
 type PageId =
   | 'overview'
@@ -46,22 +46,9 @@ const NAV_ITEMS: Array<{ id: PageId; label: string; icon: React.ComponentType<{ 
   { id: 'settings', label: 'Settings', icon: SettingsIcon },
 ];
 
-const STATE_BADGE: Record<string, string> = {
-  IDLE: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
-  NAVIGATING: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
-  PICKING_UP: 'bg-purple-500/20 text-purple-300 border-purple-500/40',
-  DROPPING_OFF: 'bg-pink-500/20 text-pink-300 border-pink-500/40',
-  CHARGING: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
-  WAITING_TRAFFIC: 'bg-orange-500/20 text-orange-300 border-orange-500/40',
-  SAFE_STOP: 'bg-red-500/20 text-red-300 border-red-500/40',
-  FAULT: 'bg-red-600/30 text-red-200 border-red-500/60',
-};
-
 export default function App() {
   const [page, setPage] = useState<PageId>('overview');
-  const [layout, setLayout] = useState<WarehouseLayout | null>(null);
-  const [snapshot, setSnapshot] = useState<FleetSnapshot | null>(null);
-  const [wsConnected, setWsConnected] = useState(false);
+  const { layout, snapshot, wsConnected, telemetryRef, clearTrails } = useFleetStream();
   const [selectedRobotId, setSelectedRobotId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -78,38 +65,6 @@ export default function App() {
     setToast({ ok: res.success, text: res.message });
     setTimeout(() => setToast(null), 4000);
   };
-
-  useEffect(() => {
-    api.getLayout().then(setLayout).catch(() => {});
-    api.getFleet().then(setSnapshot).catch(() => {});
-
-    let ws: WebSocket | null = null;
-    let closed = false;
-    const connect = () => {
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ws = new WebSocket(`${proto}//${window.location.host}/ws`);
-      ws.onopen = () => {
-        setWsConnected(true);
-        // Re-sync layout and latest fleet snapshot on every WebSocket reconnect
-        api.getLayout().then(setLayout).catch(() => {});
-        api.getFleet().then(setSnapshot).catch(() => {});
-      };
-      ws.onclose = () => {
-        setWsConnected(false);
-        if (!closed) setTimeout(connect, 2000);
-      };
-      ws.onmessage = (evt) => {
-        try {
-          setSnapshot(JSON.parse(evt.data));
-        } catch {}
-      };
-    };
-    connect();
-    return () => {
-      closed = true;
-      ws?.close();
-    };
-  }, []);
 
   const robots = useMemo(
     () =>
@@ -132,13 +87,6 @@ export default function App() {
     () => (layout?.stations || []).filter((s) => s.type === 'sorting').map((s) => s.id),
     [layout],
   );
-
-  // Refresh layout automatically if backend switched warehouse layout
-  useEffect(() => {
-    if (snapshot?.warehouse_layout) {
-      api.getLayout().then(setLayout).catch(() => {});
-    }
-  }, [snapshot?.warehouse_layout]);
 
   // Keep task form stations valid when layout changes
   useEffect(() => {
@@ -313,9 +261,11 @@ export default function App() {
                   </div>
                   <LiveMapCanvas
                     layout={layout}
-                    snapshot={snapshot}
-                    selectedRobotId={selectedRobot?.robot_id || null}
+                    telemetryRef={telemetryRef}
+                    robots={robots}
+                    selectedRobotId={selectedRobotId}
                     onSelectRobot={setSelectedRobotId}
+                    onClearTrails={clearTrails}
                     compact
                   />
                 </div>
@@ -345,21 +295,23 @@ export default function App() {
           {page === 'live-map' && (
             <div className="grid grid-cols-1 xl:grid-cols-4 gap-6">
               <div className="xl:col-span-3 bg-slate-900 border border-slate-800 rounded-xl p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-3 text-xs text-slate-400">
-                  <span>Click any robot on the map to inspect telemetry and controls.</span>
-                  <div className="flex items-center gap-3">
-                    <span className="flex items-center gap-1"><i className="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block" /> Idle</span>
-                    <span className="flex items-center gap-1"><i className="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block" /> Navigating</span>
-                    <span className="flex items-center gap-1"><i className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block" /> Charging</span>
-                    <span className="flex items-center gap-1"><i className="w-2.5 h-2.5 rounded-full bg-orange-400 inline-block" /> Waiting Traffic</span>
-                    <span className="flex items-center gap-1"><i className="w-2.5 h-2.5 rounded-full bg-red-500 inline-block" /> Stopped/Fault</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 text-xs text-slate-400">
+                  <span>Click any robot or legend chip to highlight its route &amp; dim others. Scroll to zoom, drag to pan.</span>
+                  <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                    <span className="flex items-center gap-1"><i className="text-emerald-400 font-bold">▶</i> Navigating</span>
+                    <span className="flex items-center gap-1"><i className="text-slate-400 font-bold">●</i> Idle</span>
+                    <span className="flex items-center gap-1"><i className="text-amber-400 font-bold">⚡</i> Charging</span>
+                    <span className="flex items-center gap-1"><i className="text-orange-400 font-bold">⏸</i> Yielding</span>
+                    <span className="flex items-center gap-1"><i className="text-red-500 font-bold">■</i> Stopped/Fault</span>
                   </div>
                 </div>
                 <LiveMapCanvas
                   layout={layout}
-                  snapshot={snapshot}
-                  selectedRobotId={selectedRobot?.robot_id || null}
+                  telemetryRef={telemetryRef}
+                  robots={robots}
+                  selectedRobotId={selectedRobotId}
                   onSelectRobot={setSelectedRobotId}
+                  onClearTrails={clearTrails}
                 />
               </div>
 
@@ -368,9 +320,15 @@ export default function App() {
                 {selectedRobot ? (
                   <div className="space-y-3 text-xs">
                     <div className="flex items-center justify-between">
-                      <span className="text-base font-bold font-mono text-white">{selectedRobot.robot_id}</span>
-                      <span className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${STATE_BADGE[selectedRobot.state] || ''}`}>
-                        {selectedRobot.state}
+                      <span className="flex items-center gap-2 text-base font-bold font-mono text-white">
+                        <span
+                          className="w-3 h-3 rounded-full inline-block ring-2 ring-white/20"
+                          style={{ backgroundColor: getRobotColor(selectedRobot.robot_id) }}
+                        />
+                        {selectedRobot.robot_id}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${getStateVisual(selectedRobot.state).badgeClass}`}>
+                        {getStateVisual(selectedRobot.state).shortIcon} {selectedRobot.state}
                       </span>
                     </div>
                     <InfoRow label="Battery SOC" value={`${selectedRobot.battery_pct.toFixed(1)}% (${selectedRobot.battery_voltage}V)`} />
@@ -440,11 +398,19 @@ export default function App() {
                     {robots.map((r) => (
                       <tr key={r.robot_id} className="hover:bg-slate-800/40">
                         <td className="p-3 font-mono font-bold text-white">
-                          {r.robot_id}
-                          <div className="text-[10px] font-normal text-slate-400">{r.robot_profile} · {r.connected ? 'Online' : 'Offline'}</div>
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="w-3 h-3 rounded-full shrink-0"
+                              style={{ backgroundColor: getRobotColor(r.robot_id) }}
+                            />
+                            <span>{r.robot_id}</span>
+                          </div>
+                          <div className="text-[10px] font-normal text-slate-400 pl-5">{r.robot_profile} · {r.connected ? 'Online' : 'Offline'}</div>
                         </td>
                         <td className="p-3">
-                          <span className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${STATE_BADGE[r.state] || ''}`}>{r.state}</span>
+                          <span className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${getStateVisual(r.state).badgeClass}`}>
+                            {getStateVisual(r.state).shortIcon} {r.state}
+                          </span>
                           {r.error_message && <div className="text-[10px] text-red-400 mt-1">{r.error_message}</div>}
                         </td>
                         <td className="p-3">
@@ -582,7 +548,19 @@ export default function App() {
                         <td className="p-3 font-mono">{t.pickup_station} → {t.dropoff_station}</td>
                         <td className="p-3">P{t.priority}</td>
                         <td className="p-3 font-semibold">{t.status}</td>
-                        <td className="p-3 font-mono">{t.assigned_robot || 'Unassigned'}</td>
+                        <td className="p-3 font-mono">
+                          {t.assigned_robot ? (
+                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-100">
+                              <span
+                                className="w-2.5 h-2.5 rounded-full shrink-0"
+                                style={{ backgroundColor: getRobotColor(t.assigned_robot) }}
+                              />
+                              {t.assigned_robot}
+                            </span>
+                          ) : (
+                            <span className="text-slate-500">Unassigned</span>
+                          )}
+                        </td>
                         <td className="p-3">{Math.round(t.progress * 100)}%</td>
                         <td className="p-3 text-right space-x-1.5">
                           {t.status === 'PAUSED' ? (
@@ -674,7 +652,13 @@ export default function App() {
                   {robots.map((r) => (
                     <div key={r.robot_id} className="p-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between">
                       <div>
-                        <div className="font-mono font-bold text-sm">{r.robot_id}</div>
+                        <div className="font-mono font-bold text-sm flex items-center gap-2">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: getRobotColor(r.robot_id) }}
+                          />
+                          {r.robot_id}
+                        </div>
                         <div className="text-xs text-slate-400">
                           {r.battery_pct.toFixed(1)}% · {r.battery_voltage}V · {r.is_charging ? 'CHARGING' : r.state}
                         </div>
@@ -732,8 +716,16 @@ export default function App() {
                       <div className="text-slate-400">Per-Robot Distance & Wait Breakdown</div>
                       {robots.map((r) => (
                         <div key={r.robot_id} className="flex items-center justify-between font-mono border-t border-slate-800/60 pt-1.5">
-                          <span>{r.robot_id}</span>
-                          <span>{r.distance_traveled_m.toFixed(1)} m · wait {r.waiting_time_s.toFixed(1)} s</span>
+                          <span className="flex items-center gap-1.5">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: getRobotColor(r.robot_id) }}
+                            />
+                            {r.robot_id}
+                          </span>
+                          <span>
+                            {snapshot?.task_metrics.per_robot_completed?.[r.robot_id] ?? 0} tasks · {r.distance_traveled_m.toFixed(1)} m · wait {r.waiting_time_s.toFixed(1)} s
+                          </span>
                         </div>
                       ))}
                     </div>
