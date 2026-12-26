@@ -391,24 +391,39 @@ def generate_stations_and_rmf(
             "station_type": "waypoint",
         })
 
-    # Write station registry
+    # Write station registry (preserving full docking_pose / approach_pose / tolerances)
+    dock_defaults = layout.get("docking_defaults", {})
+    stations_dict: dict[str, Any] = {}
+    for st in layout["stations"]:
+        stype = str(st["type"])
+        ddef = dock_defaults.get(stype, {})
+        sx, sy, syaw = float(st["x"]), float(st["y"]), float(st.get("yaw", 0.0))
+        off_m = float(ddef.get("approach_offset_m", 0.95))
+        default_app = [round(sx + off_m * math.cos(syaw), 3), round(sy + off_m * math.sin(syaw), 3), syaw]
+        stations_dict[st["id"]] = {
+            "type": stype,
+            "x": sx,
+            "y": sy,
+            "yaw": syaw,
+            "capacity": int(st.get("capacity", 1)),
+            "nav_vertex": name_to_idx[st["id"]],
+            "approach_direction": str(st.get("approach_direction", ddef.get("approach_direction", ""))),
+            "departure_direction": str(st.get("departure_direction", ddef.get("departure_direction", ""))),
+            "entry_mode": str(st.get("entry_mode", ddef.get("entry_mode", "reverse_in"))),
+            "approach_pose": [float(v) for v in st.get("approach_pose", default_app)],
+            "docking_pose": [float(v) for v in st.get("docking_pose", [sx, sy, syaw])],
+            "position_tolerance_m": float(st.get("position_tolerance_m", ddef.get("position_tolerance_m", 0.08))),
+            "angular_tolerance_deg": float(st.get("angular_tolerance_deg", ddef.get("angular_tolerance_deg", 4.5))),
+            "docking_speed_mps": float(st.get("docking_speed_mps", ddef.get("docking_speed_mps", 0.12))),
+        }
+
     station_registry = {
         "warehouse_name": layout["warehouse"]["name"],
         "dimensions": {
             "width": layout["warehouse"]["width"],
             "height": layout["warehouse"]["height"],
         },
-        "stations": {
-            st["id"]: {
-                "type": st["type"],
-                "x": float(st["x"]),
-                "y": float(st["y"]),
-                "yaw": float(st.get("yaw", 0.0)),
-                "capacity": int(st.get("capacity", 1)),
-                "nav_vertex": name_to_idx[st["id"]],
-            }
-            for st in layout["stations"]
-        },
+        "stations": stations_dict,
     }
     with stations_out.open("w", encoding="utf-8") as f:
         yaml.safe_dump(station_registry, f, sort_keys=False)

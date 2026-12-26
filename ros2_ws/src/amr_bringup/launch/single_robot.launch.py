@@ -24,6 +24,8 @@ def _launch_setup(context, *args, **kwargs):
     imu_rate = LaunchConfiguration("imu_rate").perform(context)
     controller_hz = LaunchConfiguration("controller_hz").perform(context)
     controller_type = LaunchConfiguration("controller_type").perform(context)
+    planner_type = LaunchConfiguration("planner_type").perform(context)
+    layout_config = LaunchConfiguration("layout_config").perform(context)
     use_sim_time_str = LaunchConfiguration("use_sim_time").perform(context).lower()
     use_sim_time = use_sim_time_str == "true"
     enable_nav2 = LaunchConfiguration("enable_nav2").perform(context).lower() == "true"
@@ -80,6 +82,8 @@ def _launch_setup(context, *args, **kwargs):
                                 "robot_name": ns,
                                 "controller_hz": controller_hz,
                                 "controller_type": controller_type,
+                                "planner_type": planner_type,
+                                "layout_config": layout_config,
                                 "use_sim_time": use_sim_time_str,
                             }.items(),
                         )
@@ -110,6 +114,7 @@ def _launch_setup(context, *args, **kwargs):
             "robot_id": ns,
             "robot_profile": profile,
             "sim_engine": sim_engine,
+            "layout_config": layout_config,
             "initial_x": float(x),
             "initial_y": float(y),
             "initial_yaw": float(yaw),
@@ -141,6 +146,11 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("imu_rate", default_value="40.0"),
         DeclareLaunchArgument("controller_hz", default_value="8.0"),
         DeclareLaunchArgument("controller_type", default_value="dwb"),
+        DeclareLaunchArgument("planner_type", default_value="corridor_graph"),
+        DeclareLaunchArgument(
+            "layout_config",
+            default_value="/workspace/config/warehouse/warehouse_large_layout.yaml",
+        ),
         DeclareLaunchArgument("use_sim_time", default_value="true"),
         DeclareLaunchArgument("enable_nav2", default_value="true"),
         OpaqueFunction(function=_launch_setup),

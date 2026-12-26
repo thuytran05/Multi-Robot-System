@@ -1,0 +1,11 @@
+<library path="amr_corridor_graph_planner">
+  <class name="amr_navigation::CorridorGraphPlanner"
+         type="amr_navigation::CorridorGraphPlanner"
+         base_class_type="nav2_core::GlobalPlanner">
+    <description>
+      Per-robot autonomous directed corridor-graph Nav2 GlobalPlanner plugin for warehouse_amr_system.
+      Plans directly over the unified warehouse layout YAML while enforcing lane directions,
+      non-target terminal exclusion, live Open-RMF blocked corridors, and costmap-checked corner fillets.
+    </description>
+  </class>
+</library>

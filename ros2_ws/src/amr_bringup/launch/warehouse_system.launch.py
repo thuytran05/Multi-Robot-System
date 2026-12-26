@@ -37,6 +37,7 @@ def _launch_setup(context, *args, **kwargs):
     enable_dynamic_pedestrian = LaunchConfiguration("enable_dynamic_pedestrian").perform(context)
     gui_config = LaunchConfiguration("gui_config").perform(context)
     controller_type = LaunchConfiguration("controller_type").perform(context)
+    planner_type = LaunchConfiguration("planner_type").perform(context)
     navigation_mode = LaunchConfiguration("navigation_mode").perform(context)
 
     fleet_yaml = config_root / "fleet" / f"{fleet_profile}.yaml"
@@ -152,6 +153,8 @@ def _launch_setup(context, *args, **kwargs):
                 "imu_rate": imu_rate,
                 "controller_hz": controller_hz,
                 "controller_type": controller_type,
+                "planner_type": planner_type,
+                "layout_config": str(layout_yaml),
                 "use_sim_time": use_sim_time_str,
                 "enable_nav2": "true" if enable_nav2 else "false",
             }.items(),
@@ -252,6 +255,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("enable_dynamic_pedestrian", default_value="true"),
         DeclareLaunchArgument("gui_config", default_value="/workspace/config/gazebo/gui_balanced.config"),
         DeclareLaunchArgument("controller_type", default_value="dwb"),
+        DeclareLaunchArgument("planner_type", default_value="corridor_graph"),
         DeclareLaunchArgument("navigation_mode", default_value="corridor_continuous"),
         OpaqueFunction(function=_launch_setup),
     ])

@@ -40,7 +40,7 @@ _RPP_BLOCK = """      FollowPath:
 _DWB_BLOCK = """      FollowPath:
         plugin: "dwb_core::DWBLocalPlanner"
         debug_trajectory_details: false
-        min_vel_x: 0.0
+        min_vel_x: -0.15
         min_vel_y: 0.0
         max_vel_x: 0.62
         max_vel_y: 0.0
@@ -163,18 +163,49 @@ _CONTROLLER_BLOCKS = {
     "mppi": _MPPI_BLOCK,
 }
 
+_CORRIDOR_GRAPH_PLANNER_BLOCK = """      GridBased:
+        plugin: "amr_navigation::CorridorGraphPlanner"
+        layout_config: "<LAYOUT_CONFIG>"
+        robot_id: "<ROBOT_NS>"
+        constraints_topic: "/fleet/corridor_constraints"
+        path_resolution: 0.05
+        corner_fillet_radius: 0.48
+        direct_goal_threshold: 1.25
+        costmap_check_enabled: true"""
 
-def _render_nav2_params(ns: str, controller_hz: str, use_sim_time: str, controller_type: str = "dwb") -> str:
+_NAVFN_PLANNER_BLOCK = """      GridBased:
+        plugin: "nav2_navfn_planner::NavfnPlanner"
+        tolerance: 0.35
+        use_astar: true
+        allow_unknown: false"""
+
+_PLANNER_BLOCKS = {
+    "corridor_graph": _CORRIDOR_GRAPH_PLANNER_BLOCK,
+    "navfn": _NAVFN_PLANNER_BLOCK,
+}
+
+
+def _render_nav2_params(
+    ns: str,
+    controller_hz: str,
+    use_sim_time: str,
+    controller_type: str = "dwb",
+    planner_type: str = "corridor_graph",
+    layout_config: str = "/workspace/config/warehouse/warehouse_large_layout.yaml",
+) -> str:
     pkg_share = get_package_share_directory("amr_navigation")
     tmpl = Path(pkg_share, "config", "nav2_params_template.yaml").read_text(encoding="utf-8")
     bt_xml_path = str(Path(pkg_share, "config", "corridor_navigate_through_poses.xml"))
     cblock = _CONTROLLER_BLOCKS.get(controller_type.strip().lower(), _DWB_BLOCK)
+    pblock = _PLANNER_BLOCKS.get(planner_type.strip().lower(), _CORRIDOR_GRAPH_PLANNER_BLOCK)
     rendered = (
-        tmpl.replace("<ROBOT_NS>", ns)
+        tmpl.replace("<CONTROLLER_BLOCK>", cblock)
+        .replace("<PLANNER_BLOCK>", pblock)
+        .replace("<LAYOUT_CONFIG>", layout_config)
+        .replace("<ROBOT_NS>", ns)
         .replace("<CONTROLLER_HZ>", controller_hz)
         .replace("<USE_SIM_TIME>", use_sim_time)
         .replace("<BT_XML_PATH>", bt_xml_path)
-        .replace("<CONTROLLER_BLOCK>", cblock)
     )
     out_dir = Path(tempfile.gettempdir()) / "warehouse_amr_nav2"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -187,10 +218,14 @@ def _launch_setup(context, *args, **kwargs):
     ns = LaunchConfiguration("robot_name").perform(context)
     controller_hz = LaunchConfiguration("controller_hz").perform(context)
     controller_type = LaunchConfiguration("controller_type").perform(context)
+    planner_type = LaunchConfiguration("planner_type").perform(context)
+    layout_config = LaunchConfiguration("layout_config").perform(context)
     use_sim_time_str = LaunchConfiguration("use_sim_time").perform(context).lower()
     use_sim_time = use_sim_time_str == "true"
 
-    params_file = _render_nav2_params(ns, controller_hz, use_sim_time_str, controller_type)
+    params_file = _render_nav2_params(
+        ns, controller_hz, use_sim_time_str, controller_type, planner_type, layout_config
+    )
 
     # Note: Nav2 publishes velocity commands to cmd_vel_nav; amr_robot_agent's safety
     # guard validates heartbeat, software-stop, and LiDAR collision zone before
@@ -279,6 +314,11 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("robot_name", default_value="robot_01"),
         DeclareLaunchArgument("controller_hz", default_value="8.0"),
         DeclareLaunchArgument("controller_type", default_value="dwb"),
+        DeclareLaunchArgument("planner_type", default_value="corridor_graph"),
+        DeclareLaunchArgument(
+            "layout_config",
+            default_value="/workspace/config/warehouse/warehouse_large_layout.yaml",
+        ),
         DeclareLaunchArgument("use_sim_time", default_value="true"),
         OpaqueFunction(function=_launch_setup),
     ])

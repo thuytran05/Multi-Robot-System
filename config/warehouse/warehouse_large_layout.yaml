@@ -187,49 +187,89 @@ corridors:
       - [I_X2_NAR_WB, I_N_NAR]
       - [I_N_NAR, I_X2_NAR_WB]
 
+# Precision Docking & Station Orientation Defaults (Phase 7.8.1 P0 — configurable per station/robot, never hardcoded by robot ID)
+docking_defaults:
+  inbound:
+    approach_offset_m: 1.00
+    approach_direction: WEST
+    departure_direction: EAST
+    entry_mode: reverse_in
+    position_tolerance_m: 0.08
+    angular_tolerance_deg: 4.5
+    docking_speed_mps: 0.12
+    undocking_speed_mps: 0.22
+  sorting:
+    approach_offset_m: 1.00
+    approach_direction: EAST
+    departure_direction: WEST
+    entry_mode: reverse_in
+    position_tolerance_m: 0.08
+    angular_tolerance_deg: 4.5
+    docking_speed_mps: 0.12
+    undocking_speed_mps: 0.22
+  charger:
+    approach_offset_m: 0.90
+    approach_direction: NORTH
+    departure_direction: SOUTH
+    entry_mode: reverse_in
+    position_tolerance_m: 0.07
+    angular_tolerance_deg: 4.0
+    docking_speed_mps: 0.11
+    undocking_speed_mps: 0.20
+  waiting:
+    approach_offset_m: 0.90
+    approach_direction: SOUTH
+    departure_direction: NORTH
+    entry_mode: reverse_in
+    position_tolerance_m: 0.09
+    angular_tolerance_deg: 5.0
+    docking_speed_mps: 0.13
+    undocking_speed_mps: 0.22
+
 # 34 Functional Stations (6 Inbound, 8 Sorting, 8 Chargers, 12 Waiting Bays)
+# Every station carries full pose + approach_pose + docking_pose + tolerances (Single Source of Truth)
 stations:
-  # 6 Inbound Pickup Docks (West)
-  - { id: INBOUND_1, type: inbound, x: 1.5, y: 4.5,  yaw: 0.0, capacity: 1 }
-  - { id: INBOUND_2, type: inbound, x: 1.5, y: 7.5,  yaw: 0.0, capacity: 1 }
-  - { id: INBOUND_3, type: inbound, x: 1.5, y: 10.5, yaw: 0.0, capacity: 1 }
-  - { id: INBOUND_4, type: inbound, x: 1.5, y: 13.5, yaw: 0.0, capacity: 1 }
-  - { id: INBOUND_5, type: inbound, x: 1.5, y: 16.5, yaw: 0.0, capacity: 1 }
-  - { id: INBOUND_6, type: inbound, x: 1.5, y: 19.5, yaw: 0.0, capacity: 1 }
+  # 6 Inbound Pickup Docks (West; facing East yaw=0.0 out of bay for ready departure)
+  - { id: INBOUND_1, type: inbound, x: 1.5, y: 4.5,  yaw: 0.0, capacity: 1, approach_direction: WEST,  departure_direction: EAST,  entry_mode: reverse_in, approach_pose: [2.5, 4.5, 0.0],  docking_pose: [1.5, 4.5, 0.0],  position_tolerance_m: 0.08, angular_tolerance_deg: 4.5, docking_speed_mps: 0.12 }
+  - { id: INBOUND_2, type: inbound, x: 1.5, y: 7.5,  yaw: 0.0, capacity: 1, approach_direction: WEST,  departure_direction: EAST,  entry_mode: reverse_in, approach_pose: [2.5, 7.5, 0.0],  docking_pose: [1.5, 7.5, 0.0],  position_tolerance_m: 0.08, angular_tolerance_deg: 4.5, docking_speed_mps: 0.12 }
+  - { id: INBOUND_3, type: inbound, x: 1.5, y: 10.5, yaw: 0.0, capacity: 1, approach_direction: WEST,  departure_direction: EAST,  entry_mode: reverse_in, approach_pose: [2.5, 10.5, 0.0], docking_pose: [1.5, 10.5, 0.0], position_tolerance_m: 0.08, angular_tolerance_deg: 4.5, docking_speed_mps: 0.12 }
+  - { id: INBOUND_4, type: inbound, x: 1.5, y: 13.5, yaw: 0.0, capacity: 1, approach_direction: WEST,  departure_direction: EAST,  entry_mode: reverse_in, approach_pose: [2.5, 13.5, 0.0], docking_pose: [1.5, 13.5, 0.0], position_tolerance_m: 0.08, angular_tolerance_deg: 4.5, docking_speed_mps: 0.12 }
+  - { id: INBOUND_5, type: inbound, x: 1.5, y: 16.5, yaw: 0.0, capacity: 1, approach_direction: WEST,  departure_direction: EAST,  entry_mode: reverse_in, approach_pose: [2.5, 16.5, 0.0], docking_pose: [1.5, 16.5, 0.0], position_tolerance_m: 0.08, angular_tolerance_deg: 4.5, docking_speed_mps: 0.12 }
+  - { id: INBOUND_6, type: inbound, x: 1.5, y: 19.5, yaw: 0.0, capacity: 1, approach_direction: WEST,  departure_direction: EAST,  entry_mode: reverse_in, approach_pose: [2.5, 19.5, 0.0], docking_pose: [1.5, 19.5, 0.0], position_tolerance_m: 0.08, angular_tolerance_deg: 4.5, docking_speed_mps: 0.12 }
 
-  # 8 Sorting Dropoff Docks (East)
-  - { id: SORTING_A, type: sorting, x: 34.5, y: 3.6,  yaw: 3.14159, capacity: 1 }
-  - { id: SORTING_B, type: sorting, x: 34.5, y: 6.0,  yaw: 3.14159, capacity: 1 }
-  - { id: SORTING_C, type: sorting, x: 34.5, y: 8.4,  yaw: 3.14159, capacity: 1 }
-  - { id: SORTING_D, type: sorting, x: 34.5, y: 10.8, yaw: 3.14159, capacity: 1 }
-  - { id: SORTING_E, type: sorting, x: 34.5, y: 13.2, yaw: 3.14159, capacity: 1 }
-  - { id: SORTING_F, type: sorting, x: 34.5, y: 15.6, yaw: 3.14159, capacity: 1 }
-  - { id: SORTING_G, type: sorting, x: 34.5, y: 18.0, yaw: 3.14159, capacity: 1 }
-  - { id: SORTING_H, type: sorting, x: 34.5, y: 20.4, yaw: 3.14159, capacity: 1 }
+  # 8 Sorting Dropoff Docks (East; facing West yaw=3.14159 out of bay)
+  - { id: SORTING_A, type: sorting, x: 34.5, y: 3.6,  yaw: 3.14159, capacity: 1, approach_direction: EAST,  departure_direction: WEST,  entry_mode: reverse_in, approach_pose: [33.5, 3.6, 3.14159],  docking_pose: [34.5, 3.6, 3.14159],  position_tolerance_m: 0.08, angular_tolerance_deg: 4.5, docking_speed_mps: 0.12 }
+  - { id: SORTING_B, type: sorting, x: 34.5, y: 6.0,  yaw: 3.14159, capacity: 1, approach_direction: EAST,  departure_direction: WEST,  entry_mode: reverse_in, approach_pose: [33.5, 6.0, 3.14159],  docking_pose: [34.5, 6.0, 3.14159],  position_tolerance_m: 0.08, angular_tolerance_deg: 4.5, docking_speed_mps: 0.12 }
+  - { id: SORTING_C, type: sorting, x: 34.5, y: 8.4,  yaw: 3.14159, capacity: 1, approach_direction: EAST,  departure_direction: WEST,  entry_mode: reverse_in, approach_pose: [33.5, 8.4, 3.14159],  docking_pose: [34.5, 8.4, 3.14159],  position_tolerance_m: 0.08, angular_tolerance_deg: 4.5, docking_speed_mps: 0.12 }
+  - { id: SORTING_D, type: sorting, x: 34.5, y: 10.8, yaw: 3.14159, capacity: 1, approach_direction: EAST,  departure_direction: WEST,  entry_mode: reverse_in, approach_pose: [33.5, 10.8, 3.14159], docking_pose: [34.5, 10.8, 3.14159], position_tolerance_m: 0.08, angular_tolerance_deg: 4.5, docking_speed_mps: 0.12 }
+  - { id: SORTING_E, type: sorting, x: 34.5, y: 13.2, yaw: 3.14159, capacity: 1, approach_direction: EAST,  departure_direction: WEST,  entry_mode: reverse_in, approach_pose: [33.5, 13.2, 3.14159], docking_pose: [34.5, 13.2, 3.14159], position_tolerance_m: 0.08, angular_tolerance_deg: 4.5, docking_speed_mps: 0.12 }
+  - { id: SORTING_F, type: sorting, x: 34.5, y: 15.6, yaw: 3.14159, capacity: 1, approach_direction: EAST,  departure_direction: WEST,  entry_mode: reverse_in, approach_pose: [33.5, 15.6, 3.14159], docking_pose: [34.5, 15.6, 3.14159], position_tolerance_m: 0.08, angular_tolerance_deg: 4.5, docking_speed_mps: 0.12 }
+  - { id: SORTING_G, type: sorting, x: 34.5, y: 18.0, yaw: 3.14159, capacity: 1, approach_direction: EAST,  departure_direction: WEST,  entry_mode: reverse_in, approach_pose: [33.5, 18.0, 3.14159], docking_pose: [34.5, 18.0, 3.14159], position_tolerance_m: 0.08, angular_tolerance_deg: 4.5, docking_speed_mps: 0.12 }
+  - { id: SORTING_H, type: sorting, x: 34.5, y: 20.4, yaw: 3.14159, capacity: 1, approach_direction: EAST,  departure_direction: WEST,  entry_mode: reverse_in, approach_pose: [33.5, 20.4, 3.14159], docking_pose: [34.5, 20.4, 3.14159], position_tolerance_m: 0.08, angular_tolerance_deg: 4.5, docking_speed_mps: 0.12 }
 
-  # 8 Charging Bays (North)
-  - { id: CHARGER_1, type: charger, x: 5.5,  y: 22.8, yaw: -1.5708, capacity: 1 }
-  - { id: CHARGER_2, type: charger, x: 8.5,  y: 22.8, yaw: -1.5708, capacity: 1 }
-  - { id: CHARGER_3, type: charger, x: 12.5, y: 22.8, yaw: -1.5708, capacity: 1 }
-  - { id: CHARGER_4, type: charger, x: 16.0, y: 22.8, yaw: -1.5708, capacity: 1 }
-  - { id: CHARGER_5, type: charger, x: 20.0, y: 22.8, yaw: -1.5708, capacity: 1 }
-  - { id: CHARGER_6, type: charger, x: 23.5, y: 22.8, yaw: -1.5708, capacity: 1 }
-  - { id: CHARGER_7, type: charger, x: 27.5, y: 22.8, yaw: -1.5708, capacity: 1 }
-  - { id: CHARGER_8, type: charger, x: 30.5, y: 22.8, yaw: -1.5708, capacity: 1 }
+  # 8 Charging Bays (North; rear-contact docking, facing South yaw=-1.5708 out of bay)
+  - { id: CHARGER_1, type: charger, x: 5.5,  y: 22.8, yaw: -1.5708, capacity: 1, approach_direction: NORTH, departure_direction: SOUTH, entry_mode: reverse_in, approach_pose: [5.5, 21.9, -1.5708],  docking_pose: [5.5, 22.8, -1.5708],  position_tolerance_m: 0.07, angular_tolerance_deg: 4.0, docking_speed_mps: 0.11 }
+  - { id: CHARGER_2, type: charger, x: 8.5,  y: 22.8, yaw: -1.5708, capacity: 1, approach_direction: NORTH, departure_direction: SOUTH, entry_mode: reverse_in, approach_pose: [8.5, 21.9, -1.5708],  docking_pose: [8.5, 22.8, -1.5708],  position_tolerance_m: 0.07, angular_tolerance_deg: 4.0, docking_speed_mps: 0.11 }
+  - { id: CHARGER_3, type: charger, x: 12.5, y: 22.8, yaw: -1.5708, capacity: 1, approach_direction: NORTH, departure_direction: SOUTH, entry_mode: reverse_in, approach_pose: [12.5, 21.9, -1.5708], docking_pose: [12.5, 22.8, -1.5708], position_tolerance_m: 0.07, angular_tolerance_deg: 4.0, docking_speed_mps: 0.11 }
+  - { id: CHARGER_4, type: charger, x: 16.0, y: 22.8, yaw: -1.5708, capacity: 1, approach_direction: NORTH, departure_direction: SOUTH, entry_mode: reverse_in, approach_pose: [16.0, 21.9, -1.5708], docking_pose: [16.0, 22.8, -1.5708], position_tolerance_m: 0.07, angular_tolerance_deg: 4.0, docking_speed_mps: 0.11 }
+  - { id: CHARGER_5, type: charger, x: 20.0, y: 22.8, yaw: -1.5708, capacity: 1, approach_direction: NORTH, departure_direction: SOUTH, entry_mode: reverse_in, approach_pose: [20.0, 21.9, -1.5708], docking_pose: [20.0, 22.8, -1.5708], position_tolerance_m: 0.07, angular_tolerance_deg: 4.0, docking_speed_mps: 0.11 }
+  - { id: CHARGER_6, type: charger, x: 23.5, y: 22.8, yaw: -1.5708, capacity: 1, approach_direction: NORTH, departure_direction: SOUTH, entry_mode: reverse_in, approach_pose: [23.5, 21.9, -1.5708], docking_pose: [23.5, 22.8, -1.5708], position_tolerance_m: 0.07, angular_tolerance_deg: 4.0, docking_speed_mps: 0.11 }
+  - { id: CHARGER_7, type: charger, x: 27.5, y: 22.8, yaw: -1.5708, capacity: 1, approach_direction: NORTH, departure_direction: SOUTH, entry_mode: reverse_in, approach_pose: [27.5, 21.9, -1.5708], docking_pose: [27.5, 22.8, -1.5708], position_tolerance_m: 0.07, angular_tolerance_deg: 4.0, docking_speed_mps: 0.11 }
+  - { id: CHARGER_8, type: charger, x: 30.5, y: 22.8, yaw: -1.5708, capacity: 1, approach_direction: NORTH, departure_direction: SOUTH, entry_mode: reverse_in, approach_pose: [30.5, 21.9, -1.5708], docking_pose: [30.5, 22.8, -1.5708], position_tolerance_m: 0.07, angular_tolerance_deg: 4.0, docking_speed_mps: 0.11 }
 
-  # 12 Waiting / Parking Bays (South, y=1.2, >=2.0m spacing, all off-highway!)
-  - { id: WAIT_1,  type: waiting, x: 5.0,  y: 1.2, yaw: 1.5708, capacity: 1 }
-  - { id: WAIT_2,  type: waiting, x: 7.2,  y: 1.2, yaw: 1.5708, capacity: 1 }
-  - { id: WAIT_3,  type: waiting, x: 9.2,  y: 1.2, yaw: 1.5708, capacity: 1 }
-  - { id: WAIT_4,  type: waiting, x: 12.2, y: 1.2, yaw: 1.5708, capacity: 1 }
-  - { id: WAIT_5,  type: waiting, x: 14.4, y: 1.2, yaw: 1.5708, capacity: 1 }
-  - { id: WAIT_6,  type: waiting, x: 16.4, y: 1.2, yaw: 1.5708, capacity: 1 }
-  - { id: WAIT_7,  type: waiting, x: 19.6, y: 1.2, yaw: 1.5708, capacity: 1 }
-  - { id: WAIT_8,  type: waiting, x: 21.8, y: 1.2, yaw: 1.5708, capacity: 1 }
-  - { id: WAIT_9,  type: waiting, x: 23.8, y: 1.2, yaw: 1.5708, capacity: 1 }
-  - { id: WAIT_10, type: waiting, x: 27.2, y: 1.2, yaw: 1.5708, capacity: 1 }
-  - { id: WAIT_11, type: waiting, x: 29.4, y: 1.2, yaw: 1.5708, capacity: 1 }
-  - { id: WAIT_12, type: waiting, x: 31.4, y: 1.2, yaw: 1.5708, capacity: 1 }
+  # 12 Waiting / Parking Bays (South, y=1.2, facing North yaw=1.5708 out of bay)
+  - { id: WAIT_1,  type: waiting, x: 5.0,  y: 1.2, yaw: 1.5708, capacity: 1, approach_direction: SOUTH, departure_direction: NORTH, entry_mode: reverse_in, approach_pose: [5.0, 2.1, 1.5708],  docking_pose: [5.0, 1.2, 1.5708],  position_tolerance_m: 0.09, angular_tolerance_deg: 5.0, docking_speed_mps: 0.13 }
+  - { id: WAIT_2,  type: waiting, x: 7.2,  y: 1.2, yaw: 1.5708, capacity: 1, approach_direction: SOUTH, departure_direction: NORTH, entry_mode: reverse_in, approach_pose: [7.2, 2.1, 1.5708],  docking_pose: [7.2, 1.2, 1.5708],  position_tolerance_m: 0.09, angular_tolerance_deg: 5.0, docking_speed_mps: 0.13 }
+  - { id: WAIT_3,  type: waiting, x: 9.2,  y: 1.2, yaw: 1.5708, capacity: 1, approach_direction: SOUTH, departure_direction: NORTH, entry_mode: reverse_in, approach_pose: [9.2, 2.1, 1.5708],  docking_pose: [9.2, 1.2, 1.5708],  position_tolerance_m: 0.09, angular_tolerance_deg: 5.0, docking_speed_mps: 0.13 }
+  - { id: WAIT_4,  type: waiting, x: 12.2, y: 1.2, yaw: 1.5708, capacity: 1, approach_direction: SOUTH, departure_direction: NORTH, entry_mode: reverse_in, approach_pose: [12.2, 2.1, 1.5708], docking_pose: [12.2, 1.2, 1.5708], position_tolerance_m: 0.09, angular_tolerance_deg: 5.0, docking_speed_mps: 0.13 }
+  - { id: WAIT_5,  type: waiting, x: 14.4, y: 1.2, yaw: 1.5708, capacity: 1, approach_direction: SOUTH, departure_direction: NORTH, entry_mode: reverse_in, approach_pose: [14.4, 2.1, 1.5708], docking_pose: [14.4, 1.2, 1.5708], position_tolerance_m: 0.09, angular_tolerance_deg: 5.0, docking_speed_mps: 0.13 }
+  - { id: WAIT_6,  type: waiting, x: 16.4, y: 1.2, yaw: 1.5708, capacity: 1, approach_direction: SOUTH, departure_direction: NORTH, entry_mode: reverse_in, approach_pose: [16.4, 2.1, 1.5708], docking_pose: [16.4, 1.2, 1.5708], position_tolerance_m: 0.09, angular_tolerance_deg: 5.0, docking_speed_mps: 0.13 }
+  - { id: WAIT_7,  type: waiting, x: 19.6, y: 1.2, yaw: 1.5708, capacity: 1, approach_direction: SOUTH, departure_direction: NORTH, entry_mode: reverse_in, approach_pose: [19.6, 2.1, 1.5708], docking_pose: [19.6, 1.2, 1.5708], position_tolerance_m: 0.09, angular_tolerance_deg: 5.0, docking_speed_mps: 0.13 }
+  - { id: WAIT_8,  type: waiting, x: 21.8, y: 1.2, yaw: 1.5708, capacity: 1, approach_direction: SOUTH, departure_direction: NORTH, entry_mode: reverse_in, approach_pose: [21.8, 2.1, 1.5708], docking_pose: [21.8, 1.2, 1.5708], position_tolerance_m: 0.09, angular_tolerance_deg: 5.0, docking_speed_mps: 0.13 }
+  - { id: WAIT_9,  type: waiting, x: 23.8, y: 1.2, yaw: 1.5708, capacity: 1, approach_direction: SOUTH, departure_direction: NORTH, entry_mode: reverse_in, approach_pose: [23.8, 2.1, 1.5708], docking_pose: [23.8, 1.2, 1.5708], position_tolerance_m: 0.09, angular_tolerance_deg: 5.0, docking_speed_mps: 0.13 }
+  - { id: WAIT_10, type: waiting, x: 27.2, y: 1.2, yaw: 1.5708, capacity: 1, approach_direction: SOUTH, departure_direction: NORTH, entry_mode: reverse_in, approach_pose: [27.2, 2.1, 1.5708], docking_pose: [27.2, 1.2, 1.5708], position_tolerance_m: 0.09, angular_tolerance_deg: 5.0, docking_speed_mps: 0.13 }
+  - { id: WAIT_11, type: waiting, x: 29.4, y: 1.2, yaw: 1.5708, capacity: 1, approach_direction: SOUTH, departure_direction: NORTH, entry_mode: reverse_in, approach_pose: [29.4, 2.1, 1.5708], docking_pose: [29.4, 1.2, 1.5708], position_tolerance_m: 0.09, angular_tolerance_deg: 5.0, docking_speed_mps: 0.13 }
+  - { id: WAIT_12, type: waiting, x: 31.4, y: 1.2, yaw: 1.5708, capacity: 1, approach_direction: SOUTH, departure_direction: NORTH, entry_mode: reverse_in, approach_pose: [31.4, 2.1, 1.5708], docking_pose: [31.4, 1.2, 1.5708], position_tolerance_m: 0.09, angular_tolerance_deg: 5.0, docking_speed_mps: 0.13 }
 
 waypoints:
   # West Highway (x=3.2, Northbound)
