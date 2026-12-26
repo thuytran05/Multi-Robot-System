@@ -1,0 +1,224 @@
+{
+  "warehouse_layout": "warehouse_large",
+  "profile_name": "standard_5_charge_test",
+  "tf_validation": "PASS",
+  "focused_tests": {
+    "test_6a_idempotent_send_to_charger": {
+      "status": "PASS",
+      "responses": [
+        "Sending robot_05 to CHARGER_7",
+        "robot_05 is already heading to CHARGER_7 (CHG-0001)",
+        "robot_05 is already heading to CHARGER_7 (CHG-0001)"
+      ],
+      "active_charge_tasks_for_r5": 1,
+      "allocated_charger": "CHARGER_7"
+    },
+    "test_6b_stop_robot_in_charger_holds_blocked": {
+      "status": "PASS",
+      "charger": "CHARGER_7",
+      "charger_status_while_stopped": "BLOCKED",
+      "occupied_by": "robot_05"
+    },
+    "test_1_full_charge_blocks_charger_r2_gets_other": {
+      "status": "PASS",
+      "r5_charger": "CHARGER_7",
+      "r5_charger_status_while_r5_still_docked": "VACATING",
+      "r2_response": "Sending robot_02 to CHARGER_3",
+      "r2_allocated_charger": "CHARGER_3"
+    },
+    "test_2_post_charge_auto_vacate_and_footprint_release": {
+      "status": "PASS",
+      "charger_released_at_robot_dist_m": 1.2,
+      "r5_parked_wait_bay": "WAIT_12"
+    },
+    "test_3_concurrent_charging_requests": {
+      "status": "PASS",
+      "robot_01_charger": "CHARGER_1",
+      "robot_03_charger": "CHARGER_5"
+    },
+    "test_4_all_chargers_unavailable_queue_and_auto_dispatch": {
+      "status": "PASS",
+      "manual_response_when_full": {
+        "success": false,
+        "message": "No free charging bays available; robot_04 queued for next free charger (#1, WAITING_FOR_CHARGER)",
+        "result": {
+          "queued": true,
+          "queue_position": 1,
+          "status": "WAITING_FOR_CHARGER"
+        }
+      },
+      "queued_in_snapshot": true,
+      "idle_reason_while_queued": "WAITING_FOR_CHARGER",
+      "auto_allocated_after_unblock": "CHARGER_2"
+    },
+    "test_5_all_waiting_bays_unavailable_no_conflict": {
+      "status": "PASS",
+      "blocked_wait_bays_tested": 10,
+      "violations_while_blocked": 0
+    }
+  },
+  "invariant_violations": [],
+  "e2e_10task_uat": {
+    "status": "PASS",
+    "wall_duration_s": 688.5,
+    "sim_duration_s": 688.2,
+    "rtf_avg": 1.0,
+    "expected_task_count": 10,
+    "exact_completed_count": 10,
+    "completion_rate_pct": 100.0,
+    "exact_failed_ids": [],
+    "exact_missing_ids": [],
+    "final_pending_tasks": 0,
+    "final_active_tasks": 0,
+    "per_robot_completed": {
+      "robot_01": 2,
+      "robot_02": 3,
+      "robot_03": 2,
+      "robot_04": 3
+    },
+    "auto_charge_r5": {
+      "triggered": true,
+      "charger": "CHARGER_7",
+      "completed": true
+    },
+    "manual_charge_r2": {
+      "triggered": true,
+      "charger": "CHARGER_7",
+      "completed": true
+    },
+    "unknown_idle_events": [],
+    "idle_reason_histogram": {
+      "WAITING_RMF_ASSIGNMENT": 13,
+      "MOVING_TO_WAITING_BAY": 274,
+      "MOVING_TO_CHARGER": 114,
+      "NAVIGATION_BLOCKED": 4,
+      "CHARGING": 228,
+      "CHARGE_COMPLETE": 3,
+      "VACATING_CHARGER": 7,
+      "NO_ELIGIBLE_TASK": 398
+    },
+    "traffic": {
+      "vertex_locks": {},
+      "mutex_owners": {},
+      "blocked_zones": {},
+      "active_conflicts": [],
+      "deadlock_count": 0,
+      "collision_count": 0,
+      "obb_collision_count": 0,
+      "near_miss_count": 1,
+      "no_progress_count": 0,
+      "livelock_count": 0,
+      "min_inter_robot_dist_m": 0.582,
+      "min_obb_clearance_m": 0.094,
+      "active_conflict_count": 0
+    },
+    "rmf_metrics": {
+      "easy_full_control_active": true,
+      "participants_count": 5,
+      "participants": [
+        "robot_01",
+        "robot_02",
+        "robot_03",
+        "robot_04",
+        "robot_05"
+      ],
+      "itinerary_updates": 266,
+      "negotiations_triggered": 6,
+      "negotiations_concluded": 6,
+      "bids_received": 10,
+      "tasks_dispatched": 11
+    },
+    "final_chargers": {
+      "CHARGER_1": "AVAILABLE(res=-,occ=-)",
+      "CHARGER_2": "AVAILABLE(res=-,occ=-)",
+      "CHARGER_3": "AVAILABLE(res=-,occ=-)",
+      "CHARGER_4": "AVAILABLE(res=-,occ=-)",
+      "CHARGER_5": "AVAILABLE(res=-,occ=-)",
+      "CHARGER_6": "AVAILABLE(res=-,occ=-)",
+      "CHARGER_7": "AVAILABLE(res=-,occ=-)",
+      "CHARGER_8": "AVAILABLE(res=-,occ=-)"
+    },
+    "final_robots": {
+      "robot_01": "IDLE@WAIT_11(NO_ELIGIBLE_TASK, bat=93.41%)",
+      "robot_02": "NAVIGATING@I_N_C7(MOVING_TO_WAITING_BAY, bat=95.0%)",
+      "robot_03": "IDLE@WAIT_10(NO_ELIGIBLE_TASK, bat=93.19%)",
+      "robot_04": "NAVIGATING@I_E_G(MOVING_TO_WAITING_BAY, bat=92.88%)",
+      "robot_05": "IDLE@WAIT_12(NO_ELIGIBLE_TASK, bat=94.18%)"
+    },
+    "chargers_not_available_at_end": [],
+    "robots_in_sorting_or_charger_at_end": [],
+    "exact_task_records": [
+      {
+        "task_id": "TASK-0008",
+        "parcel_id": "P74-UAT-01",
+        "route": "INBOUND_1->SORTING_A",
+        "status": "COMPLETED",
+        "assigned_robot": "robot_04"
+      },
+      {
+        "task_id": "TASK-0009",
+        "parcel_id": "P74-UAT-02",
+        "route": "INBOUND_2->SORTING_B",
+        "status": "COMPLETED",
+        "assigned_robot": "robot_02"
+      },
+      {
+        "task_id": "TASK-0010",
+        "parcel_id": "P74-UAT-03",
+        "route": "INBOUND_3->SORTING_C",
+        "status": "COMPLETED",
+        "assigned_robot": "robot_03"
+      },
+      {
+        "task_id": "TASK-0011",
+        "parcel_id": "P74-UAT-04",
+        "route": "INBOUND_4->SORTING_D",
+        "status": "COMPLETED",
+        "assigned_robot": "robot_01"
+      },
+      {
+        "task_id": "TASK-0012",
+        "parcel_id": "P74-UAT-05",
+        "route": "INBOUND_1->SORTING_E",
+        "status": "COMPLETED",
+        "assigned_robot": "robot_02"
+      },
+      {
+        "task_id": "TASK-0013",
+        "parcel_id": "P74-UAT-06",
+        "route": "INBOUND_5->SORTING_A",
+        "status": "COMPLETED",
+        "assigned_robot": "robot_03"
+      },
+      {
+        "task_id": "TASK-0014",
+        "parcel_id": "P74-UAT-07",
+        "route": "INBOUND_6->SORTING_F",
+        "status": "COMPLETED",
+        "assigned_robot": "robot_02"
+      },
+      {
+        "task_id": "TASK-0015",
+        "parcel_id": "P74-UAT-08",
+        "route": "INBOUND_2->SORTING_G",
+        "status": "COMPLETED",
+        "assigned_robot": "robot_01"
+      },
+      {
+        "task_id": "TASK-0016",
+        "parcel_id": "P74-UAT-09",
+        "route": "INBOUND_3->SORTING_H",
+        "status": "COMPLETED",
+        "assigned_robot": "robot_04"
+      },
+      {
+        "task_id": "TASK-0017",
+        "parcel_id": "P74-UAT-10",
+        "route": "INBOUND_4->SORTING_B",
+        "status": "COMPLETED",
+        "assigned_robot": "robot_04"
+      }
+    ]
+  },
+  "verdict": "PASS"
+}
