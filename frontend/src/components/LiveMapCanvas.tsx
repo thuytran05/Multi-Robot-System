@@ -12,6 +12,11 @@ import type { LiveTelemetryStore } from '../hooks/useFleetStream';
 import type { ChargerInfo, RobotTelemetry, WarehouseLayout } from '../types';
 import { RouteProgressTracker, type Point2D } from '../utils/pathProjection';
 import { getRobotColor, getStateVisual } from '../utils/robotPalette';
+import {
+  getChargerVisual,
+  LIGHT_THEME_CANVAS,
+  STATION_TYPE_COLORS,
+} from '../utils/themeTokens';
 
 interface Props {
   layout: WarehouseLayout | null;
@@ -41,22 +46,6 @@ interface ChargerHoverInfo {
   screenY: number;
 }
 
-const CHARGER_STATUS_COLORS: Record<string, string> = {
-  AVAILABLE: '#10b981',
-  RESERVED: '#38bdf8',
-  CHARGING: '#eab308',
-  OCCUPIED: '#f97316',
-  VACATING: '#22d3ee',
-  BLOCKED: '#ef4444',
-};
-
-const STATION_COLORS: Record<string, string> = {
-  inbound: '#0ea5e9',
-  sorting: '#10b981',
-  charger: '#eab308',
-  waiting: '#64748b',
-};
-
 function shortestAngleDelta(from: number, to: number): number {
   let d = to - from;
   while (d > Math.PI) d -= Math.PI * 2;
@@ -74,6 +63,13 @@ function hexToRgba(hex: string, alpha: number): string {
   const g = parseInt(clean.slice(2, 4), 16);
   const b = parseInt(clean.slice(4, 6), 16);
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function formatRouteSource(src?: string): string {
+  if (src === 'rmf_itinerary') return 'RMF Scheduled Itinerary';
+  if (src === 'rmf_itinerary_plus_graph') return 'RMF Itinerary + Graph Preview';
+  if (src === 'graph_preview') return 'Graph Route Preview';
+  return 'None';
 }
 
 declare global {
@@ -102,7 +98,7 @@ export const LiveMapCanvas: React.FC<Props> = ({
   const staticCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const routeTrackerRef = useRef<RouteProgressTracker>(new RouteProgressTracker());
 
-  // Phase 7.3 Operational Layer Defaults: RMF Planned ON, Nav2 Path OFF, Actual Trail removed
+  // Two-layer operational controls (Phase 7.3+7.5): RMF Planned ON, Nav2 Path OFF, no Actual Trail
   const [showRmfRoutes, setShowRmfRoutes] = useState(true);
   const [showNav2Paths, setShowNav2Paths] = useState(false);
   const [selectedOnly, setSelectedOnly] = useState(false);
@@ -112,7 +108,6 @@ export const LiveMapCanvas: React.FC<Props> = ({
   const [hudFps, setHudFps] = useState<number>(0);
   const [hudHz, setHudHz] = useState<number>(0);
 
-  // Mutable refs for zero-overhead access inside requestAnimationFrame
   const optionsRef = useRef({
     showRmfRoutes,
     showNav2Paths,
@@ -127,14 +122,7 @@ export const LiveMapCanvas: React.FC<Props> = ({
   optionsRef.current.selectedRobotId = selectedRobotId;
   optionsRef.current.view = view;
 
-  const dragRef = useRef<{
-    active: boolean;
-    moved: boolean;
-    startX: number;
-    startY: number;
-    origPanX: number;
-    origPanY: number;
-  }>({
+  const dragRef = useRef({
     active: false,
     moved: false,
     startX: 0,
@@ -169,8 +157,7 @@ export const LiveMapCanvas: React.FC<Props> = ({
     [layout, widthPx, heightPx, pad],
   );
 
-  // Pre-render clean operational static warehouse map (NO debug graph lanes, NO narrow-aisle dashes,
-  // NO dynamic-obstacle patrol lines, NO waypoint dots — Phase 7.3 Supplementary Section 3!)
+  // Pre-render Industrial Light Theme static warehouse layer (ZERO debug graph lanes / clutter!)
   useEffect(() => {
     if (!layout) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -186,22 +173,22 @@ export const LiveMapCanvas: React.FC<Props> = ({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const { whW, whH, scale, toX, toY } = getProjection(view);
 
-    // Outer background
-    ctx.fillStyle = '#090f1d';
+    // Light outer frame
+    ctx.fillStyle = LIGHT_THEME_CANVAS.outerBg;
     ctx.fillRect(0, 0, widthPx, heightPx);
 
-    // Warehouse floor
-    ctx.fillStyle = '#131c31';
+    // Bright clean warehouse floor
+    ctx.fillStyle = LIGHT_THEME_CANVAS.warehouseFloor;
     ctx.fillRect(toX(0), toY(whH), whW * scale, whH * scale);
 
-    // Subtle 2m grid + 6m major grid
+    // Subtle 2m minor grid & 6m major grid
     const gridStep = whW > 24 ? 2 : 1;
     const majorStep = whW > 24 ? 6 : 5;
     for (let x = 0; x <= whW; x += gridStep) {
       ctx.beginPath();
       ctx.moveTo(toX(x), toY(0));
       ctx.lineTo(toX(x), toY(whH));
-      ctx.strokeStyle = x % majorStep === 0 ? 'rgba(148, 163, 184, 0.12)' : 'rgba(148, 163, 184, 0.045)';
+      ctx.strokeStyle = x % majorStep === 0 ? LIGHT_THEME_CANVAS.gridMajor : LIGHT_THEME_CANVAS.gridMinor;
       ctx.lineWidth = x % majorStep === 0 ? 1 : 0.7;
       ctx.stroke();
     }
@@ -209,15 +196,15 @@ export const LiveMapCanvas: React.FC<Props> = ({
       ctx.beginPath();
       ctx.moveTo(toX(0), toY(y));
       ctx.lineTo(toX(whW), toY(y));
-      ctx.strokeStyle = y % majorStep === 0 ? 'rgba(148, 163, 184, 0.12)' : 'rgba(148, 163, 184, 0.045)';
+      ctx.strokeStyle = y % majorStep === 0 ? LIGHT_THEME_CANVAS.gridMajor : LIGHT_THEME_CANVAS.gridMinor;
       ctx.lineWidth = y % majorStep === 0 ? 1 : 0.7;
       ctx.stroke();
     }
 
     // Coordinate ruler ticks
     if (!compact) {
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.5)';
-      ctx.font = '9px monospace';
+      ctx.fillStyle = LIGHT_THEME_CANVAS.rulerText;
+      ctx.font = '9.5px monospace';
       ctx.textAlign = 'center';
       for (let x = 0; x <= whW; x += majorStep) {
         ctx.fillText(`${x}m`, toX(x), toY(0) + 14);
@@ -229,48 +216,59 @@ export const LiveMapCanvas: React.FC<Props> = ({
       ctx.textAlign = 'left';
     }
 
-    // Storage racks
+    // Storage racks (#CBD5E1 fill, #94A3B8 stroke)
     for (const r of layout.racks) {
       const rx = toX(r.x_min);
       const ry = toY(r.y_max);
       const rw = (r.x_max - r.x_min) * scale;
       const rh = (r.y_max - r.y_min) * scale;
-      ctx.fillStyle = '#223047';
-      ctx.strokeStyle = '#475569';
+      ctx.fillStyle = LIGHT_THEME_CANVAS.rackFill;
+      ctx.strokeStyle = LIGHT_THEME_CANVAS.rackStroke;
       ctx.lineWidth = 1.4;
       ctx.fillRect(rx, ry, rw, rh);
       ctx.strokeRect(rx, ry, rw, rh);
       if (rw > 42 && rh > 18) {
-        ctx.fillStyle = '#94a3b8';
+        ctx.fillStyle = LIGHT_THEME_CANVAS.rackLabel;
         ctx.font = 'bold 8.5px monospace';
         ctx.fillText(r.id.toUpperCase(), rx + 5, ry + 13);
       }
     }
 
-    // Static obstacles (e.g., warehouse pallet)
+    // Static obstacles (e.g. unmapped pallet)
     for (const obs of layout.static_obstacles || []) {
       const ox = toX(obs.x - obs.size_x / 2);
       const oy = toY(obs.y + obs.size_y / 2);
-      ctx.fillStyle = '#b45309';
-      ctx.strokeStyle = '#f59e0b';
-      ctx.lineWidth = 1;
+      ctx.fillStyle = LIGHT_THEME_CANVAS.obstacleFill;
+      ctx.strokeStyle = LIGHT_THEME_CANVAS.obstacleStroke;
+      ctx.lineWidth = 1.3;
       ctx.fillRect(ox, oy, obs.size_x * scale, obs.size_y * scale);
       ctx.strokeRect(ox, oy, obs.size_x * scale, obs.size_y * scale);
     }
 
-    // Operational stations (Inbound, Sorting, Charger, Waiting)
+    // Operational stations with standardized distinct station-type colors:
+    // INBOUND (#2563EB), SORTING (#16A34A), CHARGER (#D97706 + lightning), WAIT (#64748B)
     for (const st of layout.stations) {
       const cx = toX(st.x);
       const cy = toY(st.y);
-      const col = STATION_COLORS[st.type] || '#64748b';
-      const sz = clamp(0.85 * scale, 11, 28);
-      ctx.fillStyle = hexToRgba(col, 0.16);
-      ctx.strokeStyle = hexToRgba(col, 0.85);
-      ctx.lineWidth = 1.4;
+      const stCol = STATION_TYPE_COLORS[st.type] || STATION_TYPE_COLORS.waiting;
+      const sz = clamp(0.85 * scale, 12, 28);
+      ctx.fillStyle = stCol.fill;
+      ctx.strokeStyle = stCol.main;
+      ctx.lineWidth = 1.6;
       ctx.fillRect(cx - sz / 2, cy - sz / 2, sz, sz);
       ctx.strokeRect(cx - sz / 2, cy - sz / 2, sz, sz);
+
+      if (st.type === 'charger') {
+        ctx.fillStyle = '#B45309';
+        ctx.font = `bold ${clamp(Math.round(sz * 0.56), 9, 14)}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('⚡', cx, cy + 0.5);
+        ctx.textBaseline = 'alphabetic';
+      }
+
       if (!compact || view.zoom >= 1.2) {
-        ctx.fillStyle = '#cbd5e1';
+        ctx.fillStyle = LIGHT_THEME_CANVAS.stationLabel;
         ctx.font = 'bold 8px monospace';
         ctx.textAlign = 'center';
         const labelY = st.type === 'waiting' ? cy + sz / 2 + 10 : cy - sz / 2 - 4;
@@ -279,14 +277,13 @@ export const LiveMapCanvas: React.FC<Props> = ({
     }
     ctx.textAlign = 'left';
 
-    // Outer warehouse walls border
-    ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 2.5;
+    // Warehouse boundary (#94A3B8)
+    ctx.strokeStyle = LIGHT_THEME_CANVAS.boundaryStroke;
+    ctx.lineWidth = 2.2;
     ctx.strokeRect(toX(0), toY(whH), whW * scale, whH * scale);
   }, [layout, view, widthPx, heightPx, compact, getProjection]);
 
-  // Independent 60 FPS requestAnimationFrame loop:
-  // Synchronizes rendered robot pose -> continuous segment-projected remaining RMF & Nav2 paths -> robot drawing!
+  // Independent 60 FPS requestAnimationFrame loop
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !layout) return;
@@ -315,48 +312,55 @@ export const LiveMapCanvas: React.FC<Props> = ({
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      // 1. Blit static warehouse map layer (<0.1ms)
+      // 1. Blit Light Theme static warehouse layer (<0.1ms)
       if (staticCanvasRef.current) {
         ctx.drawImage(staticCanvasRef.current, 0, 0, widthPx, heightPx);
       } else {
-        ctx.fillStyle = '#090f1d';
+        ctx.fillStyle = LIGHT_THEME_CANVAS.outerBg;
         ctx.fillRect(0, 0, widthPx, heightPx);
       }
 
-      // 2. Live Charger Status Overlay (keeps clean operational map — colors bay pads by physical/logical status)
+      // 2. Live 6-State Charger Status Pads (ALWAYS amber/orange charger identity + lightning icon, NEVER sorting green!)
       const nextChargers: typeof renderedChargersRef.current = {};
       if (snap && snap.chargers) {
-        const sz = clamp(0.85 * scale, 11, 28);
+        const sz = clamp(0.85 * scale, 12, 28);
         for (const [cid, ch] of Object.entries(snap.chargers)) {
           const sx = toX(ch.x);
           const sy = toY(ch.y);
           nextChargers[cid] = { sx, sy, halfSz: sz / 2 };
-          const col = CHARGER_STATUS_COLORS[ch.status] || '#eab308';
-          ctx.fillStyle = hexToRgba(col, ch.status === 'AVAILABLE' ? 0.18 : 0.34);
-          ctx.strokeStyle = col;
-          ctx.lineWidth = ch.status === 'AVAILABLE' ? 1.5 : 2.2;
+          const vis = getChargerVisual(ch.status);
+          ctx.fillStyle = vis.fill;
+          ctx.strokeStyle = vis.border;
+          ctx.lineWidth = ch.status === 'AVAILABLE' ? 1.8 : 2.5;
           ctx.fillRect(sx - sz / 2, sy - sz / 2, sz, sz);
           ctx.strokeRect(sx - sz / 2, sy - sz / 2, sz, sz);
+
+          ctx.fillStyle = vis.iconColor;
+          ctx.font = `bold ${clamp(Math.round(sz * 0.56), 9, 14)}px sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('⚡', sx, sy + 0.5);
+          ctx.textBaseline = 'alphabetic';
         }
       }
       renderedChargersRef.current = nextChargers;
 
-      // 2b. Safety-blocked zones (only shown if a robot is actually faulted/stopped)
+      // 2b. Safety-blocked zones (only when a robot is faulted/stopped)
       if (snap) {
         for (const wpId of Object.keys(snap.traffic.blocked_zones || {})) {
           const v = verts[wpId];
           if (!v) continue;
           ctx.beginPath();
           ctx.arc(toX(v.x), toY(v.y), 0.55 * scale, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(239, 68, 68, 0.20)';
+          ctx.fillStyle = 'rgba(220, 38, 38, 0.16)';
           ctx.fill();
-          ctx.strokeStyle = '#ef4444';
+          ctx.strokeStyle = '#DC2626';
           ctx.lineWidth = 2;
           ctx.stroke();
         }
       }
 
-      // 3. Interpolate EVERY robot pose ONCE for this frame (exact synchronization between paths & robots!)
+      // 3. Interpolate EVERY robot pose ONCE for this frame
       const tracks = Object.values(store.tracks).sort((a, b) => a.robotId.localeCompare(b.robotId));
       const focusId = opts.selectedRobotId || opts.hoveredRobotId;
       const interpMap: Record<string, { wx: number; wy: number; yaw: number; sx: number; sy: number }> = {};
@@ -371,11 +375,10 @@ export const LiveMapCanvas: React.FC<Props> = ({
         interpMap[tr.robotId] = { wx, wy, yaw, sx: toX(wx), sy: toY(wy) };
       }
 
-      // Helper: determine if robot has an active navigating path worth rendering
       const isActivelyRouting = (rob: RobotTelemetry): boolean =>
         rob.state === 'NAVIGATING' || rob.state === 'WAITING_TRAFFIC' || Boolean(rob.is_vacating);
 
-      // 4. Layer 1: RMF Planned Route (dashed line, remaining portion ahead of rendered robot pose)
+      // 4. Layer 1: Full Mission-Leg RMF Planned Route (dashed line -> exact mission destination!)
       for (const tr of tracks) {
         const pos = interpMap[tr.robotId];
         const rob = tr.telemetry;
@@ -388,22 +391,27 @@ export const LiveMapCanvas: React.FC<Props> = ({
         if (!opts.showRmfRoutes) continue;
         if (opts.selectedOnly && opts.selectedRobotId && tr.robotId !== opts.selectedRobotId) continue;
 
-        let rawRmfPts: Point2D[] = [];
-        if (rob.rmf_itinerary && rob.rmf_itinerary.length >= 2) {
-          rawRmfPts = rob.rmf_itinerary;
+        // Phase 7.5 P0: Use full remaining mission-leg route (`mission_route`) so RMF Planned ALWAYS
+        // extends to the true mission-leg destination (pickup, dropoff, charger, or wait bay)!
+        let rawMissionPts: Point2D[] = [];
+        if (rob.mission_route && rob.mission_route.length >= 2) {
+          rawMissionPts = rob.mission_route;
+        } else if (rob.rmf_itinerary && rob.rmf_itinerary.length >= 2) {
+          rawMissionPts = rob.rmf_itinerary;
         } else if (rob.route_waypoints && rob.route_waypoints.length >= 2) {
           for (const wpId of rob.route_waypoints) {
             const v = verts[wpId];
-            if (v) rawRmfPts.push([v.x, v.y]);
+            if (v) rawMissionPts.push([v.x, v.y]);
           }
         }
-        if (rawRmfPts.length < 2) {
+        if (rawMissionPts.length < 2) {
           tracker.clearKey(rmfKey);
           continue;
         }
 
-        const versionKey = `${rob.current_task_id || (rob.is_vacating ? 'vacate' : 'nav')}:${rob.rmf_itinerary_seq ?? 0}:${rob.destination_station}`;
-        const rem = tracker.computeRemainingPath(rmfKey, rawRmfPts, [pos.wx, pos.wy], versionKey);
+        const destTag = rob.mission_destination || rob.destination_station || '';
+        const versionKey = `${rob.current_task_id || (rob.is_vacating ? 'vacate' : 'nav')}:${destTag}:${rob.mission_route_seq ?? rob.rmf_itinerary_seq ?? 0}`;
+        const rem = tracker.computeRemainingPath(rmfKey, rawMissionPts, [pos.wx, pos.wy], versionKey);
         if (rem.points.length < 2) continue;
 
         const isFocused = !focusId || focusId === tr.robotId;
@@ -415,31 +423,36 @@ export const LiveMapCanvas: React.FC<Props> = ({
         for (let i = 1; i < rem.points.length; i++) {
           ctx.lineTo(toX(rem.points[i][0]), toY(rem.points[i][1]));
         }
-        ctx.strokeStyle = hexToRgba(col, isFocused ? 0.88 : 0.16);
-        ctx.lineWidth = focusId === tr.robotId ? 3.2 : 2.2;
+        ctx.strokeStyle = hexToRgba(col, isFocused ? 0.92 : 0.18);
+        ctx.lineWidth = focusId === tr.robotId ? 3.2 : 2.3;
         ctx.setLineDash([9, 6]);
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // Target waypoint marker at exact destination end
-        const endPt = rem.points[rem.points.length - 1];
-        const ex = toX(endPt[0]);
-        const ey = toY(endPt[1]);
+        // Target marker strictly at TRUE mission-leg destination (NEVER at an intermediate partial waypoint!)
+        const trueDestPt =
+          rob.mission_destination_xy && rob.mission_destination_xy.length === 2
+            ? rob.mission_destination_xy
+            : rem.points[rem.points.length - 1];
+        const ex = toX(trueDestPt[0]);
+        const ey = toY(trueDestPt[1]);
         ctx.beginPath();
-        ctx.arc(ex, ey, focusId === tr.robotId ? 7.0 : 5.2, 0, Math.PI * 2);
-        ctx.strokeStyle = hexToRgba(col, isFocused ? 0.95 : 0.22);
-        ctx.lineWidth = 2;
+        ctx.arc(ex, ey, focusId === tr.robotId ? 7.5 : 5.6, 0, Math.PI * 2);
+        ctx.fillStyle = hexToRgba(col, isFocused ? 0.14 : 0.05);
+        ctx.fill();
+        ctx.strokeStyle = hexToRgba(col, isFocused ? 0.95 : 0.25);
+        ctx.lineWidth = 2.1;
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(ex, ey, 2.3, 0, Math.PI * 2);
-        ctx.fillStyle = hexToRgba(col, isFocused ? 1.0 : 0.22);
+        ctx.arc(ex, ey, 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = hexToRgba(col, isFocused ? 1.0 : 0.25);
         ctx.fill();
         ctx.restore();
       }
 
-      // 5. Layer 2: Nav2 Navigation Path (solid line from real /<ns>/plan, remaining portion ahead of rendered pose)
+      // 5. Layer 2: Nav2 Navigation Path (solid line strictly from real /<ns>/plan to current navigation goal)
       for (const tr of tracks) {
         const pos = interpMap[tr.robotId];
         const rob = tr.telemetry;
@@ -465,7 +478,6 @@ export const LiveMapCanvas: React.FC<Props> = ({
         for (let i = 1; i < rem.points.length; i++) {
           ctx.lineTo(toX(rem.points[i][0]), toY(rem.points[i][1]));
         }
-        // Distinct solid line for real Nav2 planner trajectory (clearly distinguishable from dashed RMF route!)
         ctx.strokeStyle = hexToRgba(col, isFocused ? 0.95 : 0.18);
         ctx.lineWidth = focusId === tr.robotId ? 3.8 : 2.8;
         ctx.setLineDash([]);
@@ -475,7 +487,7 @@ export const LiveMapCanvas: React.FC<Props> = ({
         ctx.restore();
       }
 
-      // 6. Robots drawn at the EXACT same rendered pose used to compute remaining paths
+      // 6. Robots drawn at the EXACT same rendered pose used for remaining-path projection
       const nextRendered: typeof renderedPosesRef.current = {};
       for (const tr of tracks) {
         if (opts.selectedOnly && opts.selectedRobotId && tr.robotId !== opts.selectedRobotId) continue;
@@ -508,14 +520,14 @@ export const LiveMapCanvas: React.FC<Props> = ({
         if (isSelected || isHovered) {
           ctx.beginPath();
           ctx.arc(pos.sx, pos.sy, radiusPx + 7, 0, Math.PI * 2);
-          ctx.fillStyle = hexToRgba(idColor, 0.18);
+          ctx.fillStyle = hexToRgba(idColor, 0.16);
           ctx.fill();
-          ctx.strokeStyle = '#ffffff';
+          ctx.strokeStyle = '#0F172A';
           ctx.lineWidth = isSelected ? 2.2 : 1.4;
           ctx.stroke();
         }
 
-        // Separate state ring indicator
+        // Separate operational state ring
         ctx.beginPath();
         ctx.arc(pos.sx, pos.sy, radiusPx + 2.8, 0, Math.PI * 2);
         ctx.strokeStyle = stateVis.ringColor;
@@ -533,8 +545,8 @@ export const LiveMapCanvas: React.FC<Props> = ({
         ctx.roundRect(-bodyL / 2, -bodyW / 2, bodyL, bodyW, rCorner);
         ctx.fillStyle = idColor;
         ctx.fill();
-        ctx.strokeStyle = '#090f1d';
-        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = LIGHT_THEME_CANVAS.robotStroke;
+        ctx.lineWidth = 1.6;
         ctx.stroke();
 
         // Direction nose chevron
@@ -543,14 +555,14 @@ export const LiveMapCanvas: React.FC<Props> = ({
         ctx.lineTo(bodyL / 2 - 7, -4);
         ctx.lineTo(bodyL / 2 - 7, 4);
         ctx.closePath();
-        ctx.fillStyle = '#ffffff';
+        ctx.fillStyle = '#FFFFFF';
         ctx.fill();
 
         // Payload parcel badge on deck
         if (rob.has_payload) {
           const ps = Math.max(6, bodyW * 0.42);
-          ctx.fillStyle = '#fbbf24';
-          ctx.strokeStyle = '#78350f';
+          ctx.fillStyle = '#F59E0B';
+          ctx.strokeStyle = '#78350F';
           ctx.lineWidth = 1;
           ctx.fillRect(-ps / 2 - 2, -ps / 2, ps, ps);
           ctx.strokeRect(-ps / 2 - 2, -ps / 2, ps, ps);
@@ -561,11 +573,11 @@ export const LiveMapCanvas: React.FC<Props> = ({
         const bx = pos.sx + radiusPx * 0.85;
         const by = pos.sy - radiusPx * 0.85;
         ctx.beginPath();
-        ctx.arc(bx, by, 6, 0, Math.PI * 2);
-        ctx.fillStyle = '#0f172a';
+        ctx.arc(bx, by, 6.2, 0, Math.PI * 2);
+        ctx.fillStyle = LIGHT_THEME_CANVAS.badgeBg;
         ctx.fill();
         ctx.strokeStyle = stateVis.ringColor;
-        ctx.lineWidth = 1.4;
+        ctx.lineWidth = 1.6;
         ctx.stroke();
         ctx.fillStyle = stateVis.ringColor;
         ctx.font = 'bold 8px sans-serif';
@@ -573,20 +585,20 @@ export const LiveMapCanvas: React.FC<Props> = ({
         ctx.textBaseline = 'middle';
         ctx.fillText(stateVis.shortIcon, bx, by + 0.5);
 
-        // Robot ID pill
+        // Crisp light-theme Robot ID pill
         const label = rob.robot_id;
         ctx.font = 'bold 9.5px monospace';
         const tw = ctx.measureText(label).width;
         const lx = pos.sx - tw / 2 - 4;
         const ly = pos.sy + radiusPx + 5;
-        ctx.fillStyle = 'rgba(9, 15, 29, 0.86)';
+        ctx.fillStyle = LIGHT_THEME_CANVAS.robotLabelBg;
         ctx.beginPath();
-        ctx.roundRect(lx, ly, tw + 8, 13, 3);
+        ctx.roundRect(lx, ly, tw + 8, 13.5, 3);
         ctx.fill();
-        ctx.strokeStyle = hexToRgba(idColor, 0.75);
-        ctx.lineWidth = 1;
+        ctx.strokeStyle = hexToRgba(idColor, 0.85);
+        ctx.lineWidth = 1.2;
         ctx.stroke();
-        ctx.fillStyle = '#f8fafc';
+        ctx.fillStyle = LIGHT_THEME_CANVAS.robotLabelText;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
         ctx.fillText(label, pos.sx, ly + 2);
@@ -734,7 +746,7 @@ export const LiveMapCanvas: React.FC<Props> = ({
 
   return (
     <div className="space-y-2.5">
-      {/* Minimalist Operational Map Controls (Phase 7.3 Supplementary Section 7) */}
+      {/* Minimalist Operational Map Controls (Light Theme) */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex flex-wrap items-center gap-1.5">
           <ToggleBtn
@@ -742,14 +754,14 @@ export const LiveMapCanvas: React.FC<Props> = ({
             onClick={() => setShowRmfRoutes((v) => !v)}
             icon={<Route className="w-3.5 h-3.5" />}
             label="RMF Planned"
-            title="Show/hide Open-RMF coordinated remaining route (dashed)"
+            title="Show/hide full remaining mission-leg route to destination (dashed)"
           />
           <ToggleBtn
             active={showNav2Paths}
             onClick={() => setShowNav2Paths((v) => !v)}
             icon={<GitBranch className="w-3.5 h-3.5" />}
             label="Nav2 Path"
-            title="Show/hide real Nav2 planner remaining path (solid)"
+            title="Show/hide real Nav2 planner path to current navigation goal (solid)"
           />
           {!compact && (
             <ToggleBtn
@@ -765,20 +777,20 @@ export const LiveMapCanvas: React.FC<Props> = ({
 
         <div className="flex items-center gap-1.5">
           <span
-            className="px-2 py-1 rounded-md bg-slate-950 border border-slate-800 font-mono text-[10px] text-slate-300"
+            className="px-2 py-1 rounded-md bg-slate-50 border border-slate-200 font-mono text-[10px] text-slate-600"
             title="Live Canvas FPS & WebSocket telemetry update rate"
           >
-            <span className={hudFps >= 45 ? 'text-emerald-400 font-semibold' : hudFps >= 28 ? 'text-amber-400' : 'text-slate-400'}>
+            <span className={hudFps >= 45 ? 'text-emerald-600 font-semibold' : hudFps >= 28 ? 'text-amber-600 font-semibold' : 'text-slate-600'}>
               {hudFps} FPS
             </span>
-            <span className="text-slate-600 mx-1">·</span>
-            <span className="text-sky-400">{hudHz.toFixed(1)} Hz</span>
+            <span className="text-slate-300 mx-1">·</span>
+            <span className="text-blue-600 font-medium">{hudHz.toFixed(1)} Hz</span>
           </span>
           <button
             type="button"
             onClick={() => setView((v) => ({ ...v, zoom: clamp(v.zoom * 1.2, 0.7, 3.5) }))}
             title="Zoom in"
-            className="p-1.5 rounded-md border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200"
+            className="p-1.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 shadow-sm"
           >
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
@@ -786,7 +798,7 @@ export const LiveMapCanvas: React.FC<Props> = ({
             type="button"
             onClick={() => setView((v) => ({ ...v, zoom: clamp(v.zoom / 1.2, 0.7, 3.5) }))}
             title="Zoom out"
-            className="p-1.5 rounded-md border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200"
+            className="p-1.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 shadow-sm"
           >
             <ZoomOut className="w-3.5 h-3.5" />
           </button>
@@ -794,7 +806,7 @@ export const LiveMapCanvas: React.FC<Props> = ({
             type="button"
             onClick={handleFitMap}
             title="Reset zoom & pan to fit warehouse"
-            className="px-2 py-1 rounded-md border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center gap-1"
+            className="px-2 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 shadow-sm flex items-center gap-1"
           >
             <Maximize2 className="w-3 h-3" />
             <span>Fit</span>
@@ -802,7 +814,7 @@ export const LiveMapCanvas: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Canvas Container + Hover Tooltip */}
+      {/* Canvas Container + Light Theme Tooltips */}
       <div ref={containerRef} className="relative select-none">
         <canvas
           ref={canvasRef}
@@ -817,33 +829,38 @@ export const LiveMapCanvas: React.FC<Props> = ({
             setChargerHover(null);
           }}
           onWheel={handleWheel}
-          className="w-full h-auto block rounded-lg border border-slate-800 bg-slate-950 cursor-grab active:cursor-grabbing"
+          className="w-full h-auto block rounded-lg border border-slate-200 bg-slate-100 cursor-grab active:cursor-grabbing"
         />
 
-        {/* Two-Layer Path Style Legend (Actual Trail removed) */}
-        <div className="pointer-events-none absolute top-2.5 left-2.5 flex items-center gap-3 px-2.5 py-1 rounded-md bg-slate-950/80 border border-slate-800/90 text-[10px] text-slate-300 backdrop-blur-sm">
-          <span className="flex items-center gap-1.5">
-            <span className="inline-block w-4 border-t-2 border-dashed border-sky-400" /> RMF Planned
+        {/* Compact Path + Station Legend */}
+        <div className="pointer-events-none absolute top-2.5 left-2.5 flex flex-wrap items-center gap-3 px-2.5 py-1 rounded-md bg-white/95 border border-slate-200 text-[10px] text-slate-700 shadow-sm">
+          <span className="flex items-center gap-1.5 font-medium">
+            <span className="inline-block w-4 border-t-2 border-dashed border-blue-600" /> RMF Planned
           </span>
-          <span className="flex items-center gap-1.5">
-            <span className="inline-block w-4 border-t-2 border-solid border-sky-400" /> Nav2 Path
+          <span className="flex items-center gap-1.5 font-medium">
+            <span className="inline-block w-4 border-t-2 border-solid border-blue-600" /> Nav2 Path
           </span>
-          <span className="flex items-center gap-1">
-            <Crosshair className="w-3 h-3 text-sky-400" /> Target
+          <span className="flex items-center gap-1 font-medium">
+            <Crosshair className="w-3 h-3 text-blue-600" /> Target
           </span>
+          <span className="text-slate-300">|</span>
+          <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-blue-600/20 border border-blue-600 inline-block" /> Inbound</span>
+          <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-green-600/20 border border-green-600 inline-block" /> Sorting</span>
+          <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-amber-100 border border-amber-600 inline-block" /> ⚡ Charger</span>
+          <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-slate-200 border border-slate-500 inline-block" /> Wait</span>
         </div>
 
-        {/* Hover Tooltip (includes real idle_reason diagnostic!) */}
+        {/* Robot Hover Tooltip */}
         {hoverInfo && (
           <div
-            className="pointer-events-none absolute z-20 w-64 rounded-lg bg-slate-950/95 border border-slate-700 p-2.5 text-[11px] shadow-xl backdrop-blur-sm"
+            className="pointer-events-none absolute z-20 w-68 rounded-lg bg-white/98 border border-slate-200 p-2.5 text-[11px] shadow-lg"
             style={{
-              left: Math.min(hoverInfo.screenX + 14, (containerRef.current?.clientWidth ?? 600) - 268),
+              left: Math.min(hoverInfo.screenX + 14, (containerRef.current?.clientWidth ?? 600) - 275),
               top: Math.max(8, hoverInfo.screenY - 12),
             }}
           >
             <div className="flex items-center justify-between mb-1">
-              <span className="flex items-center gap-1.5 font-mono font-bold text-white">
+              <span className="flex items-center gap-1.5 font-mono font-bold text-slate-900">
                 <span
                   className="w-2.5 h-2.5 rounded-full inline-block"
                   style={{ backgroundColor: getRobotColor(hoverInfo.robot.robot_id) }}
@@ -854,13 +871,16 @@ export const LiveMapCanvas: React.FC<Props> = ({
                 {getStateVisual(hoverInfo.robot.state).shortIcon} {hoverInfo.robot.state}
               </span>
             </div>
-            <div className="space-y-0.5 text-slate-300 font-mono text-[10px]">
+            <div className="space-y-0.5 text-slate-600 font-mono text-[10px]">
               <div>Pose: ({hoverInfo.robot.x.toFixed(2)}, {hoverInfo.robot.y.toFixed(2)}) · {(hoverInfo.robot.yaw * 57.3).toFixed(0)}°</div>
               <div>Vel: {hoverInfo.robot.linear_vel.toFixed(2)} m/s · Bat: {hoverInfo.robot.battery_pct.toFixed(1)}%</div>
               <div>Task: {hoverInfo.robot.current_task_id || (hoverInfo.robot.is_vacating ? 'Vacating → WAIT' : 'None')}</div>
-              <div>Dest: {hoverInfo.robot.destination_station || '—'}</div>
+              <div>Dest: {hoverInfo.robot.mission_destination || hoverInfo.robot.destination_station || '—'}</div>
+              {hoverInfo.robot.mission_route_source && hoverInfo.robot.mission_route_source !== 'none' && (
+                <div className="text-blue-700">Route: {formatRouteSource(hoverInfo.robot.mission_route_source)}</div>
+              )}
               {hoverInfo.robot.idle_reason && (
-                <div className="pt-1 text-amber-300">
+                <div className="pt-1 text-amber-700 font-semibold">
                   Status: {hoverInfo.robot.idle_reason}
                   {hoverInfo.robot.idle_reason_detail ? ` (${hoverInfo.robot.idle_reason_detail})` : ''}
                 </div>
@@ -872,38 +892,31 @@ export const LiveMapCanvas: React.FC<Props> = ({
         {/* Charger Hover Tooltip */}
         {!hoverInfo && chargerHover && (
           <div
-            className="pointer-events-none absolute z-20 w-60 rounded-lg bg-slate-950/95 border border-slate-700 p-2.5 text-[11px] shadow-xl backdrop-blur-sm"
+            className="pointer-events-none absolute z-20 w-60 rounded-lg bg-white/98 border border-slate-200 p-2.5 text-[11px] shadow-lg"
             style={{
               left: Math.min(chargerHover.screenX + 14, (containerRef.current?.clientWidth ?? 600) - 252),
               top: Math.max(8, chargerHover.screenY - 12),
             }}
           >
             <div className="flex items-center justify-between mb-1">
-              <span className="font-mono font-bold text-white">{chargerHover.chargerId}</span>
-              <span
-                className="px-1.5 py-0.5 rounded text-[9px] font-semibold border"
-                style={{
-                  color: CHARGER_STATUS_COLORS[chargerHover.info.status] || '#eab308',
-                  borderColor: CHARGER_STATUS_COLORS[chargerHover.info.status] || '#eab308',
-                  backgroundColor: hexToRgba(CHARGER_STATUS_COLORS[chargerHover.info.status] || '#eab308', 0.16),
-                }}
-              >
+              <span className="font-mono font-bold text-slate-900">⚡ {chargerHover.chargerId}</span>
+              <span className={`px-1.5 py-0.5 rounded text-[9px] font-semibold border ${getChargerVisual(chargerHover.info.status).badgeClass}`}>
                 {chargerHover.info.status}
               </span>
             </div>
-            <div className="space-y-0.5 text-slate-300 font-mono text-[10px]">
-              <div>Reserved by: {chargerHover.info.reserved_by || 'None'}</div>
-              <div>Occupied by: {chargerHover.info.occupied_by || 'Empty'}</div>
+            <div className="space-y-0.5 text-slate-600 font-mono text-[10px]">
+              <div>Reserved by: <span className="text-slate-900">{chargerHover.info.reserved_by || 'None'}</span></div>
+              <div>Occupied by: <span className="text-slate-900">{chargerHover.info.occupied_by || 'Empty'}</span></div>
               {chargerHover.info.mission_id && <div>Mission: {chargerHover.info.mission_id}</div>}
               {chargerHover.info.blocked_reason && (
-                <div className="text-red-300 pt-0.5">{chargerHover.info.blocked_reason}</div>
+                <div className="text-red-600 pt-0.5">{chargerHover.info.blocked_reason}</div>
               )}
             </div>
           </div>
         )}
       </div>
 
-      {/* Interactive Robot Identity Legend */}
+      {/* Interactive Robot Identity Legend (Light Theme) */}
       {robots.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
           {robots.map((r) => {
@@ -917,10 +930,10 @@ export const LiveMapCanvas: React.FC<Props> = ({
                 onClick={() => onSelectRobot(isSel ? null : r.robot_id)}
                 className={`px-2 py-1 rounded-md border text-[11px] flex items-center gap-1.5 transition ${
                   isSel
-                    ? 'bg-slate-800 border-white text-white shadow'
+                    ? 'bg-blue-50 border-blue-600 text-slate-900 shadow-sm font-semibold'
                     : selectedRobotId
-                      ? 'bg-slate-950/60 border-slate-800 text-slate-400 opacity-65 hover:opacity-100'
-                      : 'bg-slate-950/80 border-slate-800 text-slate-200 hover:border-slate-600'
+                      ? 'bg-slate-50 border-slate-200 text-slate-500 opacity-70 hover:opacity-100'
+                      : 'bg-white border-slate-200 text-slate-800 hover:border-slate-400'
                 }`}
                 title={`${r.robot_id}: ${r.state}${r.idle_reason ? ` — ${r.idle_reason}` : ''} (${r.battery_pct.toFixed(0)}%)`}
               >
@@ -929,7 +942,7 @@ export const LiveMapCanvas: React.FC<Props> = ({
                 <span className="text-[10px]" style={{ color: sv.ringColor }} title={sv.label}>
                   {sv.shortIcon}
                 </span>
-                <span className="text-[10px] text-slate-400 font-mono">{Math.round(r.battery_pct)}%</span>
+                <span className="text-[10px] text-slate-500 font-mono">{Math.round(r.battery_pct)}%</span>
               </button>
             );
           })}
@@ -940,7 +953,7 @@ export const LiveMapCanvas: React.FC<Props> = ({
                 onSelectRobot(null);
                 setSelectedOnly(false);
               }}
-              className="px-2 py-1 rounded-md border border-slate-700 bg-slate-800/80 text-[10px] text-slate-300 hover:text-white"
+              className="px-2 py-1 rounded-md border border-slate-200 bg-slate-100 text-[10px] text-slate-700 hover:bg-slate-200"
             >
               Show All
             </button>
@@ -972,10 +985,10 @@ function ToggleBtn({
       onClick={onClick}
       disabled={disabled}
       title={title}
-      className={`px-2 py-1 rounded-md border flex items-center gap-1 transition disabled:opacity-40 ${
+      className={`px-2.5 py-1 rounded-md border flex items-center gap-1 transition disabled:opacity-40 ${
         active
-          ? 'bg-sky-500/20 border-sky-500/50 text-sky-200 font-semibold'
-          : 'bg-slate-800/70 border-slate-700 text-slate-400 hover:text-slate-200'
+          ? 'bg-blue-600 border-blue-600 text-white font-semibold shadow-sm'
+          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
       }`}
     >
       {icon}

@@ -21,7 +21,13 @@ export interface RobotTelemetry {
   error_message: string;
   current_waypoint: string;
   destination_station: string;
+  mission_destination?: string;
+  mission_destination_xy?: [number, number] | null;
+  current_nav_goal_xy?: [number, number] | null;
   route_waypoints: string[];
+  mission_route?: Array<[number, number]>;
+  mission_route_seq?: number;
+  mission_route_source?: 'rmf_itinerary' | 'rmf_itinerary_plus_graph' | 'graph_preview' | 'none' | string;
   rmf_itinerary?: Array<[number, number]>;
   rmf_itinerary_seq?: number;
   nav2_path?: Array<[number, number]>;
@@ -172,6 +178,22 @@ export interface FleetSnapshot {
     ram_pct: number;
     ram_used_gb: number;
     ram_total_gb: number;
+    host_cpu_current_pct?: number | null;
+    host_cpu_10s_pct?: number | null;
+    host_cpu_peak_pct?: number | null;
+    project_cpu_current_pct?: number | null;
+    project_cpu_10s_pct?: number | null;
+    project_cpu_peak_pct?: number | null;
+    host_ram_10s_pct?: number | null;
+    project_ram_gb?: number | null;
+    project_ram_pct?: number | null;
+    gpu_util_current_pct?: number | null;
+    gpu_util_10s_pct?: number | null;
+    gpu_util_peak_pct?: number | null;
+    gpu_vram_used_mib?: number | null;
+    gpu_vram_total_mib?: number | null;
+    gpu_vram_pct?: number | null;
+    gazebo_rtf?: number | null;
   };
   throughput_history: Array<{
     timestamp: number;
@@ -181,6 +203,40 @@ export interface FleetSnapshot {
     cpu_pct: number;
     ram_pct: number;
   }>;
+}
+
+export interface ResourceHistoryPoint {
+  ts: number;
+  host_cpu_pct: number | null;
+  project_cpu_pct: number | null;
+  host_ram_pct: number | null;
+  host_ram_used_gb: number | null;
+  host_ram_total_gb: number | null;
+  project_ram_gb: number | null;
+  project_ram_pct: number | null;
+  gpu_util_pct: number | null;
+  gpu_vram_used_mib: number | null;
+  gpu_vram_total_mib: number | null;
+  gpu_vram_pct: number | null;
+  gazebo_rtf: number | null;
+}
+
+export interface ResourceWindowReport {
+  window_min: number;
+  summary: FleetSnapshot['system_metrics'];
+  stats: {
+    window_min: number;
+    samples: number;
+    host_cpu_avg: number | null;
+    host_cpu_peak: number | null;
+    project_cpu_avg: number | null;
+    project_cpu_peak: number | null;
+    host_ram_avg: number | null;
+    host_ram_peak: number | null;
+    gpu_util_avg: number | null;
+    gpu_util_peak: number | null;
+  };
+  history: ResourceHistoryPoint[];
 }
 
 export interface WarehouseLayout {

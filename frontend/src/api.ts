@@ -1,4 +1,4 @@
-import type { FleetSnapshot, WarehouseLayout } from './types';
+import type { FleetSnapshot, ResourceWindowReport, WarehouseLayout } from './types';
 
 async function postJson(url: string, body?: unknown): Promise<{ success: boolean; message: string }> {
   const res = await fetch(url, {
@@ -24,6 +24,10 @@ export const api = {
   },
   getSettings: async () => {
     const res = await fetch('/api/settings');
+    return res.json();
+  },
+  getResources: async (windowMin: 5 | 15 | 30 = 5): Promise<ResourceWindowReport> => {
+    const res = await fetch(`/api/resources?window_min=${windowMin}`);
     return res.json();
   },
   createTask: (pickup_station: string, dropoff_station: string, priority: number, parcel_id?: string) =>

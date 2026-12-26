@@ -49,6 +49,15 @@ export function useFleetStream() {
   const ingestSnapshot = useCallback((data: FleetSnapshot, payloadBytes = 0) => {
     const now = performance.now();
     const store = telemetryRef.current;
+    // Preserve cached auxiliary arrays when omitted on compact 10 Hz WS frames (sent at 1 Hz)
+    const prevSnap = store.snapshot;
+    if (prevSnap) {
+      if (!Array.isArray(data.events)) data.events = prevSnap.events;
+      if (!Array.isArray(data.throughput_history)) data.throughput_history = prevSnap.throughput_history;
+    } else {
+      if (!Array.isArray(data.events)) data.events = [];
+      if (!Array.isArray(data.throughput_history)) data.throughput_history = [];
+    }
     store.snapshot = data;
     store.lastRxMs = now;
     store.wsMsgCount += 1;

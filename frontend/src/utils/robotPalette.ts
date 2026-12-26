@@ -1,34 +1,29 @@
 /**
- * Deterministic 20-robot high-contrast identity color palette and distinct state indicators.
- *
- * Separation of concerns (Phase 7.2 Section 7):
- *   - Robot IDENTITY color is fixed by robot_id across Live Map, Robot Management,
- *     Task Management, Charging, Planned Routes, Actual Trajectories, and Legend.
- *   - Robot STATE (IDLE, NAVIGATING, CHARGING, WAITING_TRAFFIC, SAFE_STOP, FAULT)
- *     is conveyed strictly through distinct state badges, ring indicators, and icons.
+ * Deterministic 20-robot high-contrast identity color palette tuned for Industrial Light Theme,
+ * strictly separated from robot operational state indicators.
  */
 
 export const ROBOT_IDENTITY_PALETTE: readonly string[] = [
-  '#38bdf8', // robot_01 - Sky Blue
-  '#f43f5e', // robot_02 - Rose Red
-  '#a855f7', // robot_03 - Purple
-  '#10b981', // robot_04 - Emerald
-  '#f59e0b', // robot_05 - Amber Gold
-  '#ec4899', // robot_06 - Magenta Pink
-  '#14b8a6', // robot_07 - Teal
-  '#6366f1', // robot_08 - Indigo
-  '#84cc16', // robot_09 - Lime
-  '#fb923c', // robot_10 - Tangerine
-  '#06b6d4', // robot_11 - Cyan
-  '#e879f9', // robot_12 - Fuchsia
-  '#facc15', // robot_13 - Yellow
-  '#3b82f6', // robot_14 - Royal Blue
-  '#ef4444', // robot_15 - Crimson
-  '#2dd4bf', // robot_16 - Aqua
-  '#c084fc', // robot_17 - Violet
-  '#4ade80', // robot_18 - Mint Green
-  '#fda4af', // robot_19 - Coral
-  '#93c5fd', // robot_20 - Ice Blue
+  '#0284C7', // robot_01 - Deep Sky Blue
+  '#E11D48', // robot_02 - Crimson Rose
+  '#7C3AED', // robot_03 - Vivid Violet
+  '#059669', // robot_04 - Deep Emerald
+  '#D97706', // robot_05 - Rich Amber
+  '#DB2777', // robot_06 - Magenta
+  '#0D9488', // robot_07 - Teal
+  '#4F46E5', // robot_08 - Indigo
+  '#65A30D', // robot_09 - Olive Lime
+  '#EA580C', // robot_10 - Deep Orange
+  '#0891B2', // robot_11 - Deep Cyan
+  '#C026D3', // robot_12 - Fuchsia
+  '#CA8A04', // robot_13 - Ochre Gold
+  '#2563EB', // robot_14 - Royal Blue
+  '#DC2626', // robot_15 - Red
+  '#0F766E', // robot_16 - Dark Teal
+  '#9333EA', // robot_17 - Purple
+  '#15803D', // robot_18 - Forest Green
+  '#BE123C', // robot_19 - Ruby
+  '#1D4ED8', // robot_20 - Cobalt
 ];
 
 export function getRobotIndex(robotId: string): number {
@@ -60,50 +55,50 @@ export const STATE_VISUALS: Record<string, RobotStateVisual> = {
   IDLE: {
     label: 'IDLE',
     shortIcon: '●',
-    ringColor: '#94a3b8',
-    badgeClass: 'bg-slate-700/50 text-slate-200 border-slate-500/50',
+    ringColor: '#64748B',
+    badgeClass: 'bg-slate-100 text-slate-700 border-slate-300',
   },
   NAVIGATING: {
     label: 'NAVIGATING',
     shortIcon: '▶',
-    ringColor: '#22c55e',
-    badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+    ringColor: '#16A34A',
+    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-300',
   },
   PICKING_UP: {
     label: 'PICKING UP',
     shortIcon: '▲',
-    ringColor: '#c084fc',
-    badgeClass: 'bg-purple-500/20 text-purple-300 border-purple-500/40',
+    ringColor: '#7C3AED',
+    badgeClass: 'bg-violet-50 text-violet-700 border-violet-300',
   },
   DROPPING_OFF: {
     label: 'DROPPING OFF',
     shortIcon: '▼',
-    ringColor: '#f472b6',
-    badgeClass: 'bg-pink-500/20 text-pink-300 border-pink-500/40',
+    ringColor: '#DB2777',
+    badgeClass: 'bg-pink-50 text-pink-700 border-pink-300',
   },
   CHARGING: {
     label: 'CHARGING',
     shortIcon: '⚡',
-    ringColor: '#facc15',
-    badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+    ringColor: '#D97706',
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-400',
   },
   WAITING_TRAFFIC: {
     label: 'YIELDING',
     shortIcon: '⏸',
-    ringColor: '#fb923c',
-    badgeClass: 'bg-orange-500/20 text-orange-300 border-orange-500/40',
+    ringColor: '#EA580C',
+    badgeClass: 'bg-orange-50 text-orange-800 border-orange-300',
   },
   SAFE_STOP: {
     label: 'SAFE STOP',
     shortIcon: '■',
-    ringColor: '#ef4444',
-    badgeClass: 'bg-red-500/20 text-red-300 border-red-500/40',
+    ringColor: '#DC2626',
+    badgeClass: 'bg-red-50 text-red-700 border-red-300',
   },
   FAULT: {
     label: 'FAULT',
     shortIcon: '!',
-    ringColor: '#dc2626',
-    badgeClass: 'bg-red-600/30 text-red-200 border-red-500/60',
+    ringColor: '#B91C1C',
+    badgeClass: 'bg-red-100 text-red-800 border-red-400',
   },
 };
 
