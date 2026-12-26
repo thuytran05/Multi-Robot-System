@@ -359,7 +359,7 @@ def test_phase78_corridor_geometry_dual_lane_and_blockage_lifecycle():
     # ROBOT_TRAFFIC never creates a lane blockage
     assert cm.report_blockage("I_X1_W1_NE", "I_X2_W1_SE", BLOCK_ROBOT_TRAFFIC, "AMR yield", now_sim=10.0) is None
 
-    # TEMPORARY_OBSTACLE -> CLEARING after TTL -> CLEAR after verify window!
+    # TEMPORARY_OBSTACLE -> CLEARING after TTL -> remains CLEARING until sensor-verified CLEAR!
     rec_t = cm.report_blockage(
         "I_X1_W1_NE", "I_X2_W1_SE", BLOCK_TEMPORARY, "Pedestrian", now_sim=10.0, ttl_override_s=10.0
     )
@@ -367,8 +367,12 @@ def test_phase78_corridor_geometry_dual_lane_and_blockage_lifecycle():
     assert cm.tick_blockages(19.0) == []
     assert cm.tick_blockages(20.5) == []
     assert rec_t.state == BLOCK_CLEARING
-    reopened = cm.tick_blockages(25.0)
-    assert len(reopened) == 1
+    assert rec_t.needs_verification is True
+    # Must NOT auto-reopen blindly on elapsed time alone!
+    assert cm.tick_blockages(45.0) == []
+    assert rec_t.state == BLOCK_CLEARING
+    ok_clr, _ = cm.confirm_edge_observed_clear("I_X1_W1_NE", "I_X2_W1_SE", "robot_01", now_sim=46.0)
+    assert ok_clr is True
     assert cm.corridors["WIDE_AISLE_1"].blockage_state == BLOCK_CLEAR
 
     # ROBOT_FAULT & OPERATOR_BLOCK MUST NEVER auto-expire even after 10,000s!
