@@ -72,3 +72,14 @@ Tài liệu này liệt kê **trung thực và minh bạch** mọi giới hạn 
 - **Giới hạn vẫn giữ nguyên:**
   - `amr_robot_agent` Python `/tf` CPU overhead (~36% core/robot, dư dả cho 5 robot ở `RTF=1.000`).
   - Chưa kiểm thử cài đặt sạch trên máy vật lý thứ hai hoàn toàn trắng; Phases 8–9 (phần cứng thật) vẫn ở trạng thái deferred.
+
+---
+
+## Cập nhật Phase 7.5 (2026-12-26)
+- **Đã khắc phục & hoàn thiện trong Phase 7.5:**
+  - Lỗi RMF Planned Route bị cắt ngắn ở phân đoạn trung gian và target marker đặt sai điểm cuối (đã xây dựng `route_planner.py` cho tuyến toàn giai đoạn `mission_route` + `mission_destination_xy`, xác minh `1,477 / 1,477` mẫu khớp đích trên đủ 4 chặng pickup/dropoff/charger/wait).
+  - Giao diện tối & nhầm lẫn màu trạm sạc `AVAILABLE` với trạm `SORTING` (đã chuyển toàn bộ 9 trang + Canvas 2D sang Industrial Light Theme và chuẩn hóa `CHARGER` luôn mang màu cam vàng `#D97706` + `⚡`).
+  - Lỗi đo `psutil.cpu_percent()` lặp lại ở 10 Hz WebSocket gây số nhảy liên tục và gây nhầm lẫn giữa Host CPU (~50%) với Project CPU (~38.5–41.6%) (đã tách `SystemResourceMonitor` 1 Hz dùng cgroup v2 + biểu đồ trend SVG `0–100%`).
+- **Giới hạn kỹ thuật được chứng minh định lượng (trung thực):**
+  - **Nền CPU ~38.5% IDLE / ~41.6% ACTIVE của Python `rclpy` ở `/clock` 250 Hz:** Để giảm sâu hơn xuống <25% Project CPU mà không hạ tần số vật lý Gazebo 250 Hz, cần chuyển `amr_robot_agent` sang C++ `rclcpp` và/hoặc gộp Nav2 components (xem [RUNTIME_PERFORMANCE_PROFILING.md](./RUNTIME_PERFORMANCE_PROFILING.md)).
+  - **Kiểm chứng máy vật lý thứ hai & Phases 8–9:** Tiếp tục giữ trạng thái deferred theo phạm vi dự án.

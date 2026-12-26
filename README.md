@@ -2,9 +2,9 @@
 
 Hệ thống quản lý và tự hành đa robot (Multi-Robot AMR Platform) xây dựng theo kiến trúc công nghiệp chuẩn trên **Ubuntu 24.04 + ROS 2 Jazzy + Gazebo Harmonic + Nav2 + `robot_localization` EKF + AMCL + Native Open-RMF + FastAPI + React/TypeScript**.
 
-- **Phạm vi vận hành tiêu chuẩn (Phase 7.3–7.4):** **5 robot Differential Drive** (`wheel_diameter = 0.087 m`) chạy full-physics **Gazebo Harmonic** trên bản đồ kho phân loại rộng **`warehouse_large` (`36 m × 24 m`)** (6 trạm Inbound, 8 trạm Sorting, 8 trạm Sạc, 12 ô Chờ), kèm profile **1 robot (`dev_1`)** phục vụ debug và phát triển. Kiến trúc hoàn toàn cấu hình qua YAML, không hardcode số lượng robot.
+- **Phạm vi vận hành tiêu chuẩn (Phase 7.3–7.5):** **5 robot Differential Drive** (`wheel_diameter = 0.087 m`) chạy full-physics **Gazebo Harmonic** trên bản đồ kho phân loại rộng **`warehouse_large` (`36 m × 24 m`)** (6 trạm Inbound, 8 trạm Sorting, 8 trạm Sạc, 12 ô Chờ), kèm profile **1 robot (`dev_1`)** phục vụ debug và phát triển. Kiến trúc hoàn toàn cấu hình qua YAML, không hardcode số lượng robot.
 - **Kiến trúc:** Centralized Fleet Management (Native Open-RMF `EasyFullControl` + `rmf_traffic_schedule` + `rmf_traffic_blockade` + `rmf_task_dispatcher` + `StationResourceManager` hợp nhất cho trạm sạc/ô chờ + WMS Task Engine + Backend/Dashboard) kết hợp Distributed Autonomous Navigation (per-robot EKF + AMCL + Nav2 + Safety Agent 360°).
-- **Dashboard 60 FPS & Tăng tốc GPU NVIDIA:** Live Map Dual-Layer Canvas 2D sạch gọn (2 lớp đường độc lập **RMF Planned nét đứt** và **Nav2 Path nét liền** rút ngắn liên tục theo hình chiếu đoạn polyline), 5 màu định danh cố định, chẩn đoán nguyên nhân IDLE thực tế, hỗ trợ **NVIDIA GPU Headless EGL** và **Gazebo 3D GUI**.
+- **Dashboard Industrial Light Theme 60 FPS & System Resources 1 Hz:** Live Map Dual-Layer Canvas 2D nền sáng chuẩn công nghiệp (`#F1F5F9` / `#FFFFFF`), chuẩn hóa màu 4 loại trạm (`INBOUND` xanh dương, `SORTING` xanh lá, `CHARGER` cam vàng + `⚡` cố định mọi trạng thái, `WAIT` xám), **RMF Planned Route toàn giai đoạn nhiệm vụ** nét đứt kèm đích thực và **Nav2 Path** nét liền độc lập (rút ngắn liên tục theo polyline), 5 màu robot tương phản cao, biểu đồ **System Resources 1 Hz** tách biệt Host vs Docker Project CPU/RAM/GPU/RTF (`5m/15m/30m`), hỗ trợ **NVIDIA GPU Headless EGL** và **Gazebo 3D GUI**.
 - **Cô lập tuyệt đối trên máy phát triển:** Docker Compose project `warehouse_amr_system`, bridge network riêng `warehouse_amr_net`, `ROS_DOMAIN_ID=77`, cổng nội bộ `18080` / `15173`.
 
 ## Bắt đầu nhanh (Quick Start)
@@ -28,6 +28,7 @@ Mở trung tâm điều hành tại `http://127.0.0.1:15173`. Chi tiết xem t�
 
 - **Khởi chạy nhanh (cho máy đã cài Docker):** [docs/QUICK_START.md](./docs/QUICK_START.md)
 - **Cài đặt từng bước (30 mục copy-paste):** [docs/INSTALLATION.md](./docs/INSTALLATION.md)
+- **Báo cáo Nghiệm thu Phase 7.5 & Profiling Hiệu năng Runtime:** [docs/PHASE_7_5_REPORT.md](./docs/PHASE_7_5_REPORT.md) · [docs/RUNTIME_PERFORMANCE_PROFILING.md](./docs/RUNTIME_PERFORMANCE_PROFILING.md)
 - **Báo cáo Nghiệm thu Phase 7.4 & Quản lý Tài nguyên Trạm Sạc/Ô Chờ:** [docs/PHASE_7_4_REPORT.md](./docs/PHASE_7_4_REPORT.md) · [docs/CHARGING_RESOURCE_MANAGEMENT.md](./docs/CHARGING_RESOURCE_MANAGEMENT.md)
 - **Báo cáo Nghiệm thu Phase 7.3 & CPU Profiling:** [docs/PHASE_7_3_REPORT.md](./docs/PHASE_7_3_REPORT.md)
 - **Báo cáo Phase 7.2 & Nghiệm thu UAT:** [docs/PHASE_7_2_REPORT.md](./docs/PHASE_7_2_REPORT.md) · [docs/USER_ACCEPTANCE_TEST.md](./docs/USER_ACCEPTANCE_TEST.md)
@@ -46,5 +47,5 @@ Mở trung tâm điều hành tại `http://127.0.0.1:15173`. Chi tiết xem t�
 - `backend/`: FastAPI + WebSocket 10 Hz server kết nối ROS 2 DDS.
 - `frontend/`: Commercial AMR Control Center (React + TypeScript + Tailwind + 60 FPS Live Map Canvas).
 - `docker/` & `.devcontainer/`: Cấu hình Docker Compose cô lập (CPU / GPU Headless EGL / GPU GUI).
-- `scripts/` & `tests/`: Công cụ sinh tài sản kho, kiểm tra TF, CPU profiling, UAT 10 đơn + kiểm thử tài nguyên trạm sạc, benchmark và unit tests (`make test`: 28/28 PASS).
+- `scripts/` & `tests/`: Công cụ sinh tài sản kho, kiểm tra TF, CPU profiling trước/sau, UAT 10 đơn + kiểm thử tài nguyên trạm sạc & toàn vẹn tuyến đường, benchmark và unit tests (`make test`: 34/34 PASS).
 - `.agents/`: 16 Rules, 20 Domain Skills, 20 Workflow Skills, 12 Persistent Context docs và 4 Templates cho Antigravity.

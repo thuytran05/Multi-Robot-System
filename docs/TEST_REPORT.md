@@ -157,3 +157,28 @@ Chi tiết đầy đủ xem tại [docs/PHASE_7_4_REPORT.md](./PHASE_7_4_REPORT.
   - Chính xác **`10 / 10`** mã đơn duy nhất (`P74-UAT-01..10`) hoàn thành (`100.0%`), `final_pending_tasks = 0`, `final_active_tasks = 0`, **`RTF = 1.000`** (`688.2 s / 688.5 s`).
   - Cả chu kỳ sạc tự động (`robot_05`) lẫn sạc thủ công (`robot_02`) hoàn tất & tự rời trạm; **`8/8` trạm sạc `AVAILABLE`**, **`0`** robot kẹt dock, **`0`** vi phạm invariant, **`0`** `UNKNOWN` IDLE.
   - **`0` va chạm Center**, **`0` va chạm OBB**, **`0` deadlock**, **`0` no-progress**, **`0` livelock**, `min_obb_clearance = 0.094 m`, `near_miss = 1`; `266` RMF itineraries, **`6/6` RMF negotiations**.
+
+---
+
+## 13. Kết quả Nghiệm thu Phase 7.5 — Industrial Light Theme, Tuyến Toàn Hành trình & Profiling Hiệu năng Runtime (2026-12-26)
+
+Chi tiết đầy đủ xem tại [docs/PHASE_7_5_REPORT.md](./PHASE_7_5_REPORT.md), [docs/RUNTIME_PERFORMANCE_PROFILING.md](./RUNTIME_PERFORMANCE_PROFILING.md) và [docs/DASHBOARD_RENDERING_ARCHITECTURE.md](./DASHBOARD_RENDERING_ARCHITECTURE.md).
+
+### 13.1. Bộ kiểm thử tự động (`make test`)
+- **Kết quả:** **`34 / 34 PASS`** (`24/24` Python pytest gồm 4 suite mới trong `tests/test_route_and_resources.py` cho `build_mission_leg_route` & `SystemResourceMonitor` + `10/10` Node TypeScript tests `frontend/src/utils/pathProjection.test.ts`).
+
+### 13.2. Benchmark CPU Đối chứng Trước & Sau (`standard_5`, `warehouse_large`, GPU Headless, `seed=42`)
+- **File bằng chứng:** `benchmarks/results/phase75_cpu_before.json` (`d4d8aa3`) vs `benchmarks/results/phase75_cpu_after.json` (Phase 7.5).
+- **Xác nhận không có CPU regression ở Phase 7.4:** Project CPU riêng của dự án đạt `41.5%` (Phase 7.3) vs `41.6%` (Phase 7.4) — số ~50% trước đó là **Host CPU tổng** (gồm `+8–12%` từ các tiến trình khác trên máy).
+- **Cải thiện đo được sau Phase 7.5 (giữ nguyên 100% an toàn Phase 7.4):**
+  - **Gazebo RTF:** **`1.000`** (`ACTIVE`), `0` va chạm Center/OBB.
+  - **REST Snapshot Size:** giảm **`-28.2%` IDLE** (`41,340 -> 29,669 B`) và **`-20.7%` ACTIVE** (`48,390 -> 38,380 B`); 9/10 khung WS 10 Hz lược bỏ `events`/`throughput_history` lặp lại.
+  - **Backend Uvicorn CPU:** giảm **`-21.1%` IDLE** (`3.8% -> 3.0%` core) và **`-31.6%` ACTIVE** (`3.8% -> 2.6%` core).
+  - **Host CPU Peak ACTIVE:** giảm **`-10.1 pp`** (`68.1% -> 58.0%`); Project CPU Peak giảm **`-1.2 pp`** (`46.8% -> 45.6%`).
+
+### 13.3. Nghiệm thu Cuối 10 Đơn hàng E2E + Toàn vẹn Tuyến đường + Hồi quy Trạm Sạc
+- **File bằng chứng:** `benchmarks/results/phase75_10task_uat.json` (**`verdict: PASS`**) & ảnh trình duyệt `benchmarks/results/dashboard_phase75_light_theme.png`.
+- **TF Validation & `/api/resources` 1 Hz:** Cả hai **`PASS`** (`701` mẫu 1 Hz trong cửa sổ 30 phút, tách bạch Host CPU `55.0%` vs Project CPU `44.3%`, GPU `3.8%`, VRAM `104 MiB`, RTF `0.999`).
+- **Toàn vẹn tuyến đường (`route_integrity: PASS`):** **`1,477 / 1,477`** mẫu điều hướng có đuôi `mission_route` khớp `mission_destination_xy` (`0` sai lệch) trên đủ 4 chặng (`pickup_inbound: 530`, `dropoff_sorting: 624`, `charger: 108`, `wait_bay: 215`); `nav2_path_live_samples = 1,496`.
+- **10-Task E2E & Hồi quy Phase 7.4 (`status: PASS`):** Chính xác **`10 / 10`** mã đơn (`P75-01..P75-10`) hoàn thành (`100.0%`), `final_pending_tasks = 0`, `final_active_tasks = 0`, **`RTF = 1.000`** (`671.2 s / 670.9 s`), cả `robot_05` auto-charge (`CHARGER_7`) và `robot_02` idempotent manual charge (`CHARGER_8`) hoàn tất & tự rời về `WAIT_*`, **`8/8` trạm sạc `AVAILABLE`**, **`0` vi phạm invariant**, **`0` `UNKNOWN` IDLE**, **`0` va chạm Center/OBB** (`min_obb_clearance = 0.173 m`), `0` deadlock/no-progress/livelock, `232` RMF itineraries, **`4/4` negotiations**.
+- **Trình duyệt thật (`http://127.0.0.1:15173`):** Toàn bộ Industrial Light Theme + màu trạm chuẩn hóa (`INBOUND` xanh dương, `SORTING` xanh lá, `CHARGER` cam vàng + `⚡`, `WAIT` xám) + tuyến RMF Planned nét đứt trọn chặng + `SystemResourcesPanel` SVG `0–100%` kiểm chứng trực quan **0 lỗi console / HTTP**.
