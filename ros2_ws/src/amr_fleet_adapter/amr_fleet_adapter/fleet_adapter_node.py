@@ -33,6 +33,15 @@ import threading
 import time
 from typing import Any
 
+from amr_fleet_adapter.corridor_manager import (
+    BLOCK_CLEAR,
+    BLOCK_OPERATOR,
+    BLOCK_PERSISTENT,
+    BLOCK_ROBOT_FAULT,
+    BLOCK_ROBOT_TRAFFIC,
+    BLOCK_TEMPORARY,
+    CorridorNetworkManager,
+)
 from amr_fleet_adapter.resource_manager import (
     RobotResourceView,
     StationResourceManager,
@@ -134,6 +143,18 @@ class RobotMissionState:
     nav_cmd_sent_key: str = ""
     nav_cmd_sent_sim_s: float = 0.0
     hold_requested: bool = False
+    # Phase 7.8 Continuous Global Path Execution & Narrow Recovery state
+    cont_segment_key: str = ""
+    cont_segment_wps: list[str] = field(default_factory=list)
+    cont_segment_end_wp: str = ""
+    cont_segment_sent_sim_s: float = 0.0
+    nav2_goals_sent: int = 0
+    nav2_goals_cancelled: int = 0
+    unnecessary_stops_count: int = 0
+    min_rear_range_m: float = 10.0
+    operator_assist_required: bool = False
+    operator_assist_reason: str = ""
+    narrow_wait_since_sim_s: float = 0.0
     # Open-RMF perform_action runtime handles
     action_exec: Any = None
     action_category: str = ""
@@ -163,6 +184,8 @@ class FleetAdapterNode(Node):
         self.declare_parameter("auto_tasks", False)
         self.declare_parameter("auto_interval_s", 12.0)
         self.declare_parameter("enable_rmf_easy_control", True)
+        self.declare_parameter("navigation_mode", "corridor_continuous")
+        self.declare_parameter("controller_type", "dwb")
 
         fleet_path = Path(str(self.get_parameter("fleet_config").value))
         layout_path = Path(str(self.get_parameter("layout_config").value))
@@ -171,6 +194,10 @@ class FleetAdapterNode(Node):
         self.sim_engine: str = str(self.get_parameter("sim_engine").value)
         self.warehouse_layout_name: str = str(self.get_parameter("warehouse_layout_name").value)
         self.use_sim_time: bool = bool(self.get_parameter("use_sim_time").value)
+        self.navigation_mode: str = str(self.get_parameter("navigation_mode").value).strip().lower()
+        if self.navigation_mode not in ("corridor_continuous", "waypoint_legacy"):
+            self.navigation_mode = "corridor_continuous"
+        self.controller_type: str = str(self.get_parameter("controller_type").value).strip().lower()
 
         with fleet_path.open("r", encoding="utf-8") as f:
             self.fleet_cfg = yaml.safe_load(f)
@@ -184,8 +211,9 @@ class FleetAdapterNode(Node):
 
         self._lock = threading.RLock()
 
-        # Warehouse graph, safety/progress monitor, and WMS task engine
+        # Warehouse graph, geometric corridor network, safety/progress monitor, and WMS task engine
         self.traffic = TrafficCoordinator(layout_path)
+        self.corridors = CorridorNetworkManager(self.traffic)
         stations_by_type: dict[str, list[str]] = {"inbound": [], "sorting": [], "charger": [], "waiting": []}
         station_coords: dict[str, tuple[float, float]] = {}
         for wp_id, wp in self.traffic.waypoints.items():
@@ -320,6 +348,11 @@ class FleetAdapterNode(Node):
                     "loaded_distance_m": 0.0,
                     "empty_distance_m": 0.0,
                     "utilization_pct": 0.0,
+                    "nav2_goals_sent": 0,
+                    "nav2_goals_cancelled": 0,
+                    "unnecessary_stops_count": 0,
+                    "operator_assist_required": False,
+                    "operator_assist_reason": "",
                     "pose_wall_ts": round(time.time(), 4),
                     "distance_traveled_m": 0.0,
                     "waiting_time_s": 0.0,
@@ -535,12 +568,28 @@ class FleetAdapterNode(Node):
                 pos = dest.position
                 prev_dest = m.nav_dest_name
                 new_dest = str(dest.name)
+                was_holding = m.hold_requested
                 m.nav_exec = exec_handle
                 m.nav_dest_name = new_dest
                 m.nav_dest_xyyaw = (float(pos[0]), float(pos[1]), float(pos[2]))
                 m.current_activity = exec_handle.identifier
-                m.nav_cmd_sent_key = ""
                 m.hold_requested = False
+
+                # Phase 7.8 P0: Preserve active continuous NavigateThroughPoses goal if Open-RMF
+                # simply advanced to the next waypoint along our ALREADY-FLYING continuous segment!
+                keep_continuous = (
+                    self.navigation_mode == "corridor_continuous"
+                    and not was_holding
+                    and bool(m.cont_segment_key)
+                    and bool(m.cont_segment_wps)
+                    and new_dest in m.cont_segment_wps
+                    and (not m.target_wp or m.cont_segment_end_wp == m.target_wp or m.cont_segment_end_wp in m.route_preview)
+                )
+                if not keep_continuous:
+                    m.nav_cmd_sent_key = ""
+                    m.cont_segment_key = ""
+                    m.cont_segment_wps = []
+                    m.cont_segment_end_wp = ""
 
                 # Phase 7.6 P0 Navigation Audit logging: link robot, mission, goal, and RMF itinerary version.
                 # Exclude legitimate active task pickup/dropoff/charger targets and the bay the robot is already departing from.
@@ -589,7 +638,13 @@ class FleetAdapterNode(Node):
                 m.nav_dest_name = ""
                 m.nav_dest_xyyaw = None
                 m.nav_cmd_sent_key = ""
+                m.cont_segment_key = ""
+                m.cont_segment_wps = []
+                m.cont_segment_end_wp = ""
                 m.hold_requested = True
+                # Instant 0-ms traffic yield brake so continuous Nav2 goals never coast into crossings!
+                if m.telemetry.get("state") == "NAVIGATING":
+                    self._send_agent_cmd(rid, {"action": "hold_traffic"})
 
         def _on_action(category: str, description: Any, exec_handle: Any) -> None:
             with self._lock:
@@ -605,6 +660,9 @@ class FleetAdapterNode(Node):
                 m.current_activity = exec_handle.identifier
                 m.nav_exec = None
                 m.nav_dest_xyyaw = None
+                m.cont_segment_key = ""
+                m.cont_segment_wps = []
+                m.cont_segment_end_wp = ""
 
         return easy_mod.RobotCallbacks(_on_navigate, _on_stop, _on_action)
 
@@ -723,9 +781,12 @@ class FleetAdapterNode(Node):
             owners: dict[str, str] = {}
             for asgn in msg.assignments:
                 group = str(asgn.group)
-                owner = self._rmf_participant_id_to_robot.get(int(asgn.claimant), f"rmf_p{asgn.claimant}")
-                if group:
-                    owners[group] = owner
+                cid = int(asgn.claimant)
+                # Ignore released / unowned RMF mutex sentinel (uint64_t(-1) == 18446744073709551615)
+                if not group or cid >= (1 << 62):
+                    continue
+                owner = self._rmf_participant_id_to_robot.get(cid, f"rmf_p{cid}")
+                owners[group] = owner
             self._rmf_mutex_owners = owners
             self.traffic.mutex_owners = dict(owners)
 
@@ -749,6 +810,17 @@ class FleetAdapterNode(Node):
             min_front = float(data.get("min_front_range_m", 10.0))
             m.lidar_blocked_s = dur_s if blocked else 0.0
             m.lidar_min_front_m = min_front
+            if "min_rear_range_m" in data:
+                m.min_rear_range_m = float(data["min_rear_range_m"])
+            if "nav2_goals_sent" in data:
+                m.nav2_goals_sent = int(data["nav2_goals_sent"])
+                m.telemetry["nav2_goals_sent"] = m.nav2_goals_sent
+            if "nav2_goals_cancelled" in data:
+                m.nav2_goals_cancelled = int(data["nav2_goals_cancelled"])
+                m.telemetry["nav2_goals_cancelled"] = m.nav2_goals_cancelled
+            if "unnecessary_stops_count" in data:
+                m.unnecessary_stops_count = int(data["unnecessary_stops_count"])
+                m.telemetry["unnecessary_stops_count"] = m.unnecessary_stops_count
             if not blocked or dur_s < 5.0:
                 return
             # In AGV baseline mode, do NOT perform intelligent global aisle rerouting (demonstrates AMR advantage!)
@@ -761,7 +833,7 @@ class FleetAdapterNode(Node):
                 return
             rx, ry = float(m.telemetry.get("x", 0.0)), float(m.telemetry.get("y", 0.0))
             ryaw = float(m.telemetry.get("yaw", 0.0))
-            # Check if another AMR is directly ahead (< 2.0m in front cone) — if so, it's AMR traffic, not a static barricade!
+            # Check if another AMR is directly ahead (< 2.0m in front cone) — if so, it's ROBOT_TRAFFIC, not a barricade!
             for other_id, om in self.missions.items():
                 if other_id == rid:
                     continue
@@ -779,11 +851,17 @@ class FleetAdapterNode(Node):
             u, v = lane
             if u in self._terminal_station_names or v in self._terminal_station_names:
                 return
-            if (u, v) in self.traffic.blocked_edges:
-                return
-            # Coordinate global aisle avoidance with native Open-RMF + trigger replan!
+            # Coordinate dynamic TEMPORARY_OBSTACLE blockage (auto-reopens via CLEARING -> CLEAR when gone!)
             m._last_lidar_block_replan_s = now_sim
-            if self._set_corridor_blocked(u, v, True, reason=f"LIDAR_OBSTRUCTION({rid},d={min_front:.2f}m)", bidirectional=True):
+            if self._set_corridor_blocked(
+                u,
+                v,
+                True,
+                reason=f"LIDAR_OBSTRUCTION({rid},d={min_front:.2f}m)",
+                bidirectional=True,
+                blockage_state=BLOCK_TEMPORARY,
+                owner_robot=rid,
+            ):
                 m.replan_count += 1
                 m.last_replan_reason = f"BLOCKED_AISLE_LIDAR({u}<->{v})"
                 m.negotiation_state = "REROUTING"
@@ -791,23 +869,48 @@ class FleetAdapterNode(Node):
                     "WARN",
                     "AMR_REPLAN",
                     f"[AMR_REPLAN] {rid} LiDAR detected sustained blockage ({dur_s:.1f}s, {min_front:.2f}m) "
-                    f"on corridor {u}<->{v} -> applied Open-RMF lane avoidance & global reroute",
+                    f"on corridor {u}<->{v} -> TEMPORARY_OBSTACLE + Open-RMF global reroute",
                     robot_id=rid,
                     task_id=m.active_task_id,
                 )
                 self._trigger_replan_affected(reason=f"BLOCKED_AISLE({u}<->{v})", blocked_edge=(u, v), force_robot=rid)
 
     def _set_corridor_blocked(
-        self, u: str, v: str, blocked: bool, reason: str = "", bidirectional: bool = True
+        self,
+        u: str,
+        v: str,
+        blocked: bool,
+        reason: str = "",
+        bidirectional: bool = True,
+        blockage_state: str = BLOCK_OPERATOR,
+        owner_robot: str = "",
+        ttl_override_s: float | None = None,
     ) -> bool:
         """
-        Coordinate corridor blockage globally across Open-RMF (`limit_lane_speeds` -> 0.02 m/s,
-        avoiding rmf_traffic 2.7.3 `close_lanes` RAM leak) AND TrafficCoordinator route previews.
+        Coordinate corridor blockage globally across CorridorNetworkManager (6-state lifecycle),
+        Open-RMF (`limit_lane_speeds` -> 0.02 m/s / `remove_speed_limits`), and TrafficCoordinator.
         """
         if u not in self.traffic.waypoints or v not in self.traffic.waypoints:
             return False
         if not self.traffic.graph.has_edge(u, v) and not self.traffic.graph.has_edge(v, u):
             return False
+        now_sim = self._now_sim()
+        if blocked:
+            rec = self.corridors.report_blockage(
+                u,
+                v,
+                state=blockage_state,
+                reason=reason,
+                now_sim=now_sim,
+                owner_robot=owner_robot,
+                bidirectional=bidirectional,
+                ttl_override_s=ttl_override_s,
+            )
+            if rec is None:
+                return False
+        else:
+            self.corridors.clear_blockage(u, v, bidirectional=bidirectional)
+
         self.traffic.set_edge_blocked(u, v, blocked, reason=reason, bidirectional=bidirectional)
         pairs = [(u, v)]
         if bidirectional and self.traffic.graph.has_edge(v, u):
@@ -826,7 +929,7 @@ class FleetAdapterNode(Node):
                 if blocked:
                     reqs = [adpt.fleet_update_handle.SpeedLimitRequest(li, 0.02) for li in lane_indices]
                     more.limit_lane_speeds(reqs)
-                    self._rmf_slowed_lanes[(u, v)] = (lane_indices, reason, self._now_sim())
+                    self._rmf_slowed_lanes[(u, v)] = (lane_indices, reason, now_sim)
                 else:
                     more.remove_speed_limits(lane_indices)
                     self._rmf_slowed_lanes.pop((u, v), None)
@@ -837,9 +940,14 @@ class FleetAdapterNode(Node):
             self._rmf_slowed_lanes.pop((u, v), None)
             self._rmf_slowed_lanes.pop((v, u), None)
 
-        # Invalidate route caches so Dashboard RMF Planned Route updates immediately!
+        # Invalidate route caches (and continuous segment ONLY for robots crossing this edge!)
         for om in self.missions.values():
             om.mission_route_cache_key = ()
+            if blocked and om.cont_segment_wps and (u in om.cont_segment_wps and v in om.cont_segment_wps):
+                om.cont_segment_key = ""
+                om.cont_segment_wps = []
+                om.cont_segment_end_wp = ""
+                om.nav_cmd_sent_key = ""
         return True
 
     def _trigger_replan_affected(
@@ -863,6 +971,9 @@ class FleetAdapterNode(Node):
                 continue
             try:
                 om.nav_cmd_sent_key = ""
+                om.cont_segment_key = ""
+                om.cont_segment_wps = []
+                om.cont_segment_end_wp = ""
                 om.easy_handle.more().replan()
                 om.replan_count += 1
                 om.last_replan_reason = reason
@@ -893,6 +1004,9 @@ class FleetAdapterNode(Node):
         m.route_preview = []
         m.nav2_path_xy = []
         m.nav2_path_seq += 1
+        m.cont_segment_key = ""
+        m.cont_segment_wps = []
+        m.cont_segment_end_wp = ""
         if target_wp:
             self._refresh_mission_route(m)
 
@@ -916,9 +1030,9 @@ class FleetAdapterNode(Node):
             if m is not None:
                 m.nav2_path_xy = pts
                 m.nav2_path_seq += 1
-                # Phase 7.7 P1: Distinguish local avoidance vs full corridor blockage (ZERO rogue Nav2 aisle detours!).
-                # If Nav2's own LiDAR-updated costmap forces a detour > max(2.2 * direct, direct + 6.0m) around a
-                # rack block to reach an adjacent RMF waypoint, intercept and coordinate global rerouting via Open-RMF!
+                # Phase 7.7/7.8 P1: Distinguish local avoidance vs full corridor blockage (ZERO rogue Nav2 aisle detours!).
+                # In continuous corridor mode, compare against the actual continuous segment destination
+                # (NOT an intermediate waypoint) so multi-aisle NavigateThroughPoses paths never false-trigger!
                 if (
                     len(pts) >= 4
                     and m.nav_exec is not None
@@ -928,16 +1042,30 @@ class FleetAdapterNode(Node):
                 ):
                     rx = float(m.telemetry.get("x", 0.0))
                     ry = float(m.telemetry.get("y", 0.0))
-                    gx, gy, _ = m.nav_dest_xyyaw
-                    direct_d = math.hypot(gx - rx, gy - ry)
+                    if self.navigation_mode == "corridor_continuous" and m.cont_segment_end_wp in self.traffic.waypoints:
+                        seg_end = self.traffic.waypoints[m.cont_segment_end_wp]
+                        gx, gy = seg_end.x, seg_end.y
+                        expected_d = (
+                            self.traffic.route_distance(m.cont_segment_wps)
+                            if len(m.cont_segment_wps) >= 2
+                            else math.hypot(gx - rx, gy - ry)
+                        )
+                    else:
+                        gx, gy, _ = m.nav_dest_xyyaw
+                        expected_d = math.hypot(gx - rx, gy - ry)
                     plan_len = sum(
                         math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1])
                         for i in range(len(pts) - 1)
                     )
                     now_sim = self._now_sim()
+                    # Verify this Nav2 plan actually targets the active goal (not a stale pre-replan path)
+                    goal_matches = math.hypot(pts[-1][0] - gx, pts[-1][1] - gy) <= 0.90
+                    robot_slowed = abs(float(m.telemetry.get("linear_vel", 0.0))) < 0.15 or m.lidar_blocked_s >= 1.5
                     if (
-                        1.2 <= direct_d <= 8.5
-                        and plan_len > max(direct_d * 2.2, direct_d + 6.0)
+                        goal_matches
+                        and robot_slowed
+                        and 1.2 <= expected_d <= 24.0
+                        and plan_len > max(expected_d * 2.4, expected_d + 9.0)
                         and (now_sim - m._last_lidar_block_replan_s) >= 10.0
                     ):
                         lane = self.traffic.find_lane_containing_point(rx, ry, target_wp=m.nav_dest_name, max_dist_m=1.8)
@@ -950,7 +1078,13 @@ class FleetAdapterNode(Node):
                             m._last_lidar_block_replan_s = now_sim
                             u, v = lane
                             if self._set_corridor_blocked(
-                                u, v, True, reason=f"NAV2_LIDAR_BLOCKED({robot_id},plan={plan_len:.1f}m/direct={direct_d:.1f}m)", bidirectional=True
+                                u,
+                                v,
+                                True,
+                                reason=f"NAV2_LIDAR_BLOCKED({robot_id},plan={plan_len:.1f}m/exp={expected_d:.1f}m)",
+                                bidirectional=True,
+                                blockage_state=BLOCK_TEMPORARY,
+                                owner_robot=robot_id,
                             ):
                                 m.replan_count += 1
                                 m.last_replan_reason = f"BLOCKED_AISLE_COSTMAP({u}<->{v})"
@@ -959,7 +1093,7 @@ class FleetAdapterNode(Node):
                                     "WARN",
                                     "AMR_REPLAN",
                                     f"[AMR_REPLAN] {robot_id} Nav2 costmap detected blocked corridor {u}<->{v} "
-                                    f"(plan={plan_len:.1f}m vs direct={direct_d:.1f}m) -> coordinated Open-RMF global reroute",
+                                    f"(plan={plan_len:.1f}m vs exp={expected_d:.1f}m) -> TEMPORARY_OBSTACLE + Open-RMF reroute",
                                     robot_id=robot_id,
                                     task_id=m.active_task_id,
                                 )
@@ -1422,6 +1556,11 @@ class FleetAdapterNode(Node):
                 "loaded_distance_m": round(m.loaded_distance_m, 2),
                 "empty_distance_m": round(m.empty_distance_m, 2),
                 "utilization_pct": util_pct,
+                "nav2_goals_sent": m.nav2_goals_sent,
+                "nav2_goals_cancelled": m.nav2_goals_cancelled,
+                "unnecessary_stops_count": m.unnecessary_stops_count,
+                "operator_assist_required": m.operator_assist_required,
+                "operator_assist_reason": m.operator_assist_reason,
                 "pose_wall_ts": round(now_wall, 4),
                 "distance_traveled_m": round(msg.distance_traveled_m, 2),
                 "waiting_time_s": round(msg.waiting_time_s, 2),
@@ -2573,12 +2712,20 @@ class FleetAdapterNode(Node):
                     fx, fy = robot_poses[rid]
                     flane = self.traffic.find_lane_containing_point(fx, fy, max_dist_m=1.2)
                     if flane and flane[0] not in self._terminal_station_names and flane[1] not in self._terminal_station_names:
-                        if self._set_corridor_blocked(flane[0], flane[1], True, reason=f"FAULTED_ROBOT({rid})", bidirectional=True):
+                        if self._set_corridor_blocked(
+                            flane[0],
+                            flane[1],
+                            True,
+                            reason=f"FAULTED_ROBOT({rid})",
+                            bidirectional=True,
+                            blockage_state=BLOCK_ROBOT_FAULT,
+                            owner_robot=rid,
+                        ):
                             self._fault_blocked_edges[rid] = {flane}
                             self._log_event(
                                 "WARN",
                                 "SAFETY",
-                                f"[AMR_REPLAN] Protected corridor {flane[0]}<->{flane[1]} around faulted {rid} -> rerouting active AMRs",
+                                f"[AMR_REPLAN] Protected corridor {flane[0]}<->{flane[1]} around faulted {rid} (ROBOT_FAULT, no auto-TTL) -> rerouting active AMRs",
                                 robot_id=rid,
                             )
                             self._trigger_replan_affected(reason=f"FAULTED_ROBOT({rid})", blocked_edge=flane)
@@ -2586,6 +2733,7 @@ class FleetAdapterNode(Node):
                 if rid in self._fault_blocked_edges:
                     for fu, fv in self._fault_blocked_edges.pop(rid):
                         self._set_corridor_blocked(fu, fv, False, bidirectional=True)
+                    self.corridors.clear_fault_blockages_for_robot(rid)
                 if m.decommissioned and not self.fleet_stopped and m.easy_handle is not None:
                     bat_ok = float(m.telemetry.get("battery_pct", 100.0)) >= self.low_bat_pct
                     self._set_robot_commission_full(m, accept_dispatched=bat_ok, accept_direct=True)
@@ -2826,33 +2974,82 @@ class FleetAdapterNode(Node):
                     self._send_agent_cmd(rid, {"action": "hold_traffic"})
                 continue
 
-            # 3. Active RMF navigate command
+            # 3. Active RMF navigate command (Phase 7.8: Continuous Global Path Execution + Legacy Benchmark Mode)
             if m.nav_exec is not None and m.nav_dest_xyyaw is not None:
                 if not m.nav_exec.okay():
                     m.nav_exec = None
                     m.nav_dest_xyyaw = None
                     m.nav_cmd_sent_key = ""
+                    m.cont_segment_key = ""
+                    m.cont_segment_wps = []
+                    m.cont_segment_end_wp = ""
                     continue
 
                 gx, gy, gyaw = m.nav_dest_xyyaw
                 rx, ry = robot_poses[rid]
                 dist_to_dest = math.hypot(gx - rx, gy - ry)
-                # Phase 7.6 P0: Tighten arrival tolerance at station-spur junctions (I_E_*, I_W_*, I_N_C*, I_S_W*)
-                # so robots fully merge onto the highway before exec_done.finished() instead of triggering
-                # RMF "too far from commanded path" U-turns back into the station bay!
-                is_station_junction = m.nav_dest_name.startswith(("I_E_", "I_W_", "I_N_C", "I_S_W"))
-                if self.sim_engine == "gazebo":
-                    arrive_tol = 0.22 if is_station_junction else 0.28
-                else:
-                    arrive_tol = 0.22
 
-                if dist_to_dest < arrive_tol:
-                    # Arrived at RMF-negotiated waypoint -> finish RMF CommandExecution!
+                # Determine whether current RMF waypoint is an unrestricted pass-through corridor node
+                # inside an ALREADY-FLYING continuous NavigateThroughPoses segment (ZERO stops!).
+                is_passthrough = (
+                    self.navigation_mode == "corridor_continuous"
+                    and self.sim_engine == "gazebo"
+                    and bool(m.cont_segment_key)
+                    and bool(m.cont_segment_wps)
+                    and m.nav_dest_name in m.cont_segment_wps[:-1]
+                    and m.nav_dest_name != m.target_wp
+                    and m.nav_dest_name not in self._terminal_station_names
+                    and not m.nav_dest_name.startswith("WAIT_")
+                )
+                checkpoint_reached = False
+                if is_passthrough:
+                    # Pass-through radius (0.90m) is strictly wider than Nav2's <RemovePassedGoals radius="0.7"/>
+                    # so Open-RMF checkpoints NEVER fall behind a continuously gliding Nav2 robot!
+                    if dist_to_dest < 0.90:
+                        checkpoint_reached = True
+                    else:
+                        try:
+                            idx_cur = m.cont_segment_wps.index(m.nav_dest_name)
+                            nxt_wp = self.traffic.waypoints.get(m.cont_segment_wps[idx_cur + 1])
+                            if nxt_wp is not None:
+                                vx, vy = nxt_wp.x - gx, nxt_wp.y - gy
+                                vlen = math.hypot(vx, vy)
+                                if vlen > 0.1:
+                                    # Projection onto outgoing corridor segment + lateral distance inside corridor
+                                    proj = ((rx - gx) * vx + (ry - gy) * vy) / vlen
+                                    perp = abs((rx - gx) * (-vy) + (ry - gy) * vx) / vlen
+                                    if proj >= -0.20 and perp <= 1.25 and proj <= vlen + 0.5:
+                                        checkpoint_reached = True
+                            # Safety catch-up: if live AMCL+EKF TF confirms robot already reached a LATER
+                            # waypoint in this exact continuous segment (or arrived at segment end), advance immediately!
+                            if not checkpoint_reached:
+                                for later_id in m.cont_segment_wps[idx_cur + 1 :]:
+                                    lwp = self.traffic.waypoints.get(later_id)
+                                    if lwp and math.hypot(rx - lwp.x, ry - lwp.y) < 1.35:
+                                        checkpoint_reached = True
+                                        break
+                        except Exception:
+                            pass
+                else:
+                    # Terminal bay, narrow-corridor holding boundary, or legacy waypoint mode: exact docking stop
+                    is_station_junction = m.nav_dest_name.startswith(("I_E_", "I_W_", "I_N_C", "I_S_W"))
+                    if self.sim_engine == "gazebo":
+                        arrive_tol = 0.26 if is_station_junction else 0.30
+                    else:
+                        arrive_tol = 0.24
+                    checkpoint_reached = dist_to_dest < arrive_tol
+
+                if checkpoint_reached:
+                    # Arrived at / physically crossed RMF-negotiated waypoint -> finish RMF CommandExecution!
                     exec_done = m.nav_exec
                     dest_reached = m.nav_dest_name
                     m.nav_exec = None
                     m.nav_dest_xyyaw = None
-                    m.nav_cmd_sent_key = ""
+                    if not is_passthrough:
+                        m.nav_cmd_sent_key = ""
+                        m.cont_segment_key = ""
+                        m.cont_segment_wps = []
+                        m.cont_segment_end_wp = ""
                     if m.easy_handle is not None:
                         import rmf_adapter.easy_full_control as easy
 
@@ -2883,14 +3080,41 @@ class FleetAdapterNode(Node):
                 active_nav_poses[rid] = (rx, ry)
                 active_nav_wps[rid] = m.nav_dest_name or m.current_wp
 
+                # Phase 7.8 Section 5 Cooperative Fleet Proximity Yield (strictly AMCL+EKF poses, ZERO ground truth!):
+                # Leaves 1.20m dual-lane wide-corridor passing completely untouched while braking any robot
+                # approaching within 0.85m of a peer robot ahead in its forward heading cone at turns/merges!
+                ryaw_now = float(m.telemetry.get("yaw", 0.0))
+                hx, hy = math.cos(ryaw_now), math.sin(ryaw_now)
+                coop_yield = False
+                for other_id, (ox, oy) in robot_poses.items():
+                    if other_id == rid:
+                        continue
+                    dx_o, dy_o = ox - rx, oy - ry
+                    d_o = math.hypot(dx_o, dy_o)
+                    if d_o < 0.85 and d_o > 1e-3:
+                        forward_cos = (dx_o * hx + dy_o * hy) / d_o
+                        # Yield if peer is ahead (>0.25) AND either peer is stopped/slower or higher priority
+                        if forward_cos > 0.25:
+                            o_vel = abs(float(self.missions[other_id].telemetry.get("linear_vel", 0.0)))
+                            if o_vel < 0.12 or rid > other_id:
+                                coop_yield = True
+                                break
+                if coop_yield:
+                    if m.telemetry.get("state") == "NAVIGATING":
+                        self._send_agent_cmd(rid, {"action": "hold_traffic"})
+                        m.nav_cmd_sent_key = ""
+                        m.cont_segment_key = ""
+                        m.cont_segment_wps = []
+                        m.cont_segment_end_wp = ""
+                    continue
+
                 # Update cached full mission-leg route (Phase 7.5 P0: zero redundant Dijkstra!)
                 self._refresh_mission_route(m)
 
-                # Retry Nav2 hop if it aborted/ended prematurely while still far from RMF target
+                # Retry Nav2 goal if it aborted/ended prematurely while still far from RMF target
                 nav_st = str(m.telemetry.get("nav_state", ""))
-                cmd_key = f"{m.nav_dest_name}:{gx:.2f},{gy:.2f}"
                 if (
-                    m.nav_cmd_sent_key == cmd_key
+                    m.nav_cmd_sent_key
                     and (now_sim - m.nav_cmd_sent_sim_s) > 2.5
                     and (
                         nav_st in ("SUCCEEDED", "CANCELED", "FAILED", "IDLE", "REJECTED", "NAV2_UNAVAILABLE")
@@ -2898,6 +3122,44 @@ class FleetAdapterNode(Node):
                     )
                 ):
                     m.nav_cmd_sent_key = ""
+                    m.cont_segment_key = ""
+                    m.cont_segment_wps = []
+                    m.cont_segment_end_wp = ""
+
+                # Compute desired Nav2 dispatch (continuous multi-waypoint segment vs single-waypoint legacy)
+                if self.navigation_mode == "corridor_continuous" and self.sim_engine == "gazebo":
+                    # If active continuous segment ALREADY covers this RMF waypoint, only update lightweight metadata!
+                    if m.cont_segment_key and m.cont_segment_wps and m.nav_dest_name in m.cont_segment_wps and m.nav_cmd_sent_key == m.cont_segment_key:
+                        prog = 0.25
+                        if task:
+                            if task.phase == "TO_PICKUP":
+                                prog = min(0.38, max(0.10, task.progress + 0.02))
+                            elif task.phase == "TO_DROPOFF":
+                                prog = min(0.88, max(0.55, task.progress + 0.02))
+                            else:
+                                prog = 0.30
+                            task.progress = round(prog, 3)
+                        self._send_agent_cmd(
+                            rid,
+                            {
+                                "action": "update_route_meta",
+                                "waypoint": m.nav_dest_name,
+                                "destination": m.target_wp or m.cont_segment_end_wp,
+                                "route": m.route_preview,
+                                "task_id": m.active_task_id,
+                                "progress": prog,
+                            },
+                        )
+                        continue
+
+                    seg_wps, guide_poses = self._build_continuous_segment(m)
+                    seg_end = seg_wps[-1] if seg_wps else m.nav_dest_name
+                    cmd_key = f"CONT:{m.mission_leg_id}:{seg_wps[0] if seg_wps else m.nav_dest_name}->{seg_end}:{len(guide_poses)}"
+                else:
+                    seg_wps = [m.nav_dest_name] if m.nav_dest_name else []
+                    guide_poses = [[gx, gy, gyaw]]
+                    seg_end = m.nav_dest_name
+                    cmd_key = f"{m.nav_dest_name}:{gx:.2f},{gy:.2f}"
 
                 if m.nav_cmd_sent_key != cmd_key:
                     # Do not preempt an external direct Nav2 test goal when robot has no active fleet task
@@ -2921,20 +3183,48 @@ class FleetAdapterNode(Node):
                             prog = 0.30
                         task.progress = round(prog, 3)
 
-                    self._send_agent_cmd(
-                        rid,
-                        {
-                            "action": "navigate_to",
-                            "x": gx,
-                            "y": gy,
-                            "yaw": gyaw,
-                            "waypoint": m.nav_dest_name,
-                            "destination": m.target_wp or m.nav_dest_name,
-                            "route": m.route_preview,
-                            "task_id": m.active_task_id,
-                            "progress": prog,
-                        },
-                    )
+                    if self.navigation_mode == "corridor_continuous" and self.sim_engine == "gazebo" and len(guide_poses) >= 2:
+                        self._send_agent_cmd(
+                            rid,
+                            {
+                                "action": "navigate_through",
+                                "poses": guide_poses,
+                                "waypoint": m.nav_dest_name,
+                                "destination": m.target_wp or seg_end,
+                                "route": m.route_preview,
+                                "task_id": m.active_task_id,
+                                "progress": prog,
+                            },
+                        )
+                        m.cont_segment_key = cmd_key
+                        m.cont_segment_wps = seg_wps
+                        m.cont_segment_end_wp = seg_end
+                        m.cont_segment_sent_sim_s = now_sim
+                    else:
+                        tx, ty, tyaw = guide_poses[-1]
+                        self._send_agent_cmd(
+                            rid,
+                            {
+                                "action": "navigate_to",
+                                "x": tx,
+                                "y": ty,
+                                "yaw": tyaw,
+                                "waypoint": m.nav_dest_name,
+                                "destination": m.target_wp or seg_end or m.nav_dest_name,
+                                "route": m.route_preview,
+                                "task_id": m.active_task_id,
+                                "progress": prog,
+                            },
+                        )
+                        if self.navigation_mode == "corridor_continuous" and self.sim_engine == "gazebo" and len(seg_wps) >= 2:
+                            m.cont_segment_key = cmd_key
+                            m.cont_segment_wps = seg_wps
+                            m.cont_segment_end_wp = seg_end
+                            m.cont_segment_sent_sim_s = now_sim
+                        else:
+                            m.cont_segment_key = ""
+                            m.cont_segment_wps = []
+                            m.cont_segment_end_wp = ""
                     m.nav_cmd_sent_key = cmd_key
                     m.nav_cmd_sent_sim_s = now_sim
 
@@ -2999,9 +3289,71 @@ class FleetAdapterNode(Node):
                 task_id=m.active_task_id,
             )
             m.nav_cmd_sent_key = ""
+            m.cont_segment_key = ""
+            m.cont_segment_wps = []
+            m.cont_segment_end_wp = ""
             m.last_stalled_sim_s = now_sim
             m.replan_count += 1
             m.last_replan_reason = reason
+            # Phase 7.8 Tier 3 Narrow Corridor Bounded Recovery: check if stalled in/near NARROW_AISLE_1 with another robot
+            rx_s, ry_s = robot_poses[rid]
+            if abs(rx_s - 10.5) < 1.2:
+                opposing = [
+                    oid
+                    for oid, (ox, oy) in robot_poses.items()
+                    if oid != rid and abs(ox - 10.5) < 1.5 and math.hypot(ox - rx_s, oy - ry_s) < 6.5
+                ]
+                if opposing:
+                    other_id = opposing[0]
+                    prios = {
+                        r_k: (self.task_engine.tasks[mm.active_task_id].priority if mm.active_task_id in self.task_engine.tasks else 1)
+                        for r_k, mm in self.missions.items()
+                    }
+                    progs = {
+                        r_k: float(mm.telemetry.get("task_progress", 0.0))
+                        for r_k, mm in self.missions.items()
+                    }
+                    rears = {r_k: mm.min_rear_range_m for r_k, mm in self.missions.items()}
+                    plan = self.corridors.plan_narrow_recovery(rid, other_id, robot_poses, prios, progs, rears)
+                    ym = self.missions.get(plan.yield_robot_id)
+                    if ym:
+                        if not plan.safe_to_execute:
+                            ym.operator_assist_required = True
+                            ym.operator_assist_reason = plan.reason
+                            ym.telemetry["operator_assist_required"] = True
+                            ym.telemetry["operator_assist_reason"] = plan.reason
+                            self._send_agent_cmd(plan.yield_robot_id, {"action": "hold_traffic"})
+                            self._log_event(
+                                "ERROR",
+                                "TRAFFIC",
+                                f"[NARROW_RECOVERY] {plan.reason}",
+                                robot_id=plan.yield_robot_id,
+                                task_id=ym.active_task_id,
+                            )
+                            continue
+                        elif plan.hold_waypoint in self.traffic.waypoints:
+                            hwp = self.traffic.waypoints[plan.hold_waypoint]
+                            self._send_agent_cmd(
+                                plan.yield_robot_id,
+                                {
+                                    "action": "navigate_to",
+                                    "x": hwp.x,
+                                    "y": hwp.y,
+                                    "yaw": 0.0,
+                                    "waypoint": plan.hold_waypoint,
+                                    "destination": plan.hold_waypoint,
+                                    "route": [plan.hold_waypoint],
+                                    "task_id": ym.active_task_id,
+                                    "progress": float(ym.telemetry.get("task_progress", 0.2)),
+                                },
+                            )
+                            self._log_event(
+                                "WARN",
+                                "TRAFFIC",
+                                f"[NARROW_RECOVERY] {plan.reason}",
+                                robot_id=plan.yield_robot_id,
+                                task_id=ym.active_task_id,
+                            )
             if m.easy_handle is not None:
                 try:
                     m.easy_handle.more().replan()
@@ -3009,6 +3361,239 @@ class FleetAdapterNode(Node):
                     pass
 
         self.traffic.clear_stale_conflicts()
+
+    # ==========================================================================
+    # Phase 7.8: Continuous Corridor Segment Builder & Blockage/Narrow Lifecycle
+    # ==========================================================================
+    def _build_continuous_segment(self, m: RobotMissionState) -> tuple[list[str], list[list[float]]]:
+        """
+        Build the longest safe, unrestricted continuous navigation segment starting at Open-RMF's
+        commanded `m.nav_dest_name` and ending at the next mandatory control boundary:
+          - Mission destination (`m.target_wp`), OR
+          - Exterior holding boundary BEFORE an unowned NARROW_CORRIDOR edge, OR
+          - Any blocked corridor edge, OR
+          - Highway junction outside a physically occupied terminal bay.
+        Aligns strictly with Open-RMF's published itinerary whenever available so Nav2 NEVER diverges
+        from Open-RMF's chosen strategic corridor!
+        """
+        start_wp = m.nav_dest_name
+        if not start_wp or start_wp not in self.traffic.waypoints:
+            if m.nav_dest_xyyaw:
+                return [], [[m.nav_dest_xyyaw[0], m.nav_dest_xyyaw[1], m.nav_dest_xyyaw[2]]]
+            return [], []
+
+        dest_wp = m.target_wp
+        if (
+            not dest_wp
+            or start_wp == dest_wp
+            or start_wp in self._terminal_station_names
+            or start_wp.startswith("WAIT_")
+        ):
+            wp0 = self.traffic.waypoints[start_wp]
+            gyaw = m.nav_dest_xyyaw[2] if m.nav_dest_xyyaw else wp0.yaw
+            return [start_wp], [[wp0.x, wp0.y, gyaw]]
+
+        # 1. Extract candidate waypoint sequence aligned with Open-RMF itinerary first, else route_preview
+        cand_wps: list[str] = []
+        if m.rmf_itinerary_xy and len(m.rmf_itinerary_xy) >= 2:
+            snapped: list[str] = []
+            for px, py in m.rmf_itinerary_xy:
+                best_id = ""
+                best_d = 0.40
+                for wid, wobj in self.traffic.waypoints.items():
+                    d = math.hypot(wobj.x - px, wobj.y - py)
+                    if d < best_d:
+                        best_d = d
+                        best_id = wid
+                if best_id and (not snapped or snapped[-1] != best_id):
+                    snapped.append(best_id)
+            if start_wp in snapped:
+                idx0 = snapped.index(start_wp)
+                cand_wps = snapped[idx0:]
+                # Extend to mission destination along directed nav graph if RMF itinerary was partial
+                if cand_wps[-1] != dest_wp and dest_wp in self.traffic.waypoints:
+                    avoid = (self._terminal_station_names | set(self.waiting_stations)) - {cand_wps[-1], dest_wp}
+                    tail = self.traffic.plan_route(cand_wps[-1], dest_wp, avoid_waypoints=avoid)
+                    if tail and tail[-1] == dest_wp:
+                        cand_wps = cand_wps + tail[1:]
+
+        if not cand_wps or cand_wps[0] != start_wp:
+            if m.route_preview and start_wp in m.route_preview:
+                cand_wps = list(m.route_preview[m.route_preview.index(start_wp):])
+            else:
+                avoid = (self._terminal_station_names | set(self.waiting_stations)) - {start_wp, dest_wp}
+                cand_wps = self.traffic.plan_route(start_wp, dest_wp, avoid_waypoints=avoid)
+        if not cand_wps or cand_wps[0] != start_wp:
+            wp0 = self.traffic.waypoints[start_wp]
+            gyaw = m.nav_dest_xyyaw[2] if m.nav_dest_xyyaw else wp0.yaw
+            return [start_wp], [[wp0.x, wp0.y, gyaw]]
+
+        # 2. Truncate cleanly at the first mandatory stop/control boundary
+        seg: list[str] = [cand_wps[0]]
+        for nxt in cand_wps[1:]:
+            prev = seg[-1]
+            # Stop BEFORE any blocked edge
+            if (prev, nxt) in self.traffic.blocked_edges:
+                break
+            # Stop BEFORE entering a NARROW_CORRIDOR unless this robot already owns its RMF mutex!
+            if self.corridors.is_narrow_edge(prev, nxt):
+                edge_data = self.traffic.graph.get_edge_data(prev, nxt) or {}
+                mx = str(edge_data.get("mutex_group", ""))
+                if not mx or self._rmf_mutex_owners.get(mx) != m.robot_id:
+                    break
+            # Terminal station boundary handling
+            if nxt in self._terminal_station_names or nxt.startswith("WAIT_"):
+                if nxt != dest_wp:
+                    break
+                # Stop outside if another robot still physically occupies this terminal bay
+                wres = self.resources.work_stations.get(nxt)
+                if wres and wres.occupied_by and wres.occupied_by != m.robot_id:
+                    break
+                if nxt in self.resources.chargers:
+                    crec = self.resources.chargers[nxt]
+                    if crec.occupied_by and crec.occupied_by != m.robot_id:
+                        break
+                seg.append(nxt)
+                break
+            seg.append(nxt)
+            if nxt == dest_wp:
+                break
+
+        # 3. Build SPARSE corridor guide poses so Nav2 glides freely without orbiting close intermediate nodes:
+        #    - For short segments (<= 8.0m): emit ONLY final `seg_end` (pure 1-goal NavigateToPose!).
+        #    - For longer multi-corridor segments: emit sparse corridor-channel anchors (>= 7.0m apart,
+        #      at least 2.8m from robot start AND 3.0m from final destination) paired with RemovePassedGoals
+        #      radius=1.4m so the AMR stays on Open-RMF's chosen keep-right corridor at full speed!
+        if len(seg) == 1:
+            wp0 = self.traffic.waypoints[seg[0]]
+            gyaw = m.nav_dest_xyyaw[2] if m.nav_dest_xyyaw else wp0.yaw
+            return seg, [[wp0.x, wp0.y, gyaw]]
+
+        end_wid = seg[-1]
+        end_w = self.traffic.waypoints[end_wid]
+        if end_wid in self._terminal_station_names or end_wid.startswith("WAIT_"):
+            end_yaw = end_w.yaw
+        else:
+            pw = self.traffic.waypoints[seg[-2]]
+            end_yaw = math.atan2(end_w.y - pw.y, end_w.x - pw.x)
+        final_pose = [round(end_w.x, 3), round(end_w.y, 3), round(end_yaw, 4)]
+
+        seg_total_len = self.traffic.route_distance(seg)
+        if seg_total_len <= 8.5:
+            return seg, [final_pose]
+
+        guide_poses: list[list[float]] = []
+        rx_now = float(m.telemetry.get("x", 0.0))
+        ry_now = float(m.telemetry.get("y", 0.0))
+        last_added_xy: tuple[float, float] = (rx_now, ry_now)
+        for i, wid in enumerate(seg[:-1]):
+            w = self.traffic.waypoints[wid]
+            # Never place a guide pose right on top of robot start or final destination!
+            if math.hypot(w.x - rx_now, w.y - ry_now) < 2.2:
+                continue
+            if math.hypot(w.x - end_w.x, w.y - end_w.y) < 2.4:
+                continue
+            nw = self.traffic.waypoints[seg[i + 1]]
+            yaw_out = math.atan2(nw.y - w.y, nw.x - w.x)
+            is_turn = False
+            if i > 0:
+                pw = self.traffic.waypoints[seg[i - 1]]
+                yaw_in = math.atan2(w.y - pw.y, w.x - pw.x)
+                d_ang = abs(math.atan2(math.sin(yaw_out - yaw_in), math.cos(yaw_out - yaw_in)))
+                is_turn = d_ang > 0.60  # > 34 deg corridor turn: keep robot on keep-right lane!
+            dist_since = math.hypot(w.x - last_added_xy[0], w.y - last_added_xy[1])
+            if (is_turn and dist_since >= 2.4) or dist_since >= 6.0:
+                guide_poses.append([round(w.x, 3), round(w.y, 3), round(yaw_out, 4)])
+                last_added_xy = (w.x, w.y)
+        guide_poses.append(final_pose)
+
+        return seg, guide_poses
+
+    def _tick_corridor_blockages_and_narrow_control(self) -> None:
+        """
+        Phase 7.8 P0/P1:
+          1. Advance 6-state Dynamic Blockage Lifecycle (auto-reopen cleared TEMPORARY_OBSTACLE /
+             PERSISTENT_BLOCKAGE via CLEARING -> CLEAR; NEVER auto-expire ROBOT_FAULT / OPERATOR_BLOCK).
+          2. Tier 2 Narrow Corridor ETA Rerouting (cooldown + hysteresis) when a robot waits at a
+             contested narrow-aisle mutex and a faster Wide Corridor bypass exists.
+        """
+        now_sim = self._now_sim()
+        reopened = self.corridors.tick_blockages(now_sim)
+        for u, v, bidir, prev_reason in reopened:
+            self._set_corridor_blocked(u, v, False, bidirectional=bidir)
+            self._log_event(
+                "INFO",
+                "AMR_REPLAN",
+                f"[CORRIDOR_REOPEN] Corridor {u}<->{v} verified CLEAR after TTL ({prev_reason}) -> reopened in Open-RMF",
+            )
+
+        # Tier 2 Narrow Corridor ETA Rerouting
+        if self.task_engine.coordination_mode == "agv_baseline":
+            return
+        for rid, m in self.missions.items():
+            if not m.active_task_id or not m.target_wp:
+                m.narrow_wait_since_sim_s = 0.0
+                continue
+            waiting_narrow = (
+                (m.hold_requested or m.negotiation_state == "WAITING_MUTEX")
+                and m.blocking_resource.startswith("large_narrow_")
+            )
+            if not waiting_narrow:
+                m.narrow_wait_since_sim_s = 0.0
+                continue
+            if m.narrow_wait_since_sim_s <= 0.0:
+                m.narrow_wait_since_sim_s = now_sim
+            wait_elapsed = now_sim - m.narrow_wait_since_sim_s
+            if wait_elapsed < 3.0:
+                continue
+            narrow_edges = set(self.traffic.narrow_edges)
+            task = self.task_engine.tasks.get(m.active_task_id)
+            prio = task.priority if task else 2
+            bat = float(m.telemetry.get("battery_pct", 100.0))
+            should_rr, alt_path, rr_info = self.corridors.evaluate_narrow_reroute(
+                robot_id=rid,
+                current_wp=m.current_wp,
+                dest_wp=m.target_wp,
+                contested_narrow_edges=narrow_edges,
+                estimated_wait_s=max(12.0, wait_elapsed + 10.0),
+                now_sim=now_sim,
+                battery_pct=bat,
+                task_priority=prio,
+            )
+            if should_rr and m.easy_handle is not None:
+                # Briefly penalize the contested narrow edge (12s TEMPORARY TTL) and trigger RMF replan ONLY for this robot!
+                for nu, nv in list(narrow_edges):
+                    edge_data = self.traffic.graph.get_edge_data(nu, nv) or {}
+                    if str(edge_data.get("mutex_group", "")) == m.blocking_resource:
+                        self._set_corridor_blocked(
+                            nu,
+                            nv,
+                            True,
+                            reason=f"NARROW_CONGESTION_BYPASS({rid})",
+                            bidirectional=True,
+                            blockage_state=BLOCK_TEMPORARY,
+                            owner_robot=rid,
+                            ttl_override_s=12.0,
+                        )
+                        break
+                m.cont_segment_key = ""
+                m.cont_segment_wps = []
+                m.cont_segment_end_wp = ""
+                m.nav_cmd_sent_key = ""
+                m.replan_count += 1
+                m.last_replan_reason = f"NARROW_ETA_REROUTE(gain={rr_info.get('gain_s', 0)}s)"
+                try:
+                    m.easy_handle.more().replan()
+                except Exception:
+                    pass
+                self._log_event(
+                    "INFO",
+                    "AMR_REPLAN",
+                    f"[NARROW_REROUTE] {rid} bypassed contested {m.blocking_resource} via Wide Corridor "
+                    f"(ETA_wait={rr_info.get('eta_wait_s')}s vs ETA_alt={rr_info.get('eta_alt_s')}s, gain={rr_info.get('gain_s')}s)",
+                    robot_id=rid,
+                    task_id=m.active_task_id,
+                )
 
     def _update_robot_diagnostics(self) -> None:
         """
@@ -3217,6 +3802,7 @@ class FleetAdapterNode(Node):
         with self._lock:
             # Single ResourceManager reconciliation per 4 Hz control tick (eliminates 3-5x redundant checks!)
             views = self._reconcile_resources()
+            self._tick_corridor_blockages_and_narrow_control()
             views = self._check_battery_and_charging(views)
             self._dispatch_pending_tasks_to_rmf()
             self._maybe_vacate_idle_robots(views)
@@ -3273,6 +3859,9 @@ class FleetAdapterNode(Node):
         )
         tot_replans = sum(m.replan_count for m in self.missions.values())
         tot_wait = round(sum(float(m.telemetry.get("waiting_time_s", 0.0)) for m in self.missions.values()), 2)
+        tot_nav_goals = sum(m.nav2_goals_sent for m in self.missions.values())
+        tot_nav_cancels = sum(m.nav2_goals_cancelled for m in self.missions.values())
+        tot_unnec_stops = sum(m.unnecessary_stops_count for m in self.missions.values())
         throughput_hr = round((float(tm_sum.get("completed_tasks", 0)) / elapsed_sim) * 3600.0, 1)
 
         snapshot = {
@@ -3283,6 +3872,8 @@ class FleetAdapterNode(Node):
             "sim_engine": self.sim_engine,
             "warehouse_layout": self.warehouse_layout_name,
             "coordination_mode": self.task_engine.coordination_mode,
+            "navigation_mode": self.navigation_mode,
+            "controller_type": self.controller_type,
             "fleet_stopped": self.fleet_stopped,
             "rmf_adapter_active": self.rmf_adapter_active,
             "rmf_metrics": {
@@ -3298,6 +3889,8 @@ class FleetAdapterNode(Node):
             },
             "amr_metrics": {
                 "coordination_mode": self.task_engine.coordination_mode,
+                "navigation_mode": self.navigation_mode,
+                "controller_type": self.controller_type,
                 "throughput_tasks_per_hr": throughput_hr,
                 "total_distance_m": tot_dist,
                 "loaded_distance_m": tot_loaded,
@@ -3307,7 +3900,11 @@ class FleetAdapterNode(Node):
                 "total_waiting_time_s": tot_wait,
                 "total_replans": tot_replans,
                 "blocked_aisle_count": len(self.traffic.blocked_edges),
+                "total_nav2_goals_sent": tot_nav_goals,
+                "total_nav2_goals_cancelled": tot_nav_cancels,
+                "total_unnecessary_stops": tot_unnec_stops,
             },
+            "corridor_network": self.corridors.snapshot(),
             "auto_tasks_enabled": self.task_engine.auto_enabled,
             "auto_interval_s": self.task_engine.auto_interval_s,
             "task_seed": self.task_engine.seed,
@@ -3606,29 +4203,66 @@ class FleetAdapterNode(Node):
                         self._log_event("INFO", "SYSTEM", f"Coordination mode set to {mode}")
                         resp.success, resp.message = True, f"Coordination mode={mode}"
 
+                elif cmd == "set_navigation_mode":
+                    nmode = str(payload.get("mode", "corridor_continuous")).strip().lower()
+                    if nmode not in ("corridor_continuous", "waypoint_legacy"):
+                        resp.success, resp.message = False, f"Invalid navigation mode: {nmode}"
+                    else:
+                        self.navigation_mode = nmode
+                        for om in self.missions.values():
+                            om.cont_segment_key = ""
+                            om.cont_segment_wps = []
+                            om.cont_segment_end_wp = ""
+                            om.nav_cmd_sent_key = ""
+                        self._log_event("INFO", "SYSTEM", f"Navigation mode set to {nmode}")
+                        resp.success, resp.message = True, f"Navigation mode={nmode}"
+
                 elif cmd == "set_lane_blocked":
                     u = str(payload.get("from_wp", "")).strip()
                     v = str(payload.get("to_wp", "")).strip()
                     blocked = bool(payload.get("blocked", True))
                     reason = str(payload.get("reason", "Operator blocked corridor" if blocked else ""))
                     bidir = bool(payload.get("bidirectional", True))
-                    if self._set_corridor_blocked(u, v, blocked, reason=reason, bidirectional=bidir):
+                    bstate = str(payload.get("state", BLOCK_OPERATOR)).strip().upper()
+                    ttl_ov = float(payload["ttl_s"]) if "ttl_s" in payload and payload["ttl_s"] is not None else None
+                    if self._set_corridor_blocked(
+                        u,
+                        v,
+                        blocked,
+                        reason=reason,
+                        bidirectional=bidir,
+                        blockage_state=bstate,
+                        ttl_override_s=ttl_ov,
+                    ):
                         if blocked:
                             self._trigger_replan_affected(reason=f"BLOCKED_AISLE({u}<->{v})", blocked_edge=(u, v))
                         self._log_event(
                             "WARN" if blocked else "INFO",
                             "AMR_REPLAN",
-                            f"Corridor {u}<->{v} {'BLOCKED' if blocked else 'UNBLOCKED'} ({reason or 'cleared'})",
+                            f"Corridor {u}<->{v} {'BLOCKED (' + bstate + ')' if blocked else 'UNBLOCKED'} ({reason or 'cleared'})",
                         )
-                        resp.success, resp.message = True, f"Corridor {u}<->{v} blocked={blocked}"
+                        resp.success, resp.message = True, f"Corridor {u}<->{v} blocked={blocked} ({bstate})"
                     else:
                         resp.success, resp.message = False, f"Invalid corridor lane {u}->{v}"
 
                 elif cmd == "clear_blocked_lanes":
                     for (u, v) in list(self.traffic.blocked_edges.keys()):
                         self._set_corridor_blocked(u, v, False, bidirectional=True)
+                    self.corridors.blockages.clear()
                     self._fault_blocked_edges.clear()
                     resp.success, resp.message = True, "Cleared all blocked corridor lanes"
+
+                elif cmd == "clear_operator_assist":
+                    if target in self.missions:
+                        m = self.missions[target]
+                        m.operator_assist_required = False
+                        m.operator_assist_reason = ""
+                        m.telemetry["operator_assist_required"] = False
+                        m.telemetry["operator_assist_reason"] = ""
+                        self.corridors.reset_recovery_retries(target)
+                        resp.success, resp.message = True, f"Cleared operator assist flag for {target}"
+                    else:
+                        resp.success, resp.message = False, f"Unknown robot {target}"
 
                 elif cmd == "inject_fault":
                     if target not in self.missions:

@@ -27,7 +27,7 @@ from typing import Any
 
 from amr_interfaces.msg import RobotTelemetry
 from geometry_msgs.msg import PoseStamped, Twist
-from nav2_msgs.action import NavigateToPose
+from nav2_msgs.action import NavigateThroughPoses, NavigateToPose
 from nav_msgs.msg import Odometry
 import numpy as np
 import rclpy
@@ -68,12 +68,14 @@ class RobotAgentNode(Node):
         self.declare_parameter("discharge_multiplier", 1.0)
         self.declare_parameter("charge_rate_multiplier", 1.0)
         self.declare_parameter("cmd_timeout_s", 0.5)
-        # laser_link is at x=+0.10m, front bumper at x=+0.21m -> 0.36m = 0.25m ahead of bumper
-        self.declare_parameter("front_stop_dist_m", 0.36)
-        self.declare_parameter("front_slow_dist_m", 0.55)
-        self.declare_parameter("front_cone_deg", 40.0)
-        self.declare_parameter("rear_stop_dist_m", 0.32)
-        self.declare_parameter("rear_slow_dist_m", 0.48)
+        # laser_link is centered at x=0.0m, front bumper at x=+0.21m -> 0.46m = 0.25m ahead of bumper
+        # +-35 deg front cone covers bumper + diagonal turning corners without falsely slowing for
+        # opposing AMRs passing cleanly in the adjacent dual lane (1.20m center-to-center).
+        self.declare_parameter("front_stop_dist_m", 0.46)
+        self.declare_parameter("front_slow_dist_m", 0.72)
+        self.declare_parameter("front_cone_deg", 35.0)
+        self.declare_parameter("rear_stop_dist_m", 0.42)
+        self.declare_parameter("rear_slow_dist_m", 0.62)
         self.declare_parameter("rear_cone_deg", 45.0)
         self.declare_parameter("rotate_caution_dist_m", 0.28)
         self.declare_parameter("scan_timeout_s", 2.0)
@@ -153,10 +155,16 @@ class RobotAgentNode(Node):
         self._front_mask: Any = None
         self._rear_mask: Any = None
 
-        # Goal tracking
+        # Goal tracking & Phase 7.8 continuous-navigation metrics
         self.active_goal_xy: tuple[float, float, float] | None = None
         self.nav2_goal_handle: Any = None
         self.nav2_goal_seq: int = 0
+        self.nav2_goals_sent: int = 0
+        self.nav2_goals_cancelled: int = 0
+        self.unnecessary_stops_count: int = 0
+        self._was_cruising: bool = False
+        self._cruise_stop_s: float = 0.0
+        self._last_stats_pub_s: float = -1e9
         self.use_nav2: bool = (self.sim_engine == "gazebo")
 
         # TF listener
@@ -179,8 +187,11 @@ class RobotAgentNode(Node):
         self.create_subscription(String, "/fleet/heartbeat", self._on_heartbeat, 10)
         self.create_subscription(String, "/fleet/safety_stop", self._on_fleet_safety_stop, 10)
 
-        # Nav2 Action Client
+        # Nav2 Action Clients (single-pose + continuous NavigateThroughPoses)
         self.nav2_client = ActionClient(self, NavigateToPose, f"/{self.robot_id}/navigate_to_pose")
+        self.nav2_through_client = ActionClient(
+            self, NavigateThroughPoses, f"/{self.robot_id}/navigate_through_poses"
+        )
 
         # Timers (driven by ROS clock -> consistent with /clock in Gazebo mode)
         self._last_tick_s = self._now_s()
@@ -277,6 +288,7 @@ class RobotAgentNode(Node):
         if self.nav2_goal_handle is not None:
             try:
                 self.nav2_goal_handle.cancel_goal_async()
+                self.nav2_goals_cancelled += 1
             except Exception:
                 pass
             self.nav2_goal_handle = None
@@ -328,6 +340,39 @@ class RobotAgentNode(Node):
             self.active_goal_xy = (gx, gy, gyaw)
             if self.use_nav2:
                 self._send_nav2_goal(gx, gy, gyaw)
+
+        elif action == "navigate_through":
+            raw_poses = cmd.get("poses", [])
+            if not raw_poses:
+                return
+            poses_xyyaw = [(float(p[0]), float(p[1]), float(p[2]) if len(p) > 2 else 0.0) for p in raw_poses]
+            self.current_task_id = str(cmd.get("task_id", self.current_task_id))
+            self.destination_station = str(cmd.get("destination", ""))
+            self.current_waypoint = str(cmd.get("waypoint", ""))
+            self.route_waypoints = list(cmd.get("route", []))
+            self.task_progress = float(cmd.get("progress", self.task_progress))
+            self.is_charging = False
+            self.state = "NAVIGATING"
+            self.nav_state = "ACTIVE"
+            self.active_goal_xy = poses_xyyaw[-1]
+            if self.use_nav2:
+                if len(poses_xyyaw) == 1:
+                    self._send_nav2_goal(*poses_xyyaw[0])
+                else:
+                    self._send_nav2_through_goal(poses_xyyaw)
+
+        elif action == "update_route_meta":
+            # Lightweight metadata update while a continuous NavigateThroughPoses goal is ALREADY flying
+            # — NEVER cancels or interrupts the active Nav2 controller!
+            self.current_task_id = str(cmd.get("task_id", self.current_task_id))
+            if "destination" in cmd:
+                self.destination_station = str(cmd.get("destination", self.destination_station))
+            if "waypoint" in cmd:
+                self.current_waypoint = str(cmd.get("waypoint", self.current_waypoint))
+            if "route" in cmd:
+                self.route_waypoints = list(cmd.get("route", []))
+            if "progress" in cmd:
+                self.task_progress = float(cmd.get("progress", self.task_progress))
 
         elif action == "hold_traffic":
             self.state = "WAITING_TRAFFIC"
@@ -384,6 +429,7 @@ class RobotAgentNode(Node):
         # Cancel any currently active Nav2 goal before dispatching a new one
         self._cancel_nav2_goal()
         self.nav2_goal_seq += 1
+        self.nav2_goals_sent += 1
         seq = self.nav2_goal_seq
         goal = NavigateToPose.Goal()
         goal.pose = PoseStamped()
@@ -398,6 +444,32 @@ class RobotAgentNode(Node):
         goal.pose.pose.orientation.w = qw
 
         send_future = self.nav2_client.send_goal_async(goal)
+        send_future.add_done_callback(lambda f, s=seq: self._on_nav2_goal_response(f, s))
+
+    def _send_nav2_through_goal(self, poses_xyyaw: list[tuple[float, float, float]]) -> None:
+        if not self.nav2_through_client.wait_for_server(timeout_sec=0.5):
+            # Fallback to final single pose if NavigateThroughPoses server is unavailable
+            self._send_nav2_goal(*poses_xyyaw[-1])
+            return
+        self._cancel_nav2_goal()
+        self.nav2_goal_seq += 1
+        self.nav2_goals_sent += 1
+        seq = self.nav2_goal_seq
+        goal = NavigateThroughPoses.Goal()
+        now_msg = self.get_clock().now().to_msg()
+        for px, py, pyaw in poses_xyyaw:
+            ps = PoseStamped()
+            ps.header.frame_id = "map"
+            ps.header.stamp = now_msg
+            ps.pose.position.x = px
+            ps.pose.position.y = py
+            qx, qy, qz, qw = yaw_to_quat(pyaw)
+            ps.pose.orientation.x = qx
+            ps.pose.orientation.y = qy
+            ps.pose.orientation.z = qz
+            ps.pose.orientation.w = qw
+            goal.poses.append(ps)
+        send_future = self.nav2_through_client.send_goal_async(goal)
         send_future.add_done_callback(lambda f, s=seq: self._on_nav2_goal_response(f, s))
 
     def _on_nav2_goal_response(self, future: Any, seq: int) -> None:
@@ -524,9 +596,33 @@ class RobotAgentNode(Node):
         elif self.state != "NAVIGATING" or self.min_front_range > 1.05 or abs(self.linear_vel) > 0.12:
             self.front_blocked_s = 0.0
 
+        # Honest physical measurement of unnecessary mid-corridor stops (Phase 7.8 benchmark metric):
+        # Counts whenever a cruising robot (>0.16 m/s) decelerates to a halt (<0.02 m/s for >=0.4s)
+        # while still >1.2m from its goal AND NOT blocked by any LiDAR obstacle (min_front > 0.90m).
+        if self.state == "NAVIGATING" and self.active_goal_xy is not None:
+            dist_goal = math.hypot(self.active_goal_xy[0] - self.x, self.active_goal_xy[1] - self.y)
+            if abs(self.linear_vel) > 0.16:
+                self._was_cruising = True
+                self._cruise_stop_s = 0.0
+            elif self._was_cruising and dist_goal > 1.2 and self.min_front_range > 0.90 and abs(self.linear_vel) < 0.02:
+                self._cruise_stop_s += dt
+                if self._cruise_stop_s >= 0.40:
+                    self.unnecessary_stops_count += 1
+                    self._was_cruising = False
+                    self._cruise_stop_s = 0.0
+        else:
+            self._was_cruising = False
+            self._cruise_stop_s = 0.0
+
         is_blocked_now = self.front_blocked_s >= 1.5
-        if (is_blocked_now and (now_s - self._last_obs_pub_s) >= 0.5) or (self._obs_was_blocked and not is_blocked_now):
+        periodic_stats_due = (now_s - self._last_stats_pub_s) >= 1.0
+        if (
+            (is_blocked_now and (now_s - self._last_obs_pub_s) >= 0.5)
+            or (self._obs_was_blocked and not is_blocked_now)
+            or periodic_stats_due
+        ):
             self._last_obs_pub_s = now_s
+            self._last_stats_pub_s = now_s
             self._obs_was_blocked = is_blocked_now
             omsg = String()
             omsg.data = json.dumps({
@@ -534,6 +630,10 @@ class RobotAgentNode(Node):
                 "blocked": is_blocked_now,
                 "front_blocked_s": round(self.front_blocked_s, 2),
                 "min_front_range_m": round(self.min_front_range, 3),
+                "min_rear_range_m": round(self.min_rear_range, 3),
+                "nav2_goals_sent": self.nav2_goals_sent,
+                "nav2_goals_cancelled": self.nav2_goals_cancelled,
+                "unnecessary_stops_count": self.unnecessary_stops_count,
                 "x": round(self.x, 3),
                 "y": round(self.y, 3),
                 "yaw": round(self.yaw, 3),

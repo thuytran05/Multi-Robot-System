@@ -1,11 +1,13 @@
 # ==============================================================================
-# Single Source of Truth: Large Scalable Sorting Warehouse Layout (36.0m x 24.0m)
-# Engineered for 10-20 Differential Drive AMRs (footprint 0.42m x 0.36m, Rc=0.28m)
-#   - 6 Inbound docks (West), 8 Sorting docks (East), 8 Chargers (North), 12 Waiting bays (South)
-#   - 20 dedicated off-highway parking/charging bays -> ZERO highway spawns for 20 robots
-#   - Clockwise one-way perimeter highways (2.6m) + 2 Eastbound Express Cross Avenues (2.6m)
-#   - 1 Narrow Mutex Aisle (1.40m clear width) + 2 Wide Bidirectional Aisles (2.60m clear width)
-#   - Target floor density: ~33.4 m^2/robot at 20 robots; graph node occupancy ~24%
+# Single Source of Truth: Hybrid Corridor-Based Sorting Warehouse (36.0m x 24.0m)
+# Phase 7.8 — Dual-Lane Keep-Right Wide Corridors + Exclusive Narrow Corridor:
+#   - Robot chassis: 0.42m x 0.36m (Rc=0.28m); W_two_way_min = 2.00m
+#   - Wide Corridors (2.60m >= 2.00m): Dual offset keep-right lanes (+-0.60m = 1.20m separation,
+#     0.84m physical body gap, 0.52m rack clearance) -> simultaneous two-way passing, ZERO mutex!
+#   - Narrow Corridor (1.40m < 2.00m): Single centerline x=10.5 with native RMF mutexes
+#     (large_narrow_s/m/n) + un-mutexed exterior holding areas + 3-tier control!
+#   - Intersections: Non-exclusive 4-corner keep-right boxes -> non-conflicting flows never stop!
+#   - Terminal Stations (6 Inbound, 8 Sorting, 8 Chargers, 12 Waiting): Exclusive OBB + RMF mutex!
 # ==============================================================================
 warehouse:
   name: automated_sorting_warehouse_large
@@ -51,6 +53,139 @@ dynamic_obstacles:
     speed_mps: 0.45
     radius: 0.25
     height: 1.70
+
+# Explicit Geometric Corridor Network (Phase 7.8 P0)
+corridors:
+  - corridor_id: PERIMETER_WEST
+    corridor_type: WIDE_CORRIDOR
+    centerline: [[3.2, 2.7], [3.2, 21.3]]
+    polygon: [[2.2, 2.0], [5.0, 2.0], [5.0, 22.0], [2.2, 22.0]]
+    clear_width_m: 2.60
+    permitted_directions: [NORTH]
+    speed_limit_mps: 0.55
+    holding_areas: [I_SW, I_W_X1_EB, I_W_X2_EB, I_NW]
+    entry_exit_boundaries: [I_SW, I_NW]
+    reservation_policy: DUAL_LANE_AUTONOMOUS
+  - corridor_id: PERIMETER_NORTH
+    corridor_type: WIDE_CORRIDOR
+    centerline: [[3.2, 21.3], [32.8, 21.3]]
+    polygon: [[2.2, 19.9], [33.8, 19.9], [33.8, 22.2], [2.2, 22.2]]
+    clear_width_m: 2.40
+    permitted_directions: [EAST]
+    speed_limit_mps: 0.55
+    holding_areas: [I_NW, I_N_NAR, I_N_W1_S, I_N_W2_S, I_NE]
+    entry_exit_boundaries: [I_NW, I_NE]
+    reservation_policy: DUAL_LANE_AUTONOMOUS
+  - corridor_id: PERIMETER_EAST
+    corridor_type: WIDE_CORRIDOR
+    centerline: [[32.8, 21.3], [32.8, 2.7]]
+    polygon: [[31.0, 2.0], [33.8, 2.0], [33.8, 22.0], [31.0, 22.0]]
+    clear_width_m: 2.60
+    permitted_directions: [SOUTH]
+    speed_limit_mps: 0.55
+    holding_areas: [I_NE, I_E_X2_EB, I_E_X1_WB, I_SE]
+    entry_exit_boundaries: [I_NE, I_SE]
+    reservation_policy: DUAL_LANE_AUTONOMOUS
+  - corridor_id: PERIMETER_SOUTH
+    corridor_type: WIDE_CORRIDOR
+    centerline: [[32.8, 2.7], [3.2, 2.7]]
+    polygon: [[2.2, 1.9], [33.8, 1.9], [33.8, 4.1], [2.2, 4.1]]
+    clear_width_m: 2.40
+    permitted_directions: [WEST]
+    speed_limit_mps: 0.55
+    holding_areas: [I_SE, I_S_W2_N, I_S_W1_N, I_S_NAR, I_SW]
+    entry_exit_boundaries: [I_SE, I_SW]
+    reservation_policy: DUAL_LANE_AUTONOMOUS
+  - corridor_id: WIDE_AISLE_1
+    corridor_type: WIDE_CORRIDOR
+    centerline: [[18.0, 2.7], [18.0, 21.3]]
+    polygon: [[16.7, 2.7], [19.3, 2.7], [19.3, 21.3], [16.7, 21.3]]
+    clear_width_m: 2.60
+    permitted_directions: [NORTH, SOUTH]
+    speed_limit_mps: 0.55
+    holding_areas: [I_S_W1_N, I_S_W1_S, I_N_W1_S, I_N_W1_N]
+    entry_exit_boundaries: [I_S_W1_N, I_S_W1_S, I_N_W1_S, I_N_W1_N]
+    reservation_policy: DUAL_LANE_AUTONOMOUS
+    edges:
+      - [I_S_W1_N, I_X1_W1_SE]
+      - [I_X1_W1_NE, I_X2_W1_SE]
+      - [I_X2_W1_NE, I_N_W1_N]
+      - [I_N_W1_S, I_X2_W1_NW]
+      - [I_X2_W1_SW, I_X1_W1_NW]
+      - [I_X1_W1_SW, I_S_W1_S]
+  - corridor_id: WIDE_AISLE_2
+    corridor_type: WIDE_CORRIDOR
+    centerline: [[25.5, 2.7], [25.5, 21.3]]
+    polygon: [[24.2, 2.7], [26.8, 2.7], [26.8, 21.3], [24.2, 21.3]]
+    clear_width_m: 2.60
+    permitted_directions: [NORTH, SOUTH]
+    speed_limit_mps: 0.55
+    holding_areas: [I_S_W2_N, I_S_W2_S, I_N_W2_S, I_N_W2_N]
+    entry_exit_boundaries: [I_S_W2_N, I_S_W2_S, I_N_W2_S, I_N_W2_N]
+    reservation_policy: DUAL_LANE_AUTONOMOUS
+    edges:
+      - [I_S_W2_N, I_X1_W2_SE]
+      - [I_X1_W2_NE, I_X2_W2_SE]
+      - [I_X2_W2_NE, I_N_W2_N]
+      - [I_N_W2_S, I_X2_W2_NW]
+      - [I_X2_W2_SW, I_X1_W2_NW]
+      - [I_X1_W2_SW, I_S_W2_S]
+  - corridor_id: CROSS_AVENUE_1
+    corridor_type: WIDE_CORRIDOR
+    centerline: [[3.2, 9.0], [32.8, 9.0]]
+    polygon: [[3.2, 7.7], [32.8, 7.7], [32.8, 10.3], [3.2, 10.3]]
+    clear_width_m: 2.60
+    permitted_directions: [EAST, WEST]
+    speed_limit_mps: 0.55
+    holding_areas: [I_W_X1_EB, I_W_X1_WB, I_E_X1_WB, I_E_C]
+    entry_exit_boundaries: [I_W_X1_EB, I_W_X1_WB, I_E_X1_WB, I_E_C]
+    reservation_policy: DUAL_LANE_AUTONOMOUS
+    edges:
+      - [I_W_X1_EB, I_X1_NAR_EB]
+      - [I_X1_NAR_EB, I_X1_W1_SW]
+      - [I_X1_W1_SE, I_X1_W2_SW]
+      - [I_X1_W2_SE, I_E_C]
+      - [I_E_X1_WB, I_X1_W2_NE]
+      - [I_X1_W2_NW, I_X1_W1_NE]
+      - [I_X1_W1_NW, I_X1_NAR_WB]
+      - [I_X1_NAR_WB, I_W_X1_WB]
+  - corridor_id: CROSS_AVENUE_2
+    corridor_type: WIDE_CORRIDOR
+    centerline: [[3.2, 15.0], [32.8, 15.0]]
+    polygon: [[3.2, 13.7], [32.8, 13.7], [32.8, 16.3], [3.2, 16.3]]
+    clear_width_m: 2.60
+    permitted_directions: [EAST, WEST]
+    speed_limit_mps: 0.55
+    holding_areas: [I_W_X2_EB, I_W_X2_WB, I_E_F, I_E_X2_EB]
+    entry_exit_boundaries: [I_W_X2_EB, I_W_X2_WB, I_E_F, I_E_X2_EB]
+    reservation_policy: DUAL_LANE_AUTONOMOUS
+    edges:
+      - [I_W_X2_EB, I_X2_NAR_EB]
+      - [I_X2_NAR_EB, I_X2_W1_SW]
+      - [I_X2_W1_SE, I_X2_W2_SW]
+      - [I_X2_W2_SE, I_E_X2_EB]
+      - [I_E_F, I_X2_W2_NE]
+      - [I_X2_W2_NW, I_X2_W1_NE]
+      - [I_X2_W1_NW, I_X2_NAR_WB]
+      - [I_X2_NAR_WB, I_W_X2_WB]
+  - corridor_id: NARROW_AISLE_1
+    corridor_type: NARROW_CORRIDOR
+    centerline: [[10.5, 2.7], [10.5, 21.3]]
+    polygon: [[9.8, 4.3], [11.2, 4.3], [11.2, 19.7], [9.8, 19.7]]
+    clear_width_m: 1.40
+    permitted_directions: [NORTH, SOUTH]
+    speed_limit_mps: 0.40
+    holding_areas: [I_S_NAR, I_X1_NAR_EB, I_X1_NAR_WB, I_X2_NAR_EB, I_X2_NAR_WB, I_N_NAR]
+    entry_exit_boundaries: [I_S_NAR, I_N_NAR]
+    reservation_policy: DIRECTIONAL_MUTEX
+    mutex_groups: [large_narrow_aisle]
+    edges:
+      - [I_S_NAR, I_X1_NAR_EB]
+      - [I_X1_NAR_EB, I_S_NAR]
+      - [I_X1_NAR_WB, I_X2_NAR_EB]
+      - [I_X2_NAR_EB, I_X1_NAR_WB]
+      - [I_X2_NAR_WB, I_N_NAR]
+      - [I_N_NAR, I_X2_NAR_WB]
 
 # 34 Functional Stations (6 Inbound, 8 Sorting, 8 Chargers, 12 Waiting Bays)
 stations:
@@ -98,154 +233,222 @@ stations:
 
 waypoints:
   # West Highway (x=3.2, Northbound)
-  - { id: I_SW,     x: 3.2, y: 2.7,  is_intersection: true }
-  - { id: I_W_1,    x: 3.2, y: 4.5,  is_intersection: false }
-  - { id: I_W_2,    x: 3.2, y: 7.5,  is_intersection: false }
-  - { id: I_W_X1,   x: 3.2, y: 9.0,  is_intersection: true }
-  - { id: I_W_3,    x: 3.2, y: 10.5, is_intersection: false }
-  - { id: I_W_4,    x: 3.2, y: 13.5, is_intersection: false }
-  - { id: I_W_X2,   x: 3.2, y: 15.0, is_intersection: true }
-  - { id: I_W_5,    x: 3.2, y: 16.5, is_intersection: false }
-  - { id: I_W_6,    x: 3.2, y: 19.5, is_intersection: false }
-  - { id: I_NW,     x: 3.2, y: 21.3, is_intersection: true }
+  - { id: I_SW,       x: 3.2, y: 2.7,  is_intersection: true }
+  - { id: I_W_1,      x: 3.2, y: 4.5,  is_intersection: false }
+  - { id: I_W_2,      x: 3.2, y: 7.5,  is_intersection: false }
+  - { id: I_W_X1_EB,  x: 3.2, y: 8.4,  is_intersection: true }
+  - { id: I_W_X1_WB,  x: 3.2, y: 9.6,  is_intersection: true }
+  - { id: I_W_3,      x: 3.2, y: 10.5, is_intersection: false }
+  - { id: I_W_4,      x: 3.2, y: 13.5, is_intersection: false }
+  - { id: I_W_X2_EB,  x: 3.2, y: 14.4, is_intersection: true }
+  - { id: I_W_X2_WB,  x: 3.2, y: 15.6, is_intersection: true }
+  - { id: I_W_5,      x: 3.2, y: 16.5, is_intersection: false }
+  - { id: I_W_6,      x: 3.2, y: 19.5, is_intersection: false }
+  - { id: I_NW,       x: 3.2, y: 21.3, is_intersection: true }
 
   # North Highway (y=21.3, Eastbound)
-  - { id: I_N_C1,   x: 5.5,  y: 21.3, is_intersection: false }
-  - { id: I_N_C2,   x: 8.5,  y: 21.3, is_intersection: false }
-  - { id: I_N_NAR,  x: 10.5, y: 21.3, is_intersection: true }
-  - { id: I_N_C3,   x: 12.5, y: 21.3, is_intersection: false }
-  - { id: I_N_C4,   x: 16.0, y: 21.3, is_intersection: false }
-  - { id: I_N_W1,   x: 18.0, y: 21.3, is_intersection: true }
-  - { id: I_N_C5,   x: 20.0, y: 21.3, is_intersection: false }
-  - { id: I_N_C6,   x: 23.5, y: 21.3, is_intersection: false }
-  - { id: I_N_W2,   x: 25.5, y: 21.3, is_intersection: true }
-  - { id: I_N_C7,   x: 27.5, y: 21.3, is_intersection: false }
-  - { id: I_N_C8,   x: 30.5, y: 21.3, is_intersection: false }
-  - { id: I_NE,     x: 32.8, y: 21.3, is_intersection: true }
+  - { id: I_N_C1,     x: 5.5,  y: 21.3, is_intersection: false }
+  - { id: I_N_C2,     x: 8.5,  y: 21.3, is_intersection: false }
+  - { id: I_N_NAR,    x: 10.5, y: 21.3, is_intersection: true }
+  - { id: I_N_C3,     x: 12.5, y: 21.3, is_intersection: false }
+  - { id: I_N_C4,     x: 16.0, y: 21.3, is_intersection: false }
+  - { id: I_N_W1_S,   x: 17.4, y: 21.3, is_intersection: true }
+  - { id: I_N_W1_N,   x: 18.6, y: 21.3, is_intersection: true }
+  - { id: I_N_C5,     x: 20.0, y: 21.3, is_intersection: false }
+  - { id: I_N_C6,     x: 23.5, y: 21.3, is_intersection: false }
+  - { id: I_N_W2_S,   x: 24.9, y: 21.3, is_intersection: true }
+  - { id: I_N_W2_N,   x: 26.1, y: 21.3, is_intersection: true }
+  - { id: I_N_C7,     x: 27.5, y: 21.3, is_intersection: false }
+  - { id: I_N_C8,     x: 30.5, y: 21.3, is_intersection: false }
+  - { id: I_NE,       x: 32.8, y: 21.3, is_intersection: true }
 
   # East Highway (x=32.8, Southbound)
-  - { id: I_E_H,    x: 32.8, y: 20.4, is_intersection: false }
-  - { id: I_E_G,    x: 32.8, y: 18.0, is_intersection: false }
-  - { id: I_E_F,    x: 32.8, y: 15.6, is_intersection: false }
-  - { id: I_E_X2,   x: 32.8, y: 15.0, is_intersection: true }
-  - { id: I_E_E,    x: 32.8, y: 13.2, is_intersection: false }
-  - { id: I_E_D,    x: 32.8, y: 10.8, is_intersection: false }
-  - { id: I_E_X1,   x: 32.8, y: 9.0,  is_intersection: true }
-  - { id: I_E_C,    x: 32.8, y: 8.4,  is_intersection: false }
-  - { id: I_E_B,    x: 32.8, y: 6.0,  is_intersection: false }
-  - { id: I_E_A,    x: 32.8, y: 3.6,  is_intersection: false }
-  - { id: I_SE,     x: 32.8, y: 2.7,  is_intersection: true }
+  - { id: I_E_H,      x: 32.8, y: 20.4, is_intersection: false }
+  - { id: I_E_G,      x: 32.8, y: 18.0, is_intersection: false }
+  - { id: I_E_F,      x: 32.8, y: 15.6, is_intersection: true }
+  - { id: I_E_X2_EB,  x: 32.8, y: 14.4, is_intersection: true }
+  - { id: I_E_E,      x: 32.8, y: 13.2, is_intersection: false }
+  - { id: I_E_D,      x: 32.8, y: 10.8, is_intersection: false }
+  - { id: I_E_X1_WB,  x: 32.8, y: 9.6,  is_intersection: true }
+  - { id: I_E_C,      x: 32.8, y: 8.4,  is_intersection: true }
+  - { id: I_E_B,      x: 32.8, y: 6.0,  is_intersection: false }
+  - { id: I_E_A,      x: 32.8, y: 3.6,  is_intersection: false }
+  - { id: I_SE,       x: 32.8, y: 2.7,  is_intersection: true }
 
   # South Highway (y=2.7, Westbound)
-  - { id: I_S_W12,  x: 31.4, y: 2.7, is_intersection: false }
-  - { id: I_S_W11,  x: 29.4, y: 2.7, is_intersection: false }
-  - { id: I_S_W10,  x: 27.2, y: 2.7, is_intersection: false }
-  - { id: I_S_W2A,  x: 25.5, y: 2.7, is_intersection: true }
-  - { id: I_S_W9,   x: 23.8, y: 2.7, is_intersection: false }
-  - { id: I_S_W8,   x: 21.8, y: 2.7, is_intersection: false }
-  - { id: I_S_W7,   x: 19.6, y: 2.7, is_intersection: false }
-  - { id: I_S_W1A,  x: 18.0, y: 2.7, is_intersection: true }
-  - { id: I_S_W6,   x: 16.4, y: 2.7, is_intersection: false }
-  - { id: I_S_W5,   x: 14.4, y: 2.7, is_intersection: false }
-  - { id: I_S_W4,   x: 12.2, y: 2.7, is_intersection: false }
-  - { id: I_S_NAR,  x: 10.5, y: 2.7, is_intersection: true }
-  - { id: I_S_W3,   x: 9.2,  y: 2.7, is_intersection: false }
-  - { id: I_S_W2,   x: 7.2,  y: 2.7, is_intersection: false }
-  - { id: I_S_W1,   x: 5.0,  y: 2.7, is_intersection: false }
+  - { id: I_S_W12,    x: 31.4, y: 2.7, is_intersection: false }
+  - { id: I_S_W11,    x: 29.4, y: 2.7, is_intersection: false }
+  - { id: I_S_W10,    x: 27.2, y: 2.7, is_intersection: false }
+  - { id: I_S_W2_N,   x: 26.1, y: 2.7, is_intersection: true }
+  - { id: I_S_W2_S,   x: 24.9, y: 2.7, is_intersection: true }
+  - { id: I_S_W9,     x: 23.8, y: 2.7, is_intersection: false }
+  - { id: I_S_W8,     x: 21.8, y: 2.7, is_intersection: false }
+  - { id: I_S_W7,     x: 19.6, y: 2.7, is_intersection: false }
+  - { id: I_S_W1_N,   x: 18.6, y: 2.7, is_intersection: true }
+  - { id: I_S_W1_S,   x: 17.4, y: 2.7, is_intersection: true }
+  - { id: I_S_W6,     x: 16.4, y: 2.7, is_intersection: false }
+  - { id: I_S_W5,     x: 14.4, y: 2.7, is_intersection: false }
+  - { id: I_S_W4,     x: 12.2, y: 2.7, is_intersection: false }
+  - { id: I_S_NAR,    x: 10.5, y: 2.7, is_intersection: true }
+  - { id: I_S_W3,     x: 9.2,  y: 2.7, is_intersection: false }
+  - { id: I_S_W2,     x: 7.2,  y: 2.7, is_intersection: false }
+  - { id: I_S_W1,     x: 5.0,  y: 2.7, is_intersection: false }
 
-  # Interior Cross-Avenue Intersections
-  - { id: I_X1_NAR, x: 10.5, y: 9.0,  is_intersection: true, is_narrow_aisle: true }
-  - { id: I_X1_W1,  x: 18.0, y: 9.0,  is_intersection: true }
-  - { id: I_X1_W2,  x: 25.5, y: 9.0,  is_intersection: true }
-  - { id: I_X2_NAR, x: 10.5, y: 15.0, is_intersection: true, is_narrow_aisle: true }
-  - { id: I_X2_W1,  x: 18.0, y: 15.0, is_intersection: true }
-  - { id: I_X2_W2,  x: 25.5, y: 15.0, is_intersection: true }
+  # Narrow Aisle Exterior Holding Junctions (in open 2.6m Cross Avenues, OUTSIDE 1.4m rack slots!)
+  - { id: I_X1_NAR_EB, x: 10.5, y: 8.4,  is_intersection: true, is_narrow_aisle: false }
+  - { id: I_X1_NAR_WB, x: 10.5, y: 9.6,  is_intersection: true, is_narrow_aisle: false }
+  - { id: I_X2_NAR_EB, x: 10.5, y: 14.4, is_intersection: true, is_narrow_aisle: false }
+  - { id: I_X2_NAR_WB, x: 10.5, y: 15.6, is_intersection: true, is_narrow_aisle: false }
+
+  # Dual-Lane Keep-Right 4-Corner Boxes (Wide Aisle 1 x Cross Ave 1 & 2: x={17.4, 18.6})
+  - { id: I_X1_W1_SW,  x: 17.4, y: 8.4,  is_intersection: true }
+  - { id: I_X1_W1_SE,  x: 18.6, y: 8.4,  is_intersection: true }
+  - { id: I_X1_W1_NE,  x: 18.6, y: 9.6,  is_intersection: true }
+  - { id: I_X1_W1_NW,  x: 17.4, y: 9.6,  is_intersection: true }
+  - { id: I_X2_W1_SW,  x: 17.4, y: 14.4, is_intersection: true }
+  - { id: I_X2_W1_SE,  x: 18.6, y: 14.4, is_intersection: true }
+  - { id: I_X2_W1_NE,  x: 18.6, y: 15.6, is_intersection: true }
+  - { id: I_X2_W1_NW,  x: 17.4, y: 15.6, is_intersection: true }
+
+  # Dual-Lane Keep-Right 4-Corner Boxes (Wide Aisle 2 x Cross Ave 1 & 2: x={24.9, 26.1})
+  - { id: I_X1_W2_SW,  x: 24.9, y: 8.4,  is_intersection: true }
+  - { id: I_X1_W2_SE,  x: 26.1, y: 8.4,  is_intersection: true }
+  - { id: I_X1_W2_NE,  x: 26.1, y: 9.6,  is_intersection: true }
+  - { id: I_X1_W2_NW,  x: 24.9, y: 9.6,  is_intersection: true }
+  - { id: I_X2_W2_SW,  x: 24.9, y: 14.4, is_intersection: true }
+  - { id: I_X2_W2_SE,  x: 26.1, y: 14.4, is_intersection: true }
+  - { id: I_X2_W2_NE,  x: 26.1, y: 15.6, is_intersection: true }
+  - { id: I_X2_W2_NW,  x: 24.9, y: 15.6, is_intersection: true }
 
 lanes:
   # West Highway: ONE-WAY NORTHBOUND
-  - { from: I_SW,   to: I_W_1,  bidirectional: false, width: 2.6 }
-  - { from: I_W_1,  to: I_W_2,  bidirectional: false, width: 2.6 }
-  - { from: I_W_2,  to: I_W_X1, bidirectional: false, width: 2.6 }
-  - { from: I_W_X1, to: I_W_3,  bidirectional: false, width: 2.6 }
-  - { from: I_W_3,  to: I_W_4,  bidirectional: false, width: 2.6 }
-  - { from: I_W_4,  to: I_W_X2, bidirectional: false, width: 2.6 }
-  - { from: I_W_X2, to: I_W_5,  bidirectional: false, width: 2.6 }
-  - { from: I_W_5,  to: I_W_6,  bidirectional: false, width: 2.6 }
-  - { from: I_W_6,  to: I_NW,   bidirectional: false, width: 2.6 }
+  - { from: I_SW,      to: I_W_1,     bidirectional: false, width: 2.6 }
+  - { from: I_W_1,     to: I_W_2,     bidirectional: false, width: 2.6 }
+  - { from: I_W_2,     to: I_W_X1_EB, bidirectional: false, width: 2.6 }
+  - { from: I_W_X1_EB, to: I_W_X1_WB, bidirectional: false, width: 2.6 }
+  - { from: I_W_X1_WB, to: I_W_3,     bidirectional: false, width: 2.6 }
+  - { from: I_W_3,     to: I_W_4,     bidirectional: false, width: 2.6 }
+  - { from: I_W_4,     to: I_W_X2_EB, bidirectional: false, width: 2.6 }
+  - { from: I_W_X2_EB, to: I_W_X2_WB, bidirectional: false, width: 2.6 }
+  - { from: I_W_X2_WB, to: I_W_5,     bidirectional: false, width: 2.6 }
+  - { from: I_W_5,     to: I_W_6,     bidirectional: false, width: 2.6 }
+  - { from: I_W_6,     to: I_NW,      bidirectional: false, width: 2.6 }
 
   # North Highway: ONE-WAY EASTBOUND
-  - { from: I_NW,    to: I_N_C1,  bidirectional: false, width: 2.6 }
-  - { from: I_N_C1,  to: I_N_C2,  bidirectional: false, width: 2.6 }
-  - { from: I_N_C2,  to: I_N_NAR, bidirectional: false, width: 2.6 }
-  - { from: I_N_NAR, to: I_N_C3,  bidirectional: false, width: 2.6 }
-  - { from: I_N_C3,  to: I_N_C4,  bidirectional: false, width: 2.6 }
-  - { from: I_N_C4,  to: I_N_W1,  bidirectional: false, width: 2.6 }
-  - { from: I_N_W1,  to: I_N_C5,  bidirectional: false, width: 2.6 }
-  - { from: I_N_C5,  to: I_N_C6,  bidirectional: false, width: 2.6 }
-  - { from: I_N_C6,  to: I_N_W2,  bidirectional: false, width: 2.6 }
-  - { from: I_N_W2,  to: I_N_C7,  bidirectional: false, width: 2.6 }
-  - { from: I_N_C7,  to: I_N_C8,  bidirectional: false, width: 2.6 }
-  - { from: I_N_C8,  to: I_NE,    bidirectional: false, width: 2.6 }
+  - { from: I_NW,     to: I_N_C1,   bidirectional: false, width: 2.4 }
+  - { from: I_N_C1,   to: I_N_C2,   bidirectional: false, width: 2.4 }
+  - { from: I_N_C2,   to: I_N_NAR,  bidirectional: false, width: 2.4 }
+  - { from: I_N_NAR,  to: I_N_C3,   bidirectional: false, width: 2.4 }
+  - { from: I_N_C3,   to: I_N_C4,   bidirectional: false, width: 2.4 }
+  - { from: I_N_C4,   to: I_N_W1_S, bidirectional: false, width: 2.4 }
+  - { from: I_N_W1_S, to: I_N_W1_N, bidirectional: false, width: 2.4 }
+  - { from: I_N_W1_N, to: I_N_C5,   bidirectional: false, width: 2.4 }
+  - { from: I_N_C5,   to: I_N_C6,   bidirectional: false, width: 2.4 }
+  - { from: I_N_C6,   to: I_N_W2_S, bidirectional: false, width: 2.4 }
+  - { from: I_N_W2_S, to: I_N_W2_N, bidirectional: false, width: 2.4 }
+  - { from: I_N_W2_N, to: I_N_C7,   bidirectional: false, width: 2.4 }
+  - { from: I_N_C7,   to: I_N_C8,   bidirectional: false, width: 2.4 }
+  - { from: I_N_C8,   to: I_NE,     bidirectional: false, width: 2.4 }
 
   # East Highway: ONE-WAY SOUTHBOUND
-  - { from: I_NE,   to: I_E_H,  bidirectional: false, width: 2.6 }
-  - { from: I_E_H,  to: I_E_G,  bidirectional: false, width: 2.6 }
-  - { from: I_E_G,  to: I_E_F,  bidirectional: false, width: 2.6 }
-  - { from: I_E_F,  to: I_E_X2, bidirectional: false, width: 2.6 }
-  - { from: I_E_X2, to: I_E_E,  bidirectional: false, width: 2.6 }
-  - { from: I_E_E,  to: I_E_D,  bidirectional: false, width: 2.6 }
-  - { from: I_E_D,  to: I_E_X1, bidirectional: false, width: 2.6 }
-  - { from: I_E_X1, to: I_E_C,  bidirectional: false, width: 2.6 }
-  - { from: I_E_C,  to: I_E_B,  bidirectional: false, width: 2.6 }
-  - { from: I_E_B,  to: I_E_A,  bidirectional: false, width: 2.6 }
-  - { from: I_E_A,  to: I_SE,   bidirectional: false, width: 2.6 }
+  - { from: I_NE,      to: I_E_H,     bidirectional: false, width: 2.6 }
+  - { from: I_E_H,     to: I_E_G,     bidirectional: false, width: 2.6 }
+  - { from: I_E_G,     to: I_E_F,     bidirectional: false, width: 2.6 }
+  - { from: I_E_F,     to: I_E_X2_EB, bidirectional: false, width: 2.6 }
+  - { from: I_E_X2_EB, to: I_E_E,     bidirectional: false, width: 2.6 }
+  - { from: I_E_E,     to: I_E_D,     bidirectional: false, width: 2.6 }
+  - { from: I_E_D,     to: I_E_X1_WB, bidirectional: false, width: 2.6 }
+  - { from: I_E_X1_WB, to: I_E_C,     bidirectional: false, width: 2.6 }
+  - { from: I_E_C,     to: I_E_B,     bidirectional: false, width: 2.6 }
+  - { from: I_E_B,     to: I_E_A,     bidirectional: false, width: 2.6 }
+  - { from: I_E_A,     to: I_SE,      bidirectional: false, width: 2.6 }
 
   # South Highway: ONE-WAY WESTBOUND
-  - { from: I_SE,    to: I_S_W12, bidirectional: false, width: 2.6 }
-  - { from: I_S_W12, to: I_S_W11, bidirectional: false, width: 2.6 }
-  - { from: I_S_W11, to: I_S_W10, bidirectional: false, width: 2.6 }
-  - { from: I_S_W10, to: I_S_W2A, bidirectional: false, width: 2.6 }
-  - { from: I_S_W2A, to: I_S_W9,  bidirectional: false, width: 2.6 }
-  - { from: I_S_W9,  to: I_S_W8,  bidirectional: false, width: 2.6 }
-  - { from: I_S_W8,  to: I_S_W7,  bidirectional: false, width: 2.6 }
-  - { from: I_S_W7,  to: I_S_W1A, bidirectional: false, width: 2.6 }
-  - { from: I_S_W1A, to: I_S_W6,  bidirectional: false, width: 2.6 }
-  - { from: I_S_W6,  to: I_S_W5,  bidirectional: false, width: 2.6 }
-  - { from: I_S_W5,  to: I_S_W4,  bidirectional: false, width: 2.6 }
-  - { from: I_S_W4,  to: I_S_NAR, bidirectional: false, width: 2.6 }
-  - { from: I_S_NAR, to: I_S_W3,  bidirectional: false, width: 2.6 }
-  - { from: I_S_W3,  to: I_S_W2,  bidirectional: false, width: 2.6 }
-  - { from: I_S_W2,  to: I_S_W1,  bidirectional: false, width: 2.6 }
-  - { from: I_S_W1,  to: I_SW,    bidirectional: false, width: 2.6 }
+  - { from: I_SE,     to: I_S_W12,  bidirectional: false, width: 2.4 }
+  - { from: I_S_W12,  to: I_S_W11,  bidirectional: false, width: 2.4 }
+  - { from: I_S_W11,  to: I_S_W10,  bidirectional: false, width: 2.4 }
+  - { from: I_S_W10,  to: I_S_W2_N, bidirectional: false, width: 2.4 }
+  - { from: I_S_W2_N, to: I_S_W2_S, bidirectional: false, width: 2.4 }
+  - { from: I_S_W2_S, to: I_S_W9,   bidirectional: false, width: 2.4 }
+  - { from: I_S_W9,   to: I_S_W8,   bidirectional: false, width: 2.4 }
+  - { from: I_S_W8,   to: I_S_W7,   bidirectional: false, width: 2.4 }
+  - { from: I_S_W7,   to: I_S_W1_N, bidirectional: false, width: 2.4 }
+  - { from: I_S_W1_N, to: I_S_W1_S, bidirectional: false, width: 2.4 }
+  - { from: I_S_W1_S, to: I_S_W6,   bidirectional: false, width: 2.4 }
+  - { from: I_S_W6,   to: I_S_W5,   bidirectional: false, width: 2.4 }
+  - { from: I_S_W5,   to: I_S_W4,   bidirectional: false, width: 2.4 }
+  - { from: I_S_W4,   to: I_S_NAR,  bidirectional: false, width: 2.4 }
+  - { from: I_S_NAR,  to: I_S_W3,   bidirectional: false, width: 2.4 }
+  - { from: I_S_W3,   to: I_S_W2,   bidirectional: false, width: 2.4 }
+  - { from: I_S_W2,   to: I_S_W1,   bidirectional: false, width: 2.4 }
+  - { from: I_S_W1,   to: I_SW,     bidirectional: false, width: 2.4 }
 
-  # Express Cross Avenue 1 (y=9.0): ONE-WAY EASTBOUND
-  - { from: I_W_X1,   to: I_X1_NAR, bidirectional: false, width: 2.6 }
-  - { from: I_X1_NAR, to: I_X1_W1,  bidirectional: false, width: 2.6 }
-  - { from: I_X1_W1,  to: I_X1_W2,  bidirectional: false, width: 2.6 }
-  - { from: I_X1_W2,  to: I_E_X1,   bidirectional: false, width: 2.6 }
+  # Cross Avenue 1 (2.60m WIDE CORRIDOR — Dual Keep-Right Lanes: y=8.4 EB, y=9.6 WB, ZERO MUTEX!)
+  - { from: I_W_X1_EB,   to: I_X1_NAR_EB, bidirectional: false, width: 2.6 }
+  - { from: I_X1_NAR_EB, to: I_X1_W1_SW,  bidirectional: false, width: 2.6 }
+  - { from: I_X1_W1_SE,  to: I_X1_W2_SW,  bidirectional: false, width: 2.6 }
+  - { from: I_X1_W2_SE,  to: I_E_C,       bidirectional: false, width: 2.6 }
+  - { from: I_E_X1_WB,   to: I_X1_W2_NE,  bidirectional: false, width: 2.6 }
+  - { from: I_X1_W2_NW,  to: I_X1_W1_NE,  bidirectional: false, width: 2.6 }
+  - { from: I_X1_W1_NW,  to: I_X1_NAR_WB, bidirectional: false, width: 2.6 }
+  - { from: I_X1_NAR_WB, to: I_W_X1_WB,   bidirectional: false, width: 2.6 }
 
-  # Express Cross Avenue 2 (y=15.0): ONE-WAY EASTBOUND
-  - { from: I_W_X2,   to: I_X2_NAR, bidirectional: false, width: 2.6 }
-  - { from: I_X2_NAR, to: I_X2_W1,  bidirectional: false, width: 2.6 }
-  - { from: I_X2_W1,  to: I_X2_W2,  bidirectional: false, width: 2.6 }
-  - { from: I_X2_W2,  to: I_E_X2,   bidirectional: false, width: 2.6 }
+  # Cross Avenue 2 (2.60m WIDE CORRIDOR — Dual Keep-Right Lanes: y=14.4 EB, y=15.6 WB, ZERO MUTEX!)
+  - { from: I_W_X2_EB,   to: I_X2_NAR_EB, bidirectional: false, width: 2.6 }
+  - { from: I_X2_NAR_EB, to: I_X2_W1_SW,  bidirectional: false, width: 2.6 }
+  - { from: I_X2_W1_SE,  to: I_X2_W2_SW,  bidirectional: false, width: 2.6 }
+  - { from: I_X2_W2_SE,  to: I_E_X2_EB,   bidirectional: false, width: 2.6 }
+  - { from: I_E_F,       to: I_X2_W2_NE,  bidirectional: false, width: 2.6 }
+  - { from: I_X2_W2_NW,  to: I_X2_W1_NE,  bidirectional: false, width: 2.6 }
+  - { from: I_X2_W1_NW,  to: I_X2_NAR_WB, bidirectional: false, width: 2.6 }
+  - { from: I_X2_NAR_WB, to: I_W_X2_WB,   bidirectional: false, width: 2.6 }
 
-  # Narrow Aisle (x=10.5, 1.40m clear width - BIDIRECTIONAL + RMF MUTEX)
-  - { from: I_S_NAR,  to: I_X1_NAR, bidirectional: true, width: 1.4, narrow_aisle: true, mutex_group: large_narrow_s }
-  - { from: I_X1_NAR, to: I_X2_NAR, bidirectional: true, width: 1.4, narrow_aisle: true, mutex_group: large_narrow_m }
-  - { from: I_X2_NAR, to: I_N_NAR,  bidirectional: true, width: 1.4, narrow_aisle: true, mutex_group: large_narrow_n }
+  # Wide Aisle 1 (2.60m WIDE CORRIDOR — Dual Keep-Right Lanes: x=18.6 NB, x=17.4 SB, ZERO MUTEX!)
+  - { from: I_S_W1_N,    to: I_X1_W1_SE, bidirectional: false, width: 2.6 }
+  - { from: I_X1_W1_NE,  to: I_X2_W1_SE, bidirectional: false, width: 2.6 }
+  - { from: I_X2_W1_NE,  to: I_N_W1_N,   bidirectional: false, width: 2.6 }
+  - { from: I_N_W1_S,    to: I_X2_W1_NW, bidirectional: false, width: 2.6 }
+  - { from: I_X2_W1_SW,  to: I_X1_W1_NW, bidirectional: false, width: 2.6 }
+  - { from: I_X1_W1_SW,  to: I_S_W1_S,   bidirectional: false, width: 2.6 }
 
-  # Wide Aisle 1 (x=18.0, 2.60m clear width - BIDIRECTIONAL + RMF SEGMENT MUTEX)
-  - { from: I_S_W1A, to: I_X1_W1, bidirectional: true, width: 2.6, mutex_group: large_wide1_s }
-  - { from: I_X1_W1, to: I_X2_W1, bidirectional: true, width: 2.6, mutex_group: large_wide1_m }
-  - { from: I_X2_W1, to: I_N_W1,  bidirectional: true, width: 2.6, mutex_group: large_wide1_n }
+  # Wide Aisle 2 (2.60m WIDE CORRIDOR — Dual Keep-Right Lanes: x=26.1 NB, x=24.9 SB, ZERO MUTEX!)
+  - { from: I_S_W2_N,    to: I_X1_W2_SE, bidirectional: false, width: 2.6 }
+  - { from: I_X1_W2_NE,  to: I_X2_W2_SE, bidirectional: false, width: 2.6 }
+  - { from: I_X2_W2_NE,  to: I_N_W2_N,   bidirectional: false, width: 2.6 }
+  - { from: I_N_W2_S,    to: I_X2_W2_NW, bidirectional: false, width: 2.6 }
+  - { from: I_X2_W2_SW,  to: I_X1_W2_NW, bidirectional: false, width: 2.6 }
+  - { from: I_X1_W2_SW,  to: I_S_W2_S,   bidirectional: false, width: 2.6 }
 
-  # Wide Aisle 2 (x=25.5, 2.60m clear width - BIDIRECTIONAL + RMF SEGMENT MUTEX)
-  - { from: I_S_W2A, to: I_X1_W2, bidirectional: true, width: 2.6, mutex_group: large_wide2_s }
-  - { from: I_X1_W2, to: I_X2_W2, bidirectional: true, width: 2.6, mutex_group: large_wide2_m }
-  - { from: I_X2_W2, to: I_N_W2,  bidirectional: true, width: 2.6, mutex_group: large_wide2_n }
+  # 4-Corner Counter-Clockwise Non-Exclusive Wide Intersection Boxes (SW -> SE -> NE -> NW -> SW)
+  - { from: I_X1_W1_SW, to: I_X1_W1_SE, bidirectional: false, width: 2.6 }
+  - { from: I_X1_W1_SE, to: I_X1_W1_NE, bidirectional: false, width: 2.6 }
+  - { from: I_X1_W1_NE, to: I_X1_W1_NW, bidirectional: false, width: 2.6 }
+  - { from: I_X1_W1_NW, to: I_X1_W1_SW, bidirectional: false, width: 2.6 }
 
-  # Inbound Station Spurs
+  - { from: I_X2_W1_SW, to: I_X2_W1_SE, bidirectional: false, width: 2.6 }
+  - { from: I_X2_W1_SE, to: I_X2_W1_NE, bidirectional: false, width: 2.6 }
+  - { from: I_X2_W1_NE, to: I_X2_W1_NW, bidirectional: false, width: 2.6 }
+  - { from: I_X2_W1_NW, to: I_X2_W1_SW, bidirectional: false, width: 2.6 }
+
+  - { from: I_X1_W2_SW, to: I_X1_W2_SE, bidirectional: false, width: 2.6 }
+  - { from: I_X1_W2_SE, to: I_X1_W2_NE, bidirectional: false, width: 2.6 }
+  - { from: I_X1_W2_NE, to: I_X1_W2_NW, bidirectional: false, width: 2.6 }
+  - { from: I_X1_W2_NW, to: I_X1_W2_SW, bidirectional: false, width: 2.6 }
+
+  - { from: I_X2_W2_SW, to: I_X2_W2_SE, bidirectional: false, width: 2.6 }
+  - { from: I_X2_W2_SE, to: I_X2_W2_NE, bidirectional: false, width: 2.6 }
+  - { from: I_X2_W2_NE, to: I_X2_W2_NW, bidirectional: false, width: 2.6 }
+  - { from: I_X2_W2_NW, to: I_X2_W2_SW, bidirectional: false, width: 2.6 }
+
+  # Narrow Aisle (x=10.5, 1.40m NARROW CORRIDOR — Unified native RMF directional mutex `large_narrow_aisle`
+  # with un-mutexed exterior holding areas I_S_NAR, I_N_NAR -> prevents opposing head-on entry cleanly!)
+  - { from: I_S_NAR,     to: I_X1_NAR_EB, bidirectional: true, width: 1.4, narrow_aisle: true, mutex_group: large_narrow_aisle }
+  - { from: I_X1_NAR_EB, to: I_X1_NAR_WB, bidirectional: true, width: 1.4, narrow_aisle: true, mutex_group: large_narrow_aisle }
+  - { from: I_X1_NAR_WB, to: I_X2_NAR_EB, bidirectional: true, width: 1.4, narrow_aisle: true, mutex_group: large_narrow_aisle }
+  - { from: I_X2_NAR_EB, to: I_X2_NAR_WB, bidirectional: true, width: 1.4, narrow_aisle: true, mutex_group: large_narrow_aisle }
+  - { from: I_X2_NAR_WB, to: I_N_NAR,     bidirectional: true, width: 1.4, narrow_aisle: true, mutex_group: large_narrow_aisle }
+
+  # Inbound Station Spurs (Exclusive Single-Robot Bays)
   - { from: I_W_1, to: INBOUND_1, bidirectional: true, width: 1.8 }
   - { from: I_W_2, to: INBOUND_2, bidirectional: true, width: 1.8 }
   - { from: I_W_3, to: INBOUND_3, bidirectional: true, width: 1.8 }
@@ -253,7 +456,7 @@ lanes:
   - { from: I_W_5, to: INBOUND_5, bidirectional: true, width: 1.8 }
   - { from: I_W_6, to: INBOUND_6, bidirectional: true, width: 1.8 }
 
-  # Sorting Station Spurs
+  # Sorting Station Spurs (Exclusive Single-Robot Bays)
   - { from: I_E_A, to: SORTING_A, bidirectional: true, width: 1.8 }
   - { from: I_E_B, to: SORTING_B, bidirectional: true, width: 1.8 }
   - { from: I_E_C, to: SORTING_C, bidirectional: true, width: 1.8 }
@@ -263,7 +466,7 @@ lanes:
   - { from: I_E_G, to: SORTING_G, bidirectional: true, width: 1.8 }
   - { from: I_E_H, to: SORTING_H, bidirectional: true, width: 1.8 }
 
-  # Charger Spurs
+  # Charger Spurs (Exclusive Single-Robot Bays)
   - { from: I_N_C1, to: CHARGER_1, bidirectional: true, width: 1.6 }
   - { from: I_N_C2, to: CHARGER_2, bidirectional: true, width: 1.6 }
   - { from: I_N_C3, to: CHARGER_3, bidirectional: true, width: 1.6 }

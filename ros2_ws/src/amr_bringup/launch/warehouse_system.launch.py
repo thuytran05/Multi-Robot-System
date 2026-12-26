@@ -36,6 +36,8 @@ def _launch_setup(context, *args, **kwargs):
     enable_nav2 = LaunchConfiguration("enable_nav2").perform(context).lower() == "true"
     enable_dynamic_pedestrian = LaunchConfiguration("enable_dynamic_pedestrian").perform(context)
     gui_config = LaunchConfiguration("gui_config").perform(context)
+    controller_type = LaunchConfiguration("controller_type").perform(context)
+    navigation_mode = LaunchConfiguration("navigation_mode").perform(context)
 
     fleet_yaml = config_root / "fleet" / f"{fleet_profile}.yaml"
     with fleet_yaml.open("r", encoding="utf-8") as f:
@@ -149,6 +151,7 @@ def _launch_setup(context, *args, **kwargs):
                 "lidar_rate": lidar_rate,
                 "imu_rate": imu_rate,
                 "controller_hz": controller_hz,
+                "controller_type": controller_type,
                 "use_sim_time": use_sim_time_str,
                 "enable_nav2": "true" if enable_nav2 else "false",
             }.items(),
@@ -210,6 +213,8 @@ def _launch_setup(context, *args, **kwargs):
                         "task_seed": task_seed,
                         "auto_tasks": auto_tasks,
                         "auto_interval_s": auto_interval_s,
+                        "navigation_mode": navigation_mode,
+                        "controller_type": controller_type,
                     }],
                 ),
                 Node(
@@ -246,5 +251,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("enable_nav2", default_value="true"),
         DeclareLaunchArgument("enable_dynamic_pedestrian", default_value="true"),
         DeclareLaunchArgument("gui_config", default_value="/workspace/config/gazebo/gui_balanced.config"),
+        DeclareLaunchArgument("controller_type", default_value="dwb"),
+        DeclareLaunchArgument("navigation_mode", default_value="corridor_continuous"),
         OpaqueFunction(function=_launch_setup),
     ])

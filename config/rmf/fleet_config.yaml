@@ -9,7 +9,7 @@ rmf_fleet:
     angular: [1.30, 2.00]    # [velocity rad/s, acceleration rad/s^2] SIMULATION_ASSUMPTION
   profile:
     footprint: 0.28          # Robot footprint radius (m) SIMULATION_ASSUMPTION
-    vicinity: 0.62           # Proactive space-time vicinity (m): footprint + braking + 4Hz latency + AMCL margin
+    vicinity: 0.55           # 2*0.55=1.10m < 1.20m dual-lane wide-corridor separation -> zero false conflict when passing, strong proactive negotiation at turns/crossings
   reversible: false
   battery_system:
     voltage: 24.0            # V (SIMULATION_ASSUMPTION)

@@ -11,13 +11,170 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 
-def _render_nav2_params(ns: str, controller_hz: str, use_sim_time: str) -> str:
+_RPP_BLOCK = """      FollowPath:
+        plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
+        desired_linear_vel: 0.60
+        lookahead_dist: 0.55
+        min_lookahead_dist: 0.30
+        max_lookahead_dist: 0.85
+        lookahead_time: 1.2
+        rotate_to_heading_angular_vel: 1.1
+        transform_tolerance: 0.5
+        use_velocity_scaled_lookahead_dist: true
+        min_approach_linear_velocity: 0.10
+        approach_velocity_scaling_dist: 0.6
+        use_collision_detection: true
+        max_allowed_time_to_collision_up_to_carrot: 1.0
+        use_regulated_linear_velocity_scaling: true
+        use_fixed_curvature_lookahead: false
+        curvature_lookahead_dist: 0.35
+        use_cost_regulated_linear_velocity_scaling: true
+        regulated_linear_scaling_min_radius: 0.7
+        regulated_linear_scaling_min_speed: 0.18
+        use_rotate_to_heading: true
+        allow_reversing: false
+        rotate_to_heading_min_angle: 0.65
+        max_angular_accel: 2.0
+        max_robot_pose_search_dist: 6.0"""
+
+_DWB_BLOCK = """      FollowPath:
+        plugin: "dwb_core::DWBLocalPlanner"
+        debug_trajectory_details: false
+        min_vel_x: 0.0
+        min_vel_y: 0.0
+        max_vel_x: 0.62
+        max_vel_y: 0.0
+        max_vel_theta: 1.25
+        min_speed_xy: 0.0
+        max_speed_xy: 0.62
+        min_speed_theta: 0.0
+        acc_lim_x: 0.70
+        acc_lim_y: 0.0
+        acc_lim_theta: 2.0
+        decel_lim_x: -1.0
+        decel_lim_y: 0.0
+        decel_lim_theta: -2.2
+        vx_samples: 16
+        vy_samples: 1
+        vtheta_samples: 20
+        sim_time: 1.7
+        linear_granularity: 0.05
+        angular_granularity: 0.025
+        transform_tolerance: 0.5
+        xy_goal_tolerance: 0.20
+        trans_stopped_velocity: 0.08
+        short_circuit_trajectory_evaluation: true
+        stateful: true
+        critics: ["RotateToGoal", "Oscillation", "BaseObstacle", "GoalAlign", "PathAlign", "PathDist", "GoalDist"]
+        BaseObstacle.scale: 0.045
+        PathAlign.scale: 18.0
+        PathAlign.forward_point_distance: 0.38
+        GoalAlign.scale: 14.0
+        GoalAlign.forward_point_distance: 0.38
+        PathDist.scale: 24.0
+        GoalDist.scale: 32.0
+        RotateToGoal.scale: 16.0
+        RotateToGoal.slowing_factor: 4.0
+        RotateToGoal.lookahead_time: -1.0
+        Oscillation.scale: 1.0
+        Oscillation.oscillation_reset_dist: 0.08
+        Oscillation.oscillation_reset_angle: 0.25"""
+
+_MPPI_BLOCK = """      FollowPath:
+        plugin: "nav2_mppi_controller::MPPIController"
+        time_steps: 28
+        model_dt: 0.125
+        batch_size: 400
+        ax_max: 0.70
+        ax_min: -1.0
+        ay_max: 0.0
+        ay_min: 0.0
+        az_max: 2.0
+        vx_std: 0.18
+        vy_std: 0.0
+        wz_std: 0.35
+        vx_max: 0.65
+        vx_min: -0.15
+        vy_max: 0.0
+        wz_max: 1.25
+        iteration_count: 1
+        prune_distance: 1.5
+        transform_tolerance: 0.5
+        temperature: 0.3
+        gamma: 0.015
+        motion_model: "DiffDrive"
+        visualize: false
+        regenerate_noises: false
+        critics: ["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic", "PathAlignCritic", "PathFollowCritic", "PathAngleCritic", "PreferForwardCritic"]
+        ConstraintCritic:
+          enabled: true
+          cost_power: 1
+          cost_weight: 4.0
+        GoalCritic:
+          enabled: true
+          cost_power: 1
+          cost_weight: 6.0
+          threshold_to_consider: 1.2
+        GoalAngleCritic:
+          enabled: true
+          cost_power: 1
+          cost_weight: 3.0
+          threshold_to_consider: 0.5
+        PreferForwardCritic:
+          enabled: true
+          cost_power: 1
+          cost_weight: 6.0
+          threshold_to_consider: 0.5
+        CostCritic:
+          enabled: true
+          cost_power: 1
+          cost_weight: 3.81
+          critical_cost: 300.0
+          consider_footprint: true
+          collision_cost: 1000000.0
+          near_goal_distance: 1.0
+        PathAlignCritic:
+          enabled: true
+          cost_power: 1
+          cost_weight: 12.0
+          max_path_occupancy_ratio: 0.05
+          trajectory_point_step: 4
+          threshold_to_consider: 0.5
+          offset_from_furthest: 16
+          use_path_orientations: false
+        PathFollowCritic:
+          enabled: true
+          cost_power: 1
+          cost_weight: 8.0
+          offset_from_furthest: 5
+          threshold_to_consider: 1.2
+        PathAngleCritic:
+          enabled: true
+          cost_power: 1
+          cost_weight: 2.0
+          offset_from_furthest: 4
+          threshold_to_consider: 0.5
+          max_angle_to_furthest: 1.0
+          mode: 0"""
+
+_CONTROLLER_BLOCKS = {
+    "rpp": _RPP_BLOCK,
+    "dwb": _DWB_BLOCK,
+    "mppi": _MPPI_BLOCK,
+}
+
+
+def _render_nav2_params(ns: str, controller_hz: str, use_sim_time: str, controller_type: str = "dwb") -> str:
     pkg_share = get_package_share_directory("amr_navigation")
     tmpl = Path(pkg_share, "config", "nav2_params_template.yaml").read_text(encoding="utf-8")
+    bt_xml_path = str(Path(pkg_share, "config", "corridor_navigate_through_poses.xml"))
+    cblock = _CONTROLLER_BLOCKS.get(controller_type.strip().lower(), _DWB_BLOCK)
     rendered = (
         tmpl.replace("<ROBOT_NS>", ns)
         .replace("<CONTROLLER_HZ>", controller_hz)
         .replace("<USE_SIM_TIME>", use_sim_time)
+        .replace("<BT_XML_PATH>", bt_xml_path)
+        .replace("<CONTROLLER_BLOCK>", cblock)
     )
     out_dir = Path(tempfile.gettempdir()) / "warehouse_amr_nav2"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -29,10 +186,11 @@ def _render_nav2_params(ns: str, controller_hz: str, use_sim_time: str) -> str:
 def _launch_setup(context, *args, **kwargs):
     ns = LaunchConfiguration("robot_name").perform(context)
     controller_hz = LaunchConfiguration("controller_hz").perform(context)
+    controller_type = LaunchConfiguration("controller_type").perform(context)
     use_sim_time_str = LaunchConfiguration("use_sim_time").perform(context).lower()
     use_sim_time = use_sim_time_str == "true"
 
-    params_file = _render_nav2_params(ns, controller_hz, use_sim_time_str)
+    params_file = _render_nav2_params(ns, controller_hz, use_sim_time_str, controller_type)
 
     # Note: Nav2 publishes velocity commands to cmd_vel_nav; amr_robot_agent's safety
     # guard validates heartbeat, software-stop, and LiDAR collision zone before
@@ -120,6 +278,7 @@ def generate_launch_description() -> LaunchDescription:
     return LaunchDescription([
         DeclareLaunchArgument("robot_name", default_value="robot_01"),
         DeclareLaunchArgument("controller_hz", default_value="8.0"),
+        DeclareLaunchArgument("controller_type", default_value="dwb"),
         DeclareLaunchArgument("use_sim_time", default_value="true"),
         OpaqueFunction(function=_launch_setup),
     ])

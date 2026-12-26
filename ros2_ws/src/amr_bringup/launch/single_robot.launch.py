@@ -23,6 +23,7 @@ def _launch_setup(context, *args, **kwargs):
     lidar_rate = LaunchConfiguration("lidar_rate").perform(context)
     imu_rate = LaunchConfiguration("imu_rate").perform(context)
     controller_hz = LaunchConfiguration("controller_hz").perform(context)
+    controller_type = LaunchConfiguration("controller_type").perform(context)
     use_sim_time_str = LaunchConfiguration("use_sim_time").perform(context).lower()
     use_sim_time = use_sim_time_str == "true"
     enable_nav2 = LaunchConfiguration("enable_nav2").perform(context).lower() == "true"
@@ -78,6 +79,7 @@ def _launch_setup(context, *args, **kwargs):
                             launch_arguments={
                                 "robot_name": ns,
                                 "controller_hz": controller_hz,
+                                "controller_type": controller_type,
                                 "use_sim_time": use_sim_time_str,
                             }.items(),
                         )
@@ -138,6 +140,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("lidar_rate", default_value="8.0"),
         DeclareLaunchArgument("imu_rate", default_value="40.0"),
         DeclareLaunchArgument("controller_hz", default_value="8.0"),
+        DeclareLaunchArgument("controller_type", default_value="dwb"),
         DeclareLaunchArgument("use_sim_time", default_value="true"),
         DeclareLaunchArgument("enable_nav2", default_value="true"),
         OpaqueFunction(function=_launch_setup),

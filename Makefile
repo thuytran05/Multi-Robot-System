@@ -17,6 +17,8 @@ SIM_HEADLESS ?= true
 TASK_SEED ?= 42
 ENABLE_PEDESTRIAN ?= true
 GUI_QUALITY ?= balanced
+CONTROLLER_TYPE ?= dwb
+NAVIGATION_MODE ?= corridor_continuous
 
 .PHONY: help check-env check-gpu init build build-ros build-frontend up up-gpu up-gui down restart logs \
         demo-1 demo-5 demo-1-gpu demo-5-gpu demo-1-gui demo-5-gui gazebo-gui gazebo-gui-stop \
@@ -108,8 +110,8 @@ restart:
 
 start-sim:
 	@GUI_CFG="/workspace/config/gazebo/gui_$(GUI_QUALITY).config"; \
-	$(COMPOSE) exec -d amr_ros bash -c "mkdir -p /workspace/benchmarks/logs && source /opt/ros/jazzy/setup.bash && source /workspace/ros2_ws/install/setup.bash && ros2 launch amr_bringup warehouse_system.launch.py fleet_profile:=$(FLEET_PROFILE) warehouse_layout:=$(WAREHOUSE_LAYOUT) sim_engine:=$(SIM_ENGINE) headless:=$(SIM_HEADLESS) task_seed:=$(TASK_SEED) enable_dynamic_pedestrian:=$(ENABLE_PEDESTRIAN) gui_config:=$$GUI_CFG > /workspace/benchmarks/logs/sim_launch.log 2>&1"
-	@echo "Launched warehouse_system (profile=$(FLEET_PROFILE), layout=$(WAREHOUSE_LAYOUT), engine=$(SIM_ENGINE), headless=$(SIM_HEADLESS), pedestrian=$(ENABLE_PEDESTRIAN), gui=$(GUI_QUALITY))."
+	$(COMPOSE) exec -d amr_ros bash -c "mkdir -p /workspace/benchmarks/logs && source /opt/ros/jazzy/setup.bash && source /workspace/ros2_ws/install/setup.bash && ros2 launch amr_bringup warehouse_system.launch.py fleet_profile:=$(FLEET_PROFILE) warehouse_layout:=$(WAREHOUSE_LAYOUT) sim_engine:=$(SIM_ENGINE) headless:=$(SIM_HEADLESS) task_seed:=$(TASK_SEED) enable_dynamic_pedestrian:=$(ENABLE_PEDESTRIAN) gui_config:=$$GUI_CFG controller_type:=$(CONTROLLER_TYPE) navigation_mode:=$(NAVIGATION_MODE) > /workspace/benchmarks/logs/sim_launch.log 2>&1"
+	@echo "Launched warehouse_system (profile=$(FLEET_PROFILE), layout=$(WAREHOUSE_LAYOUT), engine=$(SIM_ENGINE), headless=$(SIM_HEADLESS), ctrl=$(CONTROLLER_TYPE), nav=$(NAVIGATION_MODE), pedestrian=$(ENABLE_PEDESTRIAN), gui=$(GUI_QUALITY))."
 
 stop-sim:
 	@if docker ps --format '{{.Names}}' | grep -qx "$${AMR_RESOURCE_PREFIX:-warehouse_amr}_ros"; then \
@@ -179,6 +181,18 @@ scenarios-all:
 
 bench-amr-vs-agv:
 	python3 scripts/run_phase77_amr_vs_agv_bench.py
+
+bench-controllers:
+	python3 scripts/run_phase78_controller_bench.py
+
+scenarios-78:
+	python3 scripts/run_phase78_scenarios.py
+
+bench-78-vs-77:
+	python3 scripts/run_phase78_comparison_bench.py
+
+uat-78-10task:
+	python3 scripts/run_phase78_10task_uat.py
 
 logs:
 	$(COMPOSE) logs -f --tail=100

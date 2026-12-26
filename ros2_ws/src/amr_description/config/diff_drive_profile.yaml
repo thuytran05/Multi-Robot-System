@@ -24,9 +24,9 @@ caster_radius: 0.020           # SIMULATION_ASSUMPTION (meters)
 caster_mass: 0.10              # SIMULATION_ASSUMPTION (kg)
 caster_offset_x: 0.16          # SIMULATION_ASSUMPTION (meters)
 
-lidar_offset_x: 0.10           # SIMULATION_ASSUMPTION (meters)
+lidar_offset_x: 0.00           # SIMULATION_ASSUMPTION (meters; centered for symmetric 360 deg sensing)
 lidar_offset_z: 0.19           # SIMULATION_ASSUMPTION (meters)
-lidar_range_min: 0.14          # SIMULATION_ASSUMPTION (meters)
+lidar_range_min: 0.18          # SIMULATION_ASSUMPTION (meters; clears 0.155m sensor shroud cleanly)
 lidar_range_max: 10.0          # SIMULATION_ASSUMPTION (meters)
 lidar_noise_stddev: 0.015      # SIMULATION_ASSUMPTION (meters)
 
