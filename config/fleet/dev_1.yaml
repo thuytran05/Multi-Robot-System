@@ -1,5 +1,6 @@
-# Development Profile: 1 Robot
+# Development & Single-Robot Debug Profile: 1 Robot on warehouse_large (36m x 24m)
 profile_name: dev_1
+warehouse_layout: warehouse_large
 fleet_name: warehouse_amr_fleet
 robot_model: diff_drive_amr
 lidar_samples: 360
@@ -11,9 +12,10 @@ battery:
   critical_threshold_pct: 12.0
   full_threshold_pct: 95.0
   discharge_multiplier: 1.0
+  charge_rate_multiplier: 1.0
 robots:
   - id: robot_01
     profile: diff_drive
-    spawn: { x: 4.5, y: 1.0, yaw: 1.5708 }
+    spawn: { x: 5.0, y: 1.2, yaw: 1.5708 }
     charger: CHARGER_1
     initial_battery_pct: 100.0

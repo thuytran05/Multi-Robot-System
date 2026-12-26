@@ -25,7 +25,7 @@ services:
       - RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-rmw_cyclonedds_cpp}
       - CYCLONEDDS_URI=file:///workspace/config/rmf/cyclonedds.xml
       - FLEET_PROFILE=${FLEET_PROFILE:-standard_5}
-      - WAREHOUSE_LAYOUT=${WAREHOUSE_LAYOUT:-auto}
+      - WAREHOUSE_LAYOUT=${WAREHOUSE_LAYOUT:-warehouse_large}
       - SIM_HEADLESS=${SIM_HEADLESS:-true}
       - SIM_ENGINE=${SIM_ENGINE:-gazebo}
       - USE_SIM_TIME=${USE_SIM_TIME:-true}
@@ -75,7 +75,7 @@ services:
       - AMR_DATA_DIR=/workspace/benchmarks/logs
       - BACKEND_PORT=18080
       - FLEET_PROFILE=${FLEET_PROFILE:-standard_5}
-      - WAREHOUSE_LAYOUT=${WAREHOUSE_LAYOUT:-auto}
+      - WAREHOUSE_LAYOUT=${WAREHOUSE_LAYOUT:-warehouse_large}
       - SIM_ENGINE=${SIM_ENGINE:-gazebo}
     ports:
       - "127.0.0.1:${BACKEND_PORT:-18080}:18080"

@@ -36,7 +36,9 @@ class FleetRosBridge:
         self._thread: threading.Thread | None = None
         self._stop_evt = threading.Event()
 
-        self._layout_name = "warehouse_sorting"
+        self._layout_name = os.environ.get("WAREHOUSE_LAYOUT", "warehouse_large")
+        if self._layout_name == "auto":
+            self._layout_name = "warehouse_large"
         self.layout: dict[str, Any] = self._load_layout_by_name(self._layout_name)
         self.fleet_profiles: list[str] = sorted(
             p.stem for p in (config_dir / "fleet").glob("*.yaml")
@@ -48,7 +50,7 @@ class FleetRosBridge:
             "fleet_name": "warehouse_amr_fleet",
             "profile_name": os.environ.get("FLEET_PROFILE", "standard_5"),
             "sim_engine": os.environ.get("SIM_ENGINE", "gazebo"),
-            "warehouse_layout": "warehouse_sorting",
+            "warehouse_layout": "warehouse_large",
             "fleet_stopped": False,
             "rmf_adapter_active": False,
             "rmf_metrics": {

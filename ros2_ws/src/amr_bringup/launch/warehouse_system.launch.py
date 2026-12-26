@@ -41,7 +41,7 @@ def _launch_setup(context, *args, **kwargs):
 
     # Allow fleet profile to declare a default warehouse_layout if caller left default
     if warehouse_layout == "auto":
-        warehouse_layout = str(fleet_cfg.get("warehouse_layout", "warehouse_sorting"))
+        warehouse_layout = str(fleet_cfg.get("warehouse_layout", "warehouse_large"))
 
     if warehouse_layout == "warehouse_sorting":
         layout_yaml = config_root / "warehouse" / "warehouse_layout.yaml"
@@ -123,6 +123,7 @@ def _launch_setup(context, *args, **kwargs):
     imu_rate = str(fleet_cfg.get("imu_rate_hz", 40.0))
     controller_hz = str(fleet_cfg.get("nav2_controller_hz", 8.0))
     discharge_mult = str(fleet_cfg.get("battery", {}).get("discharge_multiplier", 1.0))
+    charge_rate_mult = str(fleet_cfg.get("battery", {}).get("charge_rate_multiplier", 1.0))
 
     for idx, r in enumerate(fleet_cfg["robots"]):
         sp = r["spawn"]
@@ -138,6 +139,7 @@ def _launch_setup(context, *args, **kwargs):
                 "spawn_yaw": str(sp["yaw"]),
                 "initial_battery_pct": str(r.get("initial_battery_pct", 100.0)),
                 "discharge_multiplier": discharge_mult,
+                "charge_rate_multiplier": charge_rate_mult,
                 "lidar_samples": lidar_samples,
                 "lidar_rate": lidar_rate,
                 "imu_rate": imu_rate,

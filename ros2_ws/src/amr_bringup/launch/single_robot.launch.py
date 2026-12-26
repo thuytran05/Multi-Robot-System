@@ -18,6 +18,7 @@ def _launch_setup(context, *args, **kwargs):
     yaw = LaunchConfiguration("spawn_yaw").perform(context)
     bat = float(LaunchConfiguration("initial_battery_pct").perform(context))
     discharge_mult = float(LaunchConfiguration("discharge_multiplier").perform(context))
+    charge_rate_mult = float(LaunchConfiguration("charge_rate_multiplier").perform(context))
     lidar_samples = LaunchConfiguration("lidar_samples").perform(context)
     lidar_rate = LaunchConfiguration("lidar_rate").perform(context)
     imu_rate = LaunchConfiguration("imu_rate").perform(context)
@@ -112,6 +113,7 @@ def _launch_setup(context, *args, **kwargs):
             "initial_yaw": float(yaw),
             "initial_battery_pct": bat,
             "discharge_multiplier": discharge_mult,
+            "charge_rate_multiplier": charge_rate_mult,
             "require_fleet_heartbeat": True,
             "heartbeat_timeout_s": 6.0,
             "heartbeat_startup_grace_s": 25.0,
@@ -131,6 +133,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("spawn_yaw", default_value="1.5708"),
         DeclareLaunchArgument("initial_battery_pct", default_value="100.0"),
         DeclareLaunchArgument("discharge_multiplier", default_value="1.0"),
+        DeclareLaunchArgument("charge_rate_multiplier", default_value="1.0"),
         DeclareLaunchArgument("lidar_samples", default_value="180"),
         DeclareLaunchArgument("lidar_rate", default_value="8.0"),
         DeclareLaunchArgument("imu_rate", default_value="40.0"),
