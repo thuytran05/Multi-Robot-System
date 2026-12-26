@@ -1,0 +1,144 @@
+{
+  "timestamp_utc": "2026-12-26T12:01:37.112357+00:00",
+  "warehouse_layout": "warehouse_large",
+  "robot_count": 5,
+  "seed": 42,
+  "scenarios": {
+    "S1": {
+      "scenario": "S1_INTERSECTION_CONFLICT",
+      "verdict": "PASS",
+      "duration_s": 165.1,
+      "tasks_completed": "2/2",
+      "crossing_robot_arrived": true,
+      "rmf_mutexes_observed": [
+        "large_wide1_m",
+        "large_wide1_n",
+        "large_wide1_s",
+        "station_INBOUND_3",
+        "station_INBOUND_5",
+        "station_SORTING_D",
+        "station_SORTING_F"
+      ],
+      "rmf_negotiations_delta": 3,
+      "proactive_yield_samples": 7,
+      "sample_yields": [
+        {
+          "t_s": 56.6,
+          "robot": "robot_03",
+          "state": "IDLE",
+          "neg": "DELAYED",
+          "blocker": ""
+        },
+        {
+          "t_s": 59.6,
+          "robot": "robot_02",
+          "state": "NAVIGATING",
+          "neg": "DELAYED",
+          "blocker": ""
+        },
+        {
+          "t_s": 86.7,
+          "robot": "robot_01",
+          "state": "NAVIGATING",
+          "neg": "NEGOTIATING",
+          "blocker": "robot_02"
+        },
+        {
+          "t_s": 86.7,
+          "robot": "robot_02",
+          "state": "NAVIGATING",
+          "neg": "NEGOTIATING",
+          "blocker": "robot_01"
+        },
+        {
+          "t_s": 86.7,
+          "robot": "robot_03",
+          "state": "IDLE",
+          "neg": "NEGOTIATING",
+          "blocker": "robot_01"
+        }
+      ],
+      "collisions": 0,
+      "obb_collisions": 0,
+      "deadlocks": 0,
+      "min_inter_robot_dist_m": 0.622,
+      "min_obb_clearance_m": 0.225,
+      "route_integrity_errors": []
+    },
+    "S2": {
+      "scenario": "S2_UNEXPECTED_OBSTACLE",
+      "verdict": "PASS",
+      "duration_s": 170.7,
+      "task_id": "TASK-0003",
+      "assigned_robot": "robot_04",
+      "task_status": "COMPLETED",
+      "obstacle_spawned_xy": [
+        23.83,
+        4.02
+      ],
+      "sensor_reaction_detected": true,
+      "min_distance_to_obstacle_m": 1.446,
+      "zero_obstacle_collision": true,
+      "inter_robot_collisions": 0
+    },
+    "S3": {
+      "scenario": "S3_BLOCKED_AISLE_GLOBAL_REROUTE",
+      "verdict": "PASS",
+      "duration_s": 161.6,
+      "robot_id": "robot_02",
+      "barricade_spawned": true,
+      "lidar_triggered_rmf_block": true,
+      "detoured_via_parallel_aisle": true,
+      "arrived_destination": true,
+      "replan_count_delta": 22,
+      "crossing_x_range": [
+        10.47,
+        10.54
+      ],
+      "route_integrity_errors": []
+    },
+    "S4": {
+      "scenario": "S4_INTELLIGENT_TASK_ALLOCATION",
+      "verdict": "PASS",
+      "duration_s": 172.5,
+      "tasks_completed": "3/3",
+      "assignments": {
+        "TASK-0001": "robot_02",
+        "TASK-0002": "robot_04",
+        "TASK-0003": "robot_03"
+      },
+      "low_battery_robot_protected": true,
+      "alloc_audit_samples": [
+        "[ALLOC_AUDIT] Submitted TASK-0002 (S4-URGENT) INBOUND_6->SORTING_H (P4, mode=amr_intelligent, rec=robot_04, deadhead=40.6m, bat_margin=56.7%)",
+        "[ALLOC_AUDIT] Submitted TASK-0003 (S4-NORM) INBOUND_3->SORTING_D (P2, mode=amr_intelligent, rec=robot_03, deadhead=27.4m, bat_margin=60.9%)",
+        "[ALLOC_AUDIT] Submitted TASK-0001 (S4-LOW) INBOUND_1->SORTING_A (P1, mode=amr_intelligent, rec=robot_02, deadhead=14.0m, bat_margin=65.8%)",
+        "[ALLOC_AUDIT] Submitted TASK-0007 (S6-FAULT-REC) INBOUND_4->SORTING_E (P3, mode=amr_intelligent, rec=robot_02, deadhead=30.4m, bat_margin=60.3%)",
+        "[ALLOC_AUDIT] Submitted TASK-0007 (S6-FAULT-REC) INBOUND_4->SORTING_E (P3, mode=amr_intelligent, rec=robot_02, deadhead=30.4m, bat_margin=60.3%)"
+      ]
+    },
+    "S6": {
+      "scenario": "S6_ROBOT_FAILURE_RECOVERY",
+      "verdict": "PASS",
+      "duration_s": 168.3,
+      "task_id": "TASK-0007",
+      "faulted_robot": "robot_05",
+      "reassigned_to": "robot_02",
+      "corridor_zone_protected": true,
+      "parcel_record_count": 1,
+      "task_status": "COMPLETED"
+    },
+    "S5": {
+      "scenario": "S5_CHARGING_CONTENTION",
+      "verdict": "PASS",
+      "duration_s": 434.5,
+      "robot_02_charger": "CHARGER_3",
+      "robot_03_charger": "CHARGER_5",
+      "distinct_chargers_allocated": true,
+      "double_booking_detected": false,
+      "robot_05_charged_and_vacated": true,
+      "final_all_chargers_available": true
+    }
+  },
+  "boot_charge5_s": 16.6,
+  "overall_verdict": "PASS"
+}

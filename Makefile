@@ -156,6 +156,30 @@ test:
 benchmark:
 	$(COMPOSE) exec -T amr_ros bash -c "source /opt/ros/jazzy/setup.bash && source /workspace/ros2_ws/install/setup.bash && python3 /workspace/scripts/run_benchmark.py --seed $(TASK_SEED)"
 
+scenario-1:
+	python3 scripts/run_phase77_scenarios.py --scenario 1
+
+scenario-2:
+	python3 scripts/run_phase77_scenarios.py --scenario 2
+
+scenario-3:
+	python3 scripts/run_phase77_scenarios.py --scenario 3
+
+scenario-4:
+	python3 scripts/run_phase77_scenarios.py --scenario 4
+
+scenario-5:
+	python3 scripts/run_phase77_scenarios.py --scenario 5
+
+scenario-6:
+	python3 scripts/run_phase77_scenarios.py --scenario 6
+
+scenarios-all:
+	python3 scripts/run_phase77_scenarios.py --scenario all
+
+bench-amr-vs-agv:
+	python3 scripts/run_phase77_amr_vs_agv_bench.py
+
 logs:
 	$(COMPOSE) logs -f --tail=100
 

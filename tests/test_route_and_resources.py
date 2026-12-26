@@ -190,5 +190,123 @@ def test_pedestrian_swept_volume_and_nav_graph_holding_policy():
         name = props.get("name", "")
         if name.startswith(("INBOUND_", "SORTING_", "CHARGER_")):
             assert not props.get("is_holding_point", False), f"Terminal station {name} must NOT be holding point!"
+            assert props.get("mutex") == f"station_{name}", f"Terminal station {name} must have native RMF mutex!"
         elif name.startswith("WAIT_"):
             assert props.get("is_holding_point", False), f"Wait bay {name} SHOULD be holding point!"
+
+
+def test_phase77_route_integrity_rejects_stale_trims_passed_and_eliminates_loops():
+    """Phase 7.7 P0: Route bundle rejects stale leg itineraries, trims passed prefix, removes hairpins, and splits confirmed vs preview."""
+    from amr_fleet_adapter.route_planner import build_mission_leg_route_bundle, remove_hairpin_loops
+    from amr_fleet_adapter.traffic_coordinator import TrafficCoordinator
+
+    tc = TrafficCoordinator(ROOT / "config/warehouse/warehouse_large_layout.yaml")
+
+    # 1. Stale itinerary from previous leg ending at INBOUND_1 while new target is SORTING_D -> MUST be rejected!
+    stale_pickup_it = [[3.2, 4.5], [1.5, 4.5]]
+    res_stale = build_mission_leg_route_bundle(
+        tc,
+        robot_xy=(3.2, 4.5),
+        current_wp="I_W_1",
+        mission_dest_wp="SORTING_D",
+        rmf_itinerary_xy=stale_pickup_it,
+        nav_dest_xy=(3.2, 7.5),
+    )
+    assert res_stale.route_source == "graph_preview", f"Expected graph_preview, got {res_stale.route_source}"
+    assert res_stale.rmf_confirmed_xy == []
+    assert "stale_itinerary" in res_stale.itinerary_rejected_reason
+    # Ensure NO point goes west back into INBOUND_1 (x=1.5)
+    assert all(p[0] >= 3.0 for p in res_stale.full_route_xy), f"Stale branch leaked into route: {res_stale.full_route_xy}"
+
+    # 2. Already-passed itinerary prefix behind robot MUST be trimmed cleanly
+    full_it = [[3.2, 4.5], [3.2, 7.5], [3.2, 9.0], [10.5, 9.0]]
+    res_trim = build_mission_leg_route_bundle(
+        tc,
+        robot_xy=(3.2, 8.2),
+        current_wp="I_W_X1",
+        mission_dest_wp="SORTING_C",
+        rmf_itinerary_xy=full_it,
+        nav_dest_xy=(10.5, 9.0),
+    )
+    assert res_trim.route_source == "rmf_itinerary_plus_graph"
+    assert len(res_trim.rmf_confirmed_xy) >= 2
+    assert len(res_trim.graph_preview_xy) >= 2
+    # Start point must be near robot (y >= 8.0), NOT back at y=4.5!
+    assert res_trim.full_route_xy[0][1] >= 8.0
+    assert res_trim.rmf_confirmed_xy[0][1] >= 8.0
+    # Destination must be exact SORTING_C (34.5, 8.4)
+    assert math.hypot(res_trim.full_route_xy[-1][0] - 34.5, res_trim.full_route_xy[-1][1] - 8.4) < 0.05
+
+    # 3. Hairpin A -> B -> A oscillation removal
+    looped = [[3.2, 9.0], [10.5, 9.0], [12.0, 9.0], [10.5, 9.0], [18.0, 9.0]]
+    cleaned = remove_hairpin_loops(looped)
+    assert len(cleaned) <= 3
+    assert cleaned[0] == [3.2, 9.0] and cleaned[-1] == [18.0, 9.0]
+
+    # 4. Blocked corridor edge forces clean parallel detour in route preview
+    tc.set_edge_blocked("I_X1_W1", "I_X2_W1", True, reason="BARRICADE", bidirectional=True)
+    res_detour = build_mission_leg_route_bundle(
+        tc,
+        robot_xy=(18.0, 9.0),
+        current_wp="I_X1_W1",
+        mission_dest_wp="CHARGER_5",
+        rmf_itinerary_xy=[],
+        blocked_edges=set(tc.blocked_edges.keys()),
+    )
+    assert res_detour.route_source == "graph_preview"
+    # Verify I_X1_W1 -> I_X2_W1 edge is NOT used
+    for a, b in zip(res_detour.route_waypoints, res_detour.route_waypoints[1:]):
+        assert (a, b) != ("I_X1_W1", "I_X2_W1")
+
+
+def test_phase77_work_station_obb_occupancy_and_intelligent_allocation():
+    """Phase 7.7 P0/P1: INBOUND/SORTING OBB occupancy guard + intelligent deadhead/battery allocation vs AGV baseline."""
+    from amr_fleet_adapter.resource_manager import RobotResourceView, StationResourceManager
+    from amr_fleet_adapter.traffic_coordinator import TrafficCoordinator
+    from amr_task_manager.task_engine import TaskEngine
+
+    tc = TrafficCoordinator(ROOT / "config/warehouse/warehouse_large_layout.yaml")
+    inbounds = sorted(w for w, wp in tc.waypoints.items() if wp.station_type == "inbound")
+    sortings = sorted(w for w, wp in tc.waypoints.items() if wp.station_type == "sorting")
+    chargers = sorted(w for w, wp in tc.waypoints.items() if wp.station_type == "charger")
+    waits = sorted(w for w, wp in tc.waypoints.items() if wp.station_type == "waiting")
+
+    rm = StationResourceManager(tc, chargers, waits, inbound_stations=inbounds, sorting_stations=sortings)
+    sa = tc.waypoints["SORTING_A"]
+
+    # Robot physically inside SORTING_A (even IDLE) -> bay MUST report physically busy!
+    rm.reconcile({"robot_01": RobotResourceView(robot_id="robot_01", x=sa.x, y=sa.y, yaw=sa.yaw, state="IDLE")}, 10.0)
+    assert rm.is_work_station_physically_busy("SORTING_A")
+
+    # Robot moves 0.65m away (still inside 0.25m OBB exit hysteresis) -> STILL busy!
+    rm.reconcile({"robot_01": RobotResourceView(robot_id="robot_01", x=sa.x - 0.65, y=sa.y, yaw=sa.yaw, state="NAVIGATING")}, 11.0)
+    assert rm.is_work_station_physically_busy("SORTING_A")
+
+    # Robot reaches highway junction (1.7m away, OBB gap > 0.25m) -> NOW free!
+    rm.reconcile({"robot_01": RobotResourceView(robot_id="robot_01", x=sa.x - 1.7, y=sa.y, yaw=sa.yaw, state="NAVIGATING")}, 12.0)
+    assert not rm.is_work_station_physically_busy("SORTING_A")
+
+    # Intelligent multi-factor allocation vs AGV baseline
+    st_coords = {wid: (wp.x, wp.y) for wid, wp in tc.waypoints.items() if wp.station_type != "waypoint"}
+    te = TaskEngine(inbounds, sortings, st_coords, seed=42)
+    t_south = te.create_task("INBOUND_1", "SORTING_A", priority=2, parcel_id="P77-S", now_s=1.0)
+    t_north = te.create_task("INBOUND_6", "SORTING_H", priority=2, parcel_id="P77-N", now_s=2.0)
+
+    def _gd(u: str, v: str) -> float:
+        p = tc.plan_route(u, v)
+        return tc.route_distance(p) if p else -1.0
+
+    # robot_01 is near INBOUND_6 (high battery), robot_02 is near INBOUND_1 (high battery), robot_03 has 26% (too low for long cross-warehouse trip + charger margin)
+    robots = {
+        "robot_01": {"battery_pct": 92.0, "current_waypoint": "I_W_5", "completed_count": 0},
+        "robot_02": {"battery_pct": 90.0, "current_waypoint": "WAIT_1", "completed_count": 0},
+        "robot_03": {"battery_pct": 26.0, "current_waypoint": "WAIT_2", "completed_count": 0},
+    }
+    te.coordination_mode = "amr_intelligent"
+    batch_amr = te.select_dispatch_batch([t_south, t_north], robots, _gd, chargers, set(), set(), 2, now_s=5.0)
+    assert len(batch_amr) == 2
+    pair_map = {t.task_id: rid for t, rid, _ in batch_amr}
+    # robot_02 (WAIT_1) MUST get INBOUND_1 (short deadhead), robot_01 (I_W_5) MUST get INBOUND_6, robot_03 (26%) excluded by battery margin!
+    assert pair_map[t_south.task_id] == "robot_02"
+    assert pair_map[t_north.task_id] == "robot_01"
+    assert "robot_03" not in pair_map.values()
