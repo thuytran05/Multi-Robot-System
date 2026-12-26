@@ -29,6 +29,7 @@ from amr_interfaces.msg import RobotTelemetry
 from geometry_msgs.msg import PoseStamped, Twist
 from nav2_msgs.action import NavigateToPose
 from nav_msgs.msg import Odometry
+import numpy as np
 import rclpy
 from rclpy.action import ActionClient
 from rclpy.duration import Duration
@@ -65,6 +66,7 @@ class RobotAgentNode(Node):
         self.declare_parameter("battery_drive_watts", 45.0)
         self.declare_parameter("battery_charge_watts", 120.0)
         self.declare_parameter("discharge_multiplier", 1.0)
+        self.declare_parameter("charge_rate_multiplier", 1.0)
         self.declare_parameter("cmd_timeout_s", 0.5)
         # laser_link is at x=+0.10m, front bumper at x=+0.21m -> 0.36m = 0.25m ahead of bumper
         self.declare_parameter("front_stop_dist_m", 0.36)
@@ -103,6 +105,7 @@ class RobotAgentNode(Node):
         self.drive_watts: float = float(self.get_parameter("battery_drive_watts").value)
         self.charge_watts: float = float(self.get_parameter("battery_charge_watts").value)
         self.discharge_mult: float = float(self.get_parameter("discharge_multiplier").value)
+        self.charge_rate_mult: float = float(self.get_parameter("charge_rate_multiplier").value)
         self.is_charging: bool = False
 
         # Operational state
@@ -143,6 +146,9 @@ class RobotAgentNode(Node):
         self.min_front_range: float = 10.0
         self.min_rear_range: float = 10.0
         self.min_all_range: float = 10.0
+        self._scan_mask_key: tuple[int, float, float] | None = None
+        self._front_mask: Any = None
+        self._rear_mask: Any = None
 
         # Goal tracking
         self.active_goal_xy: tuple[float, float, float] | None = None
@@ -199,27 +205,23 @@ class RobotAgentNode(Node):
     def _on_scan(self, msg: LaserScan) -> None:
         if not msg.ranges:
             return
-        min_front = msg.range_max
-        min_rear = msg.range_max
-        min_all = msg.range_max
-        rear_threshold = math.pi - self.rear_cone_rad
-        for i, r in enumerate(msg.ranges):
-            if not math.isfinite(r) or r < msg.range_min:
-                continue
-            if r < min_all:
-                min_all = r
-            angle = msg.angle_min + i * msg.angle_increment
-            angle = math.atan2(math.sin(angle), math.cos(angle))
-            abs_a = abs(angle)
-            if abs_a <= self.front_cone_rad:
-                if r < min_front:
-                    min_front = r
-            elif abs_a >= rear_threshold:
-                if r < min_rear:
-                    min_rear = r
-        self.min_front_range = min_front
-        self.min_rear_range = min_rear
-        self.min_all_range = min_all
+        n = len(msg.ranges)
+        key = (n, round(msg.angle_min, 5), round(msg.angle_increment, 6))
+        if self._scan_mask_key != key:
+            angles = msg.angle_min + np.arange(n, dtype=np.float32) * msg.angle_increment
+            wrapped = np.abs(np.arctan2(np.sin(angles), np.cos(angles)))
+            self._front_mask = wrapped <= self.front_cone_rad
+            self._rear_mask = wrapped >= (math.pi - self.rear_cone_rad)
+            self._scan_mask_key = key
+
+        arr = np.asarray(msg.ranges, dtype=np.float32)
+        valid = np.isfinite(arr) & (arr >= msg.range_min)
+        rmax = float(msg.range_max)
+        self.min_all_range = float(arr[valid].min()) if np.any(valid) else rmax
+        f_valid = valid & self._front_mask
+        self.min_front_range = float(arr[f_valid].min()) if np.any(f_valid) else rmax
+        r_valid = valid & self._rear_mask
+        self.min_rear_range = float(arr[r_valid].min()) if np.any(r_valid) else rmax
         self.last_scan_s = self._now_s()
 
     def _on_heartbeat(self, _msg: String) -> None:
@@ -502,7 +504,7 @@ class RobotAgentNode(Node):
 
         # Battery SOC update (sim-clock consistent)
         if self.is_charging:
-            delta_wh = self.charge_watts * (dt / 3600.0) * max(1.0, self.discharge_mult * 2.0)
+            delta_wh = self.charge_watts * (dt / 3600.0) * max(1.0, self.charge_rate_mult)
             self.battery_pct = min(100.0, self.battery_pct + (delta_wh / self.battery_capacity_wh) * 100.0)
         else:
             speed_ratio = min(1.0, abs(self.linear_vel) / 0.80)

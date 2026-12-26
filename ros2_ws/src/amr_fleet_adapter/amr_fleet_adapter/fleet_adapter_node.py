@@ -61,11 +61,17 @@ class RobotMissionState:
     assigned_charger: str = ""
     route_preview: list[str] = field(default_factory=list)
     rmf_itinerary_xy: list[list[float]] = field(default_factory=list)
+    rmf_itinerary_seq: int = 0
     nav2_path_xy: list[list[float]] = field(default_factory=list)
-    # Post-delivery waiting-bay vacate tracking
+    nav2_path_seq: int = 0
+    # Post-delivery waiting-bay vacate & real idle diagnostics
     vacating_to_wp: str = ""
     vacating_rmf_task_id: str = ""
     idle_since_sim_s: float = 0.0
+    idle_reason: str = ""
+    idle_reason_detail: str = ""
+    last_stalled_sim_s: float = -1e9
+    last_unknown_idle_log_sim_s: float = -1e9
     # Open-RMF EasyFullControl runtime handles
     easy_handle: Any = None
     current_activity: Any = None
@@ -95,11 +101,11 @@ class FleetAdapterNode(Node):
         super().__init__("amr_fleet_adapter")
 
         self.declare_parameter("fleet_config", "/workspace/config/fleet/standard_5.yaml")
-        self.declare_parameter("layout_config", "/workspace/config/warehouse/warehouse_layout.yaml")
+        self.declare_parameter("layout_config", "/workspace/config/warehouse/warehouse_large_layout.yaml")
         self.declare_parameter("rmf_fleet_config", "/workspace/config/rmf/fleet_config.yaml")
-        self.declare_parameter("rmf_nav_graph", "/workspace/config/rmf/warehouse_nav_graph.yaml")
+        self.declare_parameter("rmf_nav_graph", "/workspace/config/rmf/warehouse_large_nav_graph.yaml")
         self.declare_parameter("sim_engine", "gazebo")
-        self.declare_parameter("warehouse_layout_name", "warehouse_sorting")
+        self.declare_parameter("warehouse_layout_name", "warehouse_large")
         self.declare_parameter("task_seed", 42)
         self.declare_parameter("auto_tasks", False)
         self.declare_parameter("auto_interval_s", 12.0)
@@ -160,7 +166,11 @@ class FleetAdapterNode(Node):
         self._req_to_wms_task: dict[str, str] = {}           # rmf request_id -> wms task_id
         self._rmf_to_wms_task: dict[str, str] = {}           # rmf task_id -> wms task_id
         self._cancel_req_to_wms_task: dict[str, str] = {}    # cancel request_id -> wms task_id
+        self._cancel_req_sent_sim_s: dict[str, float] = {}   # wms_task_id -> cancel sent sim_s
         self._rmf_participant_id_to_robot: dict[int, str] = {}  # RMF participant id -> robot_id
+        self._active_neg_by_version: dict[int, set[str]] = {}   # conflict_version -> set(robot_id)
+        self._last_busy_pickups: set[str] = set()
+        self._last_busy_dropoffs: set[str] = set()
 
         for idx, r in enumerate(self.fleet_cfg["robots"]):
             rid = r["id"]
@@ -198,9 +208,13 @@ class FleetAdapterNode(Node):
                     "destination_station": "",
                     "route_waypoints": [],
                     "rmf_itinerary": [],
+                    "rmf_itinerary_seq": 0,
                     "nav2_path": [],
+                    "nav2_path_seq": 0,
                     "target_xy": None,
                     "is_vacating": False,
+                    "idle_reason": "NO_ELIGIBLE_TASK",
+                    "idle_reason_detail": "Initialized at standby bay",
                     "pose_wall_ts": round(time.time(), 4),
                     "distance_traveled_m": 0.0,
                     "waiting_time_s": 0.0,
@@ -413,40 +427,48 @@ class FleetAdapterNode(Node):
                     py = round(float(wp.position[1]), 3)
                     if not pts or math.hypot(px - pts[-1][0], py - pts[-1][1]) >= 0.08:
                         pts.append([px, py])
-            if len(pts) > 80:
-                step = max(1, len(pts) // 80)
+            if len(pts) > 120:
+                step = max(1, len(pts) // 120)
                 pts = pts[::step] + [pts[-1]]
             self.missions[rid].rmf_itinerary_xy = pts
+            self.missions[rid].rmf_itinerary_seq += 1
 
     def _on_rmf_itinerary_clear(self, msg: ItineraryClear) -> None:
         with self._lock:
             rid = self._rmf_participant_id_to_robot.get(int(msg.participant))
             if rid and rid in self.missions:
                 self.missions[rid].rmf_itinerary_xy = []
+                self.missions[rid].rmf_itinerary_seq += 1
 
     def _on_nav2_plan(self, robot_id: str, msg: NavPath) -> None:
         pts: list[list[float]] = []
         for ps in msg.poses:
             px = round(float(ps.pose.position.x), 3)
             py = round(float(ps.pose.position.y), 3)
-            if not pts or math.hypot(px - pts[-1][0], py - pts[-1][1]) >= 0.12:
+            if not pts or math.hypot(px - pts[-1][0], py - pts[-1][1]) >= 0.10:
                 pts.append([px, py])
         if msg.poses:
             last = msg.poses[-1].pose.position
             lx, ly = round(float(last.x), 3), round(float(last.y), 3)
             if not pts or math.hypot(lx - pts[-1][0], ly - pts[-1][1]) >= 0.04:
                 pts.append([lx, ly])
-        if len(pts) > 64:
-            step = max(1, len(pts) // 64)
+        if len(pts) > 120:
+            step = max(1, len(pts) // 120)
             pts = pts[::step] + [pts[-1]]
         with self._lock:
             m = self.missions.get(robot_id)
             if m is not None:
                 m.nav2_path_xy = pts
+                m.nav2_path_seq += 1
 
     def _on_rmf_neg_notice(self, msg: NegotiationNotice) -> None:
         with self._lock:
             self.rmf_negotiations_triggered += 1
+            rids = {
+                self._rmf_participant_id_to_robot.get(int(pid), f"rmf_p{pid}")
+                for pid in msg.participants
+            }
+            self._active_neg_by_version[int(msg.conflict_version)] = rids
             self.traffic._record_conflict(
                 f"rmf_p{msg.participants[0] if msg.participants else 0}",
                 f"rmf_p{msg.participants[1] if len(msg.participants) > 1 else 0}",
@@ -458,6 +480,7 @@ class FleetAdapterNode(Node):
     def _on_rmf_neg_done(self, msg: NegotiationConclusion) -> None:
         with self._lock:
             self.rmf_negotiations_concluded += 1
+            self._active_neg_by_version.pop(int(msg.conflict_version), None)
             loc = f"conflict_v{msg.conflict_version}"
             self.traffic.active_conflicts = [
                 c for c in self.traffic.active_conflicts
@@ -513,6 +536,30 @@ class FleetAdapterNode(Node):
             task = self.task_engine.tasks.get(wms_tid)
             if not task:
                 return
+            # Late-ACK duplicate prevention: if a stale request_id arrives AFTER this task was already
+            # re-dispatched or completed/cancelled, immediately cancel the late RMF booking!
+            if resp.get("success") and (
+                (task.rmf_request_id and msg.request_id != task.rmf_request_id)
+                or task.status in ("COMPLETED", "CANCELLED", "FAILED")
+            ):
+                late_rmf_tid = str(resp.get("state", {}).get("booking", {}).get("id", ""))
+                if late_rmf_tid:
+                    creq = ApiRequest()
+                    creq.request_id = f"cancel-late-{wms_tid}-{int(time.time() * 1000)}"
+                    creq.json_msg = json.dumps({
+                        "type": "cancel_task_request",
+                        "task_id": late_rmf_tid,
+                        "labels": ["late_ack_duplicate_guard"],
+                    })
+                    self.rmf_api_req_pub.publish(creq)
+                    self._log_event(
+                        "WARN",
+                        "RMF",
+                        f"Cancelled late-ACK duplicate RMF booking {late_rmf_tid} for {wms_tid}",
+                        task_id=wms_tid,
+                    )
+                return
+
             if resp.get("success"):
                 state_obj = resp.get("state", {})
                 rmf_tid = str(state_obj.get("booking", {}).get("id", ""))
@@ -600,7 +647,9 @@ class FleetAdapterNode(Node):
             m.current_wp = near_wp
             # Clear stale Nav2 path when robot is stationary/idle/charging
             if msg.state in ("IDLE", "CHARGING", "PICKING_UP", "DROPPING_OFF", "SAFE_STOP", "FAULT"):
-                m.nav2_path_xy = []
+                if m.nav2_path_xy:
+                    m.nav2_path_xy = []
+                    m.nav2_path_seq += 1
             target_xy = None
             if m.nav_dest_xyyaw is not None:
                 target_xy = [round(m.nav_dest_xyyaw[0], 3), round(m.nav_dest_xyyaw[1], 3)]
@@ -632,9 +681,13 @@ class FleetAdapterNode(Node):
                 "destination_station": m.target_wp or msg.destination_station,
                 "route_waypoints": list(m.route_preview),
                 "rmf_itinerary": list(m.rmf_itinerary_xy),
+                "rmf_itinerary_seq": m.rmf_itinerary_seq,
                 "nav2_path": list(m.nav2_path_xy),
+                "nav2_path_seq": m.nav2_path_seq,
                 "target_xy": target_xy,
                 "is_vacating": bool(m.vacating_to_wp),
+                "idle_reason": m.idle_reason,
+                "idle_reason_detail": m.idle_reason_detail,
                 "pose_wall_ts": round(now_wall, 4),
                 "distance_traveled_m": round(msg.distance_traveled_m, 2),
                 "waiting_time_s": round(msg.waiting_time_s, 2),
@@ -819,6 +872,14 @@ class FleetAdapterNode(Node):
                         ctask.rmf_task_id = rmf_tid
                         self._rmf_to_wms_task[rmf_tid] = ctask.task_id
                 else:
+                    # Clean up phantom charging task on direct request rejection
+                    ctask.status = "FAILED"
+                    ctask.error_message = f"RMF rejected direct charge: {resp}"
+                    if m.active_task_id == ctask.task_id:
+                        m.active_task_id = ""
+                        m.assigned_charger = ""
+                        m.target_wp = ""
+                    self._release_charger(m.robot_id)
                     self._log_event(
                         "WARN",
                         "CHARGING",
@@ -967,6 +1028,7 @@ class FleetAdapterNode(Node):
             elif dt.rmf_task_id and age_s > 120.0 and not dt.rmf_cancel_pending:
                 # Explicit cancellation request before ever re-queueing!
                 dt.rmf_cancel_pending = True
+                self._cancel_req_sent_sim_s[dt.task_id] = now_sim
                 creq_id = f"cancel-stale-{dt.task_id}-{int(time.time() * 1000)}"
                 self._cancel_req_to_wms_task[creq_id] = dt.task_id
                 creq = ApiRequest()
@@ -980,9 +1042,35 @@ class FleetAdapterNode(Node):
                 self._log_event(
                     "WARN",
                     "RMF",
-                    f"Dispatched {dt.task_id} ({dt.rmf_task_id}) unassigned >30s -> sent cancel_task_request",
+                    f"Dispatched {dt.task_id} ({dt.rmf_task_id}) unassigned >120s -> sent cancel_task_request",
                     task_id=dt.task_id,
                 )
+            elif dt.rmf_cancel_pending:
+                # Recovery if cancel_task_response ACK itself was lost (>15s) and no robot is running rmf_task_id
+                sent_at = self._cancel_req_sent_sim_s.get(dt.task_id, now_sim)
+                if (now_sim - sent_at) > 15.0:
+                    still_active = False
+                    for om in self.missions.values():
+                        if om.easy_handle is not None:
+                            try:
+                                if str(om.easy_handle.more().current_task_id()) == dt.rmf_task_id:
+                                    still_active = True
+                                    break
+                            except Exception:
+                                pass
+                    if not still_active:
+                        dt.rmf_cancel_pending = False
+                        dt.status = "PENDING"
+                        dt.started_time = 0.0
+                        dt.rmf_request_id = ""
+                        dt.rmf_task_id = ""
+                        dt.assigned_robot = ""
+                        self._log_event(
+                            "WARN",
+                            "RMF",
+                            f"Cancel ACK timeout (>15s) for {dt.task_id}; verified inactive -> safely re-queued PENDING",
+                            task_id=dt.task_id,
+                        )
 
         dispatched_waiting = [
             t for t in self.task_engine.tasks.values()
@@ -1031,6 +1119,8 @@ class FleetAdapterNode(Node):
             if t.source != "charging"
             and t.status in ("DISPATCHED", "ASSIGNED", "PICKING_UP", "IN_TRANSIT", "DROPPING_OFF")
         } | (immovable_occupied_stations & set(self.sorting_stations))
+        self._last_busy_pickups = set(busy_pickups)
+        self._last_busy_dropoffs = set(busy_dropoffs)
 
         for task in self.task_engine.pending_tasks_sorted():
             if open_slots <= 0:
@@ -1447,7 +1537,10 @@ class FleetAdapterNode(Node):
                             m.active_task_id = ""
                             m.target_wp = ""
                             m.route_preview = []
+                            m.rmf_itinerary_xy = []
+                            m.rmf_itinerary_seq += 1
                             m.nav2_path_xy = []
+                            m.nav2_path_seq += 1
                             m.vacating_to_wp = ""
                             m.vacating_rmf_task_id = ""
                             m.idle_since_sim_s = now_sim
@@ -1495,7 +1588,10 @@ class FleetAdapterNode(Node):
                             m.assigned_charger = ""
                             m.target_wp = ""
                             m.route_preview = []
+                            m.rmf_itinerary_xy = []
+                            m.rmf_itinerary_seq += 1
                             m.nav2_path_xy = []
+                            m.nav2_path_seq += 1
                             m.idle_since_sim_s = now_sim
                             self._release_charger(rid)
                             self._send_agent_cmd(rid, {"action": "idle"})
@@ -1561,7 +1657,10 @@ class FleetAdapterNode(Node):
                         m.vacating_rmf_task_id = ""
                         m.target_wp = ""
                         m.route_preview = []
+                        m.rmf_itinerary_xy = []
+                        m.rmf_itinerary_seq += 1
                         m.nav2_path_xy = []
+                        m.nav2_path_seq += 1
                         self._send_agent_cmd(rid, {"action": "idle"})
                     continue
 
@@ -1640,6 +1739,7 @@ class FleetAdapterNode(Node):
                 task_id=m.active_task_id,
             )
             m.nav_cmd_sent_key = ""
+            m.last_stalled_sim_s = now_sim
             if m.easy_handle is not None:
                 try:
                     m.easy_handle.more().replan()
@@ -1648,12 +1748,143 @@ class FleetAdapterNode(Node):
 
         self.traffic.clear_stale_conflicts()
 
+    def _update_robot_diagnostics(self) -> None:
+        """
+        Compute real, evidence-backed robot idle/waiting diagnostics (Phase 7.3 Section 4).
+        NEVER assigns guessed labels — emits `UNKNOWN` + diagnostic WARN log if an IDLE
+        eligible robot has feasible pending tasks without an identified blocker.
+        """
+        now_sim = self._now_sim()
+        sorting_tasks = [t for t in self.task_engine.tasks.values() if t.source != "charging"]
+        pending = [t for t in sorting_tasks if t.status == "PENDING"]
+        dispatched = [t for t in sorting_tasks if t.status == "DISPATCHED"]
+        neg_robots: set[str] = set()
+        for rset in self._active_neg_by_version.values():
+            neg_robots |= rset
+
+        # Recompute live busy bays so diagnostics stay accurate even when open_slots == 0
+        immovable: set[str] = set()
+        for om in self.missions.values():
+            if om.current_wp in self.inbound_stations or om.current_wp in self.sorting_stations:
+                wp = self.traffic.waypoints.get(om.current_wp)
+                if wp and math.hypot(float(om.telemetry["x"]) - wp.x, float(om.telemetry["y"]) - wp.y) <= 0.85:
+                    if (
+                        om.active_task_id
+                        or om.decommissioned
+                        or om.telemetry.get("software_stopped")
+                        or not om.telemetry.get("connected", True)
+                        or om.telemetry.get("has_payload")
+                        or om.telemetry.get("state") in ("FAULT", "SAFE_STOP", "CHARGING", "PICKING_UP", "DROPPING_OFF")
+                    ):
+                        immovable.add(om.current_wp)
+
+        busy_pu = {
+            t.pickup_station
+            for t in sorting_tasks
+            if t.status in ("DISPATCHED", "ASSIGNED", "PICKING_UP")
+            and t.phase in ("TO_PICKUP", "PICKING_UP")
+        } | (immovable & set(self.inbound_stations))
+        busy_do = {
+            t.dropoff_station
+            for t in sorting_tasks
+            if t.status in ("DISPATCHED", "ASSIGNED", "PICKING_UP", "IN_TRANSIT", "DROPPING_OFF")
+        } | (immovable & set(self.sorting_stations))
+
+        for rid, m in self.missions.items():
+            t = m.telemetry
+            st = str(t.get("state", "IDLE"))
+            nav_st = str(t.get("nav_state", "IDLE"))
+            bat = float(t.get("battery_pct", 100.0))
+
+            reason = ""
+            detail = ""
+
+            if t.get("software_stopped") or m.decommissioned or not t.get("connected", True) or st in ("FAULT", "SAFE_STOP"):
+                reason = "ROBOT_UNAVAILABLE"
+                detail = str(t.get("error_message") or f"state={st}, connected={t.get('connected')}, decommissioned={m.decommissioned}")
+            elif not t.get("localization_ok", False):
+                reason = "ROBOT_UNAVAILABLE"
+                detail = "Waiting for AMCL/EKF map->base_footprint TF"
+            elif t.get("is_charging") or st == "CHARGING":
+                reason = "CHARGING"
+                detail = f"Charging at {m.assigned_charger or m.current_wp} ({bat:.1f}%)"
+            elif bat < self.low_bat_pct:
+                reason = "LOW_BATTERY"
+                detail = f"Battery {bat:.1f}% < {self.low_bat_pct:.0f}% threshold"
+            elif m.vacating_to_wp:
+                reason = "MOVING_TO_WAITING_BAY"
+                detail = f"Vacating station -> {m.vacating_to_wp}"
+            elif m.hold_requested or st == "WAITING_TRAFFIC" or rid in neg_robots:
+                reason = "RMF_NEGOTIATION"
+                detail = "Yielding for Open-RMF traffic negotiation"
+            elif (
+                nav_st in ("REJECTED", "FAILED", "NAV2_UNAVAILABLE")
+                or nav_st.startswith("ABORTED")
+                or (now_sim - m.last_stalled_sim_s) < 15.0
+            ):
+                reason = "NAVIGATION_BLOCKED"
+                detail = f"Nav2/progress recovery ({nav_st})"
+            elif m.active_task_id:
+                reason = ""
+                detail = ""
+            else:
+                # Robot is IDLE and eligible — determine exact queue/RMF/station cause
+                timed_out = [
+                    dt for dt in dispatched
+                    if dt.rmf_cancel_pending or (dt.started_time > 0 and not dt.rmf_task_id and (now_sim - dt.started_time) > 10.0)
+                ]
+                if timed_out:
+                    reason = "DISPATCH_TIMEOUT"
+                    detail = f"Awaiting RMF recovery for {timed_out[0].task_id}"
+                elif dispatched:
+                    reason = "WAITING_RMF_ASSIGNMENT"
+                    detail = f"Pending RMF award ({dispatched[0].task_id})"
+                elif not pending:
+                    reason = "NO_ELIGIBLE_TASK"
+                    detail = "Task queue empty"
+                else:
+                    feasible = [
+                        pt for pt in pending
+                        if pt.pickup_station not in busy_pu and pt.dropoff_station not in busy_do
+                    ]
+                    if not feasible:
+                        pu_blocked = [pt.pickup_station for pt in pending if pt.pickup_station in busy_pu]
+                        do_blocked = [pt.dropoff_station for pt in pending if pt.dropoff_station in busy_do]
+                        if pu_blocked and len(pu_blocked) >= len(do_blocked):
+                            reason = "PICKUP_STATION_OCCUPIED"
+                            detail = f"Pickup busy: {', '.join(sorted(set(pu_blocked)))}"
+                        else:
+                            reason = "DROPOFF_STATION_OCCUPIED"
+                            detail = f"Dropoff busy: {', '.join(sorted(set(do_blocked)))}"
+                    else:
+                        # Feasible task exists & robot is eligible -> genuine UNKNOWN diagnostic!
+                        reason = "UNKNOWN"
+                        detail = (
+                            f"Eligible IDLE at {m.current_wp} while {len(feasible)} feasible task(s) pending "
+                            f"({feasible[0].task_id}: {feasible[0].pickup_station}->{feasible[0].dropoff_station})"
+                        )
+                        if (now_sim - m.last_unknown_idle_log_sim_s) > 15.0 and (now_sim - m.idle_since_sim_s) > 3.0:
+                            m.last_unknown_idle_log_sim_s = now_sim
+                            self._log_event(
+                                "WARN",
+                                "DIAGNOSTIC",
+                                f"UNKNOWN IDLE on {rid}: {detail} (commission={m.commission_accept_dispatched}, rmf_active={self.rmf_adapter_active})",
+                                robot_id=rid,
+                                task_id=feasible[0].task_id,
+                            )
+
+            m.idle_reason = reason
+            m.idle_reason_detail = detail
+            m.telemetry["idle_reason"] = reason
+            m.telemetry["idle_reason_detail"] = detail
+
     def _fleet_tick(self) -> None:
         with self._lock:
             self._check_battery_and_charging()
             self._dispatch_pending_tasks_to_rmf()
             self._maybe_vacate_idle_robots()
             self._sync_rmf_and_execute()
+            self._update_robot_diagnostics()
 
     def _snapshot_tick(self) -> None:
         with self._lock:
