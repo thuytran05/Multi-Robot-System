@@ -48,7 +48,7 @@ const NAV_ITEMS: Array<{ id: PageId; label: string; icon: React.ComponentType<{ 
 
 export default function App() {
   const [page, setPage] = useState<PageId>('overview');
-  const { layout, snapshot, wsConnected, telemetryRef, clearTrails } = useFleetStream();
+  const { layout, snapshot, wsConnected, telemetryRef } = useFleetStream();
   const [selectedRobotId, setSelectedRobotId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -265,7 +265,6 @@ export default function App() {
                     robots={robots}
                     selectedRobotId={selectedRobotId}
                     onSelectRobot={setSelectedRobotId}
-                    onClearTrails={clearTrails}
                     compact
                   />
                 </div>
@@ -311,7 +310,6 @@ export default function App() {
                   robots={robots}
                   selectedRobotId={selectedRobotId}
                   onSelectRobot={setSelectedRobotId}
-                  onClearTrails={clearTrails}
                 />
               </div>
 
@@ -340,6 +338,12 @@ export default function App() {
                     <InfoRow label="Payload" value={selectedRobot.has_payload ? selectedRobot.payload_id : 'Empty'} />
                     <InfoRow label="Localization" value={selectedRobot.localization_ok ? 'AMCL + EKF OK' : 'Waiting TF'} />
                     <InfoRow label="Nav State" value={selectedRobot.nav_state} />
+                    <InfoRow label="Diagnostic Reason" value={selectedRobot.idle_reason || 'ACTIVE'} />
+                    {selectedRobot.idle_reason_detail && (
+                      <div className="p-2 rounded bg-slate-950 border border-slate-800 text-[11px] text-amber-300 font-mono">
+                        {selectedRobot.idle_reason_detail}
+                      </div>
+                    )}
                     <InfoRow label="Connectivity" value={selectedRobot.connected ? 'ONLINE' : 'DISCONNECTED'} />
                     {selectedRobot.error_message && (
                       <div className="p-2 rounded bg-red-500/15 border border-red-500/40 text-red-200">
@@ -411,6 +415,12 @@ export default function App() {
                           <span className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${getStateVisual(r.state).badgeClass}`}>
                             {getStateVisual(r.state).shortIcon} {r.state}
                           </span>
+                          {r.idle_reason && (
+                            <div className="text-[10px] font-mono text-amber-300 mt-1" title={r.idle_reason_detail || ''}>
+                              {r.idle_reason}
+                              {r.idle_reason_detail ? ` · ${r.idle_reason_detail}` : ''}
+                            </div>
+                          )}
                           {r.error_message && <div className="text-[10px] text-red-400 mt-1">{r.error_message}</div>}
                         </td>
                         <td className="p-3">
@@ -806,10 +816,10 @@ export default function App() {
                 </div>
 
                 <div className="space-y-2 pt-2 border-t border-slate-800">
-                  <div className="text-slate-400 font-semibold">Deferred Features (Honest Disabled Controls)</div>
+                  <div className="text-slate-400 font-semibold">Operational Profile Notice</div>
                   <button disabled className="w-full py-2 px-3 rounded-lg bg-slate-800 text-slate-500 cursor-not-allowed flex items-center justify-between">
-                    <span>Hot-Swap Fleet Size (1/5/10/20)</span>
-                    <span className="text-[10px]">Use CLI: make demo-5 / scale-10</span>
+                    <span>Switch Profile (5-Robot Standard / 1-Robot Debug)</span>
+                    <span className="text-[10px]">Use CLI: make demo-5-gpu / demo-1-gpu</span>
                   </button>
                   <button disabled className="w-full py-2 px-3 rounded-lg bg-slate-800 text-slate-500 cursor-not-allowed flex items-center justify-between">
                     <span>Real Hardware ESP32-S3 Firmware Control</span>

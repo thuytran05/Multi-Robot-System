@@ -23,9 +23,13 @@ export interface RobotTelemetry {
   destination_station: string;
   route_waypoints: string[];
   rmf_itinerary?: Array<[number, number]>;
+  rmf_itinerary_seq?: number;
   nav2_path?: Array<[number, number]>;
+  nav2_path_seq?: number;
   target_xy?: [number, number] | null;
   is_vacating?: boolean;
+  idle_reason?: string;
+  idle_reason_detail?: string;
   pose_wall_ts?: number;
   distance_traveled_m: number;
   waiting_time_s: number;

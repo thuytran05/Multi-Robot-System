@@ -15,8 +15,6 @@ export interface RobotLiveTrack {
   curr: RobotPoseSample;
   dtMs: number;
   telemetry: RobotTelemetry;
-  /** Bounded ring buffer of actual traveled world coordinates [x, y] */
-  trail: Array<[number, number]>;
 }
 
 export interface LiveTelemetryStore {
@@ -28,10 +26,7 @@ export interface LiveTelemetryStore {
   avgPayloadBytes: number;
 }
 
-const MAX_TRAIL_POINTS = 320;
-const MIN_TRAIL_STEP_M = 0.08;
-const TELEPORT_RESET_M = 2.5;
-const UI_STATE_THROTTLE_MS = 280; // ~3.5 Hz React UI table/KPI updates; Canvas runs independently at 60 FPS!
+const UI_STATE_THROTTLE_MS = 280; // ~3.5 Hz React UI table/KPI updates; LiveMapCanvas runs independently at 60 FPS!
 
 export function useFleetStream() {
   const [layout, setLayout] = useState<WarehouseLayout | null>(null);
@@ -75,7 +70,7 @@ export function useFleetStream() {
       store.telemetryHz = spanS > 0.05 ? Number(((tsList.length - 1) / spanS).toFixed(1)) : 0;
     }
 
-    // Update per-robot interpolation state & actual traveled trajectory ring buffer
+    // Update per-robot interpolation endpoints (Actual Trail ring buffer removed in Phase 7.3)
     const robots = data.robots || {};
     const activeIds = new Set(Object.keys(robots));
     for (const oldId of Object.keys(store.tracks)) {
@@ -97,13 +92,10 @@ export function useFleetStream() {
           curr: sample,
           dtMs: 120,
           telemetry: rob,
-          trail: [[rob.x, rob.y]],
         };
       } else {
         const moved = Math.hypot(rob.x - existing.curr.x, rob.y - existing.curr.y);
         const yawDiff = Math.abs(rob.yaw - existing.curr.yaw);
-
-        // Only advance interpolation endpoints when pose/yaw actually updated (or after stale interval)
         if (moved > 0.001 || yawDiff > 0.002 || now - existing.curr.rxTime > 180) {
           const dt = Math.min(350, Math.max(60, now - existing.curr.rxTime));
           existing.prev = existing.curr;
@@ -111,23 +103,10 @@ export function useFleetStream() {
           existing.dtMs = dt;
         }
         existing.telemetry = rob;
-
-        // Ring buffer for actual traveled trajectory (reset cleanly on teleport/respawn)
-        if (moved > TELEPORT_RESET_M) {
-          existing.trail = [[rob.x, rob.y]];
-        } else {
-          const lastPt = existing.trail[existing.trail.length - 1];
-          if (!lastPt || Math.hypot(rob.x - lastPt[0], rob.y - lastPt[1]) >= MIN_TRAIL_STEP_M) {
-            existing.trail.push([rob.x, rob.y]);
-            if (existing.trail.length > MAX_TRAIL_POINTS) {
-              existing.trail.shift();
-            }
-          }
-        }
       }
     }
 
-    // Refresh layout if backend switched warehouse map
+    // Refresh layout automatically if backend switched warehouse map
     if (data.warehouse_layout && data.warehouse_layout !== layoutNameRef.current) {
       layoutNameRef.current = data.warehouse_layout;
       api.getLayout().then(setLayout).catch(() => {});
@@ -137,13 +116,6 @@ export function useFleetStream() {
     if (now - lastUiCommitRef.current >= UI_STATE_THROTTLE_MS) {
       lastUiCommitRef.current = now;
       setSnapshot(data);
-    }
-  }, []);
-
-  const clearTrails = useCallback(() => {
-    const tracks = telemetryRef.current.tracks;
-    for (const tr of Object.values(tracks)) {
-      tr.trail = [[tr.curr.x, tr.curr.y]];
     }
   }, []);
 
@@ -199,6 +171,5 @@ export function useFleetStream() {
     snapshot,
     wsConnected,
     telemetryRef,
-    clearTrails,
   };
 }
