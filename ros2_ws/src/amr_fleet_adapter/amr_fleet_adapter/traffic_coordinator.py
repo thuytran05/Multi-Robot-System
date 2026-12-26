@@ -58,10 +58,44 @@ class RobotProgressState:
 class TrafficCoordinator:
     """Traffic safety monitor, progress/livelock auditor, and graph coordinator."""
 
-    # Robot chassis is 0.42m x 0.36m (circumscribed radius 0.277m -> diameter 0.553m).
-    # Hard collision threshold = 0.50m center-to-center; near-miss warning = 0.65m.
+    # Robot chassis is 0.42m x 0.36m (half_length=0.21m, half_width=0.18m, circumscribed radius=0.277m).
+    # Collision is detected via exact 2D OBB (SAT) footprint overlap when yaw is available,
+    # with center-to-center fallback (< 0.44m) when yaw is omitted; near-miss warning = 0.65m center / 0.18m OBB gap.
+    ROBOT_HALF_LENGTH_M = 0.21
+    ROBOT_HALF_WIDTH_M = 0.18
     COLLISION_DIST_M = 0.50
     NEAR_MISS_DIST_M = 0.65
+    OBB_NEAR_MISS_GAP_M = 0.18
+
+    @staticmethod
+    def obb_separation_gap(
+        xa: float, ya: float, yawa: float,
+        xb: float, yb: float, yawb: float,
+        half_l: float = 0.21, half_w: float = 0.18,
+    ) -> float:
+        """
+        Compute signed Separating Axis Theorem (SAT) gap between two oriented robot boxes.
+        Returns <= 0.0 when boxes overlap (true footprint collision), or positive minimum gap (m).
+        """
+        ca, sa = math.cos(yawa), math.sin(yawa)
+        cb, sb = math.cos(yawb), math.sin(yawb)
+        dx = xb - xa
+        dy = yb - ya
+        axes = (
+            (ca, sa),    # A local X
+            (-sa, ca),   # A local Y
+            (cb, sb),    # B local X
+            (-sb, cb),   # B local Y
+        )
+        max_gap = -float("inf")
+        for ax, ay in axes:
+            center_proj = abs(dx * ax + dy * ay)
+            rad_a = half_l * abs(ca * ax + sa * ay) + half_w * abs(-sa * ax + ca * ay)
+            rad_b = half_l * abs(cb * ax + sb * ay) + half_w * abs(-sb * ax + cb * ay)
+            gap = center_proj - (rad_a + rad_b)
+            if gap > max_gap:
+                max_gap = gap
+        return max_gap
 
     def __init__(
         self,
@@ -87,10 +121,12 @@ class TrafficCoordinator:
         self.active_conflicts: list[TrafficConflict] = []
         self.deadlock_count: int = 0
         self.collision_count: int = 0
+        self.obb_collision_count: int = 0
         self.near_miss_count: int = 0
         self.no_progress_count: int = 0
         self.livelock_count: int = 0
         self.min_inter_robot_dist_m: float = 999.0
+        self.min_obb_clearance_m: float = 999.0
         self._collision_pairs: set[tuple[str, str]] = set()
         self._near_miss_pairs: set[tuple[str, str]] = set()
         self._progress: dict[str, RobotProgressState] = {}
@@ -189,34 +225,56 @@ class TrafficCoordinator:
         return total
 
     def update_occupied_zones(
-        self, robot_poses: dict[str, tuple[float, float]], faulted_robots: set[str]
+        self,
+        robot_poses: dict[str, tuple[float, ...]],
+        faulted_robots: set[str],
     ) -> None:
-        """Keep occupied zones updated, preserve faulted zones, and audit physical collisions."""
+        """Keep occupied zones updated, preserve faulted zones, and audit physical OBB + proximity collisions."""
         self.blocked_zones.clear()
-        for rid, (rx, ry) in robot_poses.items():
+        for rid, pose in robot_poses.items():
+            rx, ry = float(pose[0]), float(pose[1])
             near = self.nearest_waypoint(rx, ry)
             if rid in faulted_robots:
                 self.blocked_zones[near] = f"Robot {rid} stopped/faulted - zone held"
                 self.vertex_locks[near] = rid
 
-        # Check physical proximity collisions (< 0.50m) & near-misses (< 0.65m)
+        # Check exact OBB footprint overlap (when yaw provided) + center-to-center proximity
         rids = sorted(robot_poses.keys())
         current_colliding: set[tuple[str, str]] = set()
         current_near: set[tuple[str, str]] = set()
         for i in range(len(rids)):
             for j in range(i + 1, len(rids)):
                 ra, rb = rids[i], rids[j]
-                xa, ya = robot_poses[ra]
-                xb, yb = robot_poses[rb]
+                pa = robot_poses[ra]
+                pb = robot_poses[rb]
+                xa, ya = float(pa[0]), float(pa[1])
+                xb, yb = float(pb[0]), float(pb[1])
                 dist = math.hypot(xa - xb, ya - yb)
                 if dist < self.min_inter_robot_dist_m:
                     self.min_inter_robot_dist_m = round(dist, 3)
+
+                has_yaw = len(pa) >= 3 and len(pb) >= 3
+                if has_yaw:
+                    obb_gap = self.obb_separation_gap(
+                        xa, ya, float(pa[2]), xb, yb, float(pb[2]),
+                        self.ROBOT_HALF_LENGTH_M, self.ROBOT_HALF_WIDTH_M,
+                    )
+                    if obb_gap < self.min_obb_clearance_m:
+                        self.min_obb_clearance_m = round(obb_gap, 3)
+                    is_collision = obb_gap <= 0.0
+                    is_near = (not is_collision) and (obb_gap < self.OBB_NEAR_MISS_GAP_M or dist < self.NEAR_MISS_DIST_M)
+                else:
+                    is_collision = dist < self.COLLISION_DIST_M
+                    is_near = (not is_collision) and dist < self.NEAR_MISS_DIST_M
+
                 pair = (ra, rb)
-                if dist < self.COLLISION_DIST_M:
+                if is_collision:
                     current_colliding.add(pair)
                     if pair not in self._collision_pairs:
                         self.collision_count += 1
-                elif dist < self.NEAR_MISS_DIST_M:
+                        if has_yaw:
+                            self.obb_collision_count += 1
+                elif is_near:
                     current_near.add(pair)
                     if pair not in self._near_miss_pairs:
                         self.near_miss_count += 1
@@ -417,9 +475,11 @@ class TrafficCoordinator:
             ],
             "deadlock_count": self.deadlock_count,
             "collision_count": self.collision_count,
+            "obb_collision_count": self.obb_collision_count,
             "near_miss_count": self.near_miss_count,
             "no_progress_count": self.no_progress_count,
             "livelock_count": self.livelock_count,
             "min_inter_robot_dist_m": round(self.min_inter_robot_dist_m, 3) if self.min_inter_robot_dist_m < 900 else None,
+            "min_obb_clearance_m": round(self.min_obb_clearance_m, 3) if self.min_obb_clearance_m < 900 else None,
             "active_conflict_count": len(self.active_conflicts),
         }

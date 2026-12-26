@@ -70,7 +70,12 @@ class RobotAgentNode(Node):
         self.declare_parameter("front_stop_dist_m", 0.36)
         self.declare_parameter("front_slow_dist_m", 0.55)
         self.declare_parameter("front_cone_deg", 40.0)
+        self.declare_parameter("rear_stop_dist_m", 0.32)
+        self.declare_parameter("rear_slow_dist_m", 0.48)
+        self.declare_parameter("rear_cone_deg", 45.0)
+        self.declare_parameter("rotate_caution_dist_m", 0.28)
         self.declare_parameter("scan_timeout_s", 2.0)
+        self.declare_parameter("scan_startup_grace_s", 12.0)
         self.declare_parameter("require_fleet_heartbeat", True)
         self.declare_parameter("heartbeat_timeout_s", 6.0)
         self.declare_parameter("heartbeat_startup_grace_s", 20.0)
@@ -119,7 +124,12 @@ class RobotAgentNode(Node):
         self.front_stop_dist_m: float = float(self.get_parameter("front_stop_dist_m").value)
         self.front_slow_dist_m: float = float(self.get_parameter("front_slow_dist_m").value)
         self.front_cone_rad: float = math.radians(float(self.get_parameter("front_cone_deg").value))
+        self.rear_stop_dist_m: float = float(self.get_parameter("rear_stop_dist_m").value)
+        self.rear_slow_dist_m: float = float(self.get_parameter("rear_slow_dist_m").value)
+        self.rear_cone_rad: float = math.radians(float(self.get_parameter("rear_cone_deg").value))
+        self.rotate_caution_dist_m: float = float(self.get_parameter("rotate_caution_dist_m").value)
         self.scan_timeout_s: float = float(self.get_parameter("scan_timeout_s").value)
+        self.scan_startup_grace_s: float = float(self.get_parameter("scan_startup_grace_s").value)
         self.require_heartbeat: bool = bool(self.get_parameter("require_fleet_heartbeat").value)
         self.heartbeat_timeout_s: float = float(self.get_parameter("heartbeat_timeout_s").value)
         self.heartbeat_startup_grace_s: float = float(self.get_parameter("heartbeat_startup_grace_s").value)
@@ -131,6 +141,8 @@ class RobotAgentNode(Node):
         self.last_nav_cmd_s: float = -1e9
         self.last_scan_s: float = -1e9
         self.min_front_range: float = 10.0
+        self.min_rear_range: float = 10.0
+        self.min_all_range: float = 10.0
 
         # Goal tracking
         self.active_goal_xy: tuple[float, float, float] | None = None
@@ -163,7 +175,7 @@ class RobotAgentNode(Node):
         # Timers (driven by ROS clock -> consistent with /clock in Gazebo mode)
         self._last_tick_s = self._now_s()
         self.safety_timer = self.create_timer(0.05, self._safety_and_control_tick)  # 20 Hz
-        self.telemetry_timer = self.create_timer(0.20, self._telemetry_tick)        # 5 Hz
+        self.telemetry_timer = self.create_timer(0.10, self._telemetry_tick)        # 10 Hz for smooth dashboard interpolation
 
         self.get_logger().info(
             f"RobotAgent started for {self.robot_id} (engine={self.sim_engine}, nav2={self.use_nav2}, "
@@ -187,16 +199,27 @@ class RobotAgentNode(Node):
     def _on_scan(self, msg: LaserScan) -> None:
         if not msg.ranges:
             return
-        min_d = msg.range_max
+        min_front = msg.range_max
+        min_rear = msg.range_max
+        min_all = msg.range_max
+        rear_threshold = math.pi - self.rear_cone_rad
         for i, r in enumerate(msg.ranges):
             if not math.isfinite(r) or r < msg.range_min:
                 continue
+            if r < min_all:
+                min_all = r
             angle = msg.angle_min + i * msg.angle_increment
             angle = math.atan2(math.sin(angle), math.cos(angle))
-            if abs(angle) <= self.front_cone_rad:
-                if r < min_d:
-                    min_d = r
-        self.min_front_range = min_d
+            abs_a = abs(angle)
+            if abs_a <= self.front_cone_rad:
+                if r < min_front:
+                    min_front = r
+            elif abs_a >= rear_threshold:
+                if r < min_rear:
+                    min_rear = r
+        self.min_front_range = min_front
+        self.min_rear_range = min_rear
+        self.min_all_range = min_all
         self.last_scan_s = self._now_s()
 
     def _on_heartbeat(self, _msg: String) -> None:
@@ -348,6 +371,8 @@ class RobotAgentNode(Node):
         if not self.nav2_client.wait_for_server(timeout_sec=0.5):
             self.nav_state = "NAV2_UNAVAILABLE"
             return
+        # Cancel any currently active Nav2 goal before dispatching a new one
+        self._cancel_nav2_goal()
         self.nav2_goal_seq += 1
         seq = self.nav2_goal_seq
         goal = NavigateToPose.Goal()
@@ -366,12 +391,20 @@ class RobotAgentNode(Node):
         send_future.add_done_callback(lambda f, s=seq: self._on_nav2_goal_response(f, s))
 
     def _on_nav2_goal_response(self, future: Any, seq: int) -> None:
-        if seq != self.nav2_goal_seq:
-            return
         try:
             handle = future.result()
         except Exception:
-            self.nav_state = "FAILED"
+            if seq == self.nav2_goal_seq:
+                self.nav_state = "FAILED"
+            return
+        # Race-condition guard: if a newer goal or stop superseded this request while in flight,
+        # immediately cancel the late-accepted Nav2 handle so no orphaned goal executes!
+        if seq != self.nav2_goal_seq or self.software_stopped or not self.connected or self.active_goal_xy is None:
+            if handle and handle.accepted:
+                try:
+                    handle.cancel_goal_async()
+                except Exception:
+                    pass
             return
         if not handle or not handle.accepted:
             self.nav_state = "REJECTED"
@@ -383,6 +416,7 @@ class RobotAgentNode(Node):
     def _on_nav2_result(self, future: Any, seq: int) -> None:
         if seq != self.nav2_goal_seq:
             return
+        self.nav2_goal_handle = None
         try:
             res = future.result()
             status = res.status
@@ -496,11 +530,18 @@ class RobotAgentNode(Node):
                 out_cmd.linear.x = self.last_nav_cmd.linear.x
                 out_cmd.angular.z = self.last_nav_cmd.angular.z
 
-        # Local LiDAR front collision safety guard (proportional slowdown + hard stop + stale scan guard)
-        if out_cmd.linear.x > 0.0:
-            if self.use_nav2 and self.last_scan_s > 0.0 and (now_s - self.last_scan_s) > self.scan_timeout_s:
+        # Local LiDAR 360° safety guard:
+        # 1. Missing/stale LiDAR scan guard (in Gazebo/Nav2 mode after startup grace)
+        if self.use_nav2:
+            scan_missing = self.last_scan_s <= 0.0 and (now_s - self._started_ros_s) > self.scan_startup_grace_s
+            scan_stale = self.last_scan_s > 0.0 and (now_s - self.last_scan_s) > self.scan_timeout_s
+            if scan_missing or scan_stale:
                 out_cmd.linear.x = 0.0
-            elif self.min_front_range < self.front_stop_dist_m:
+                out_cmd.angular.z = 0.0
+
+        # 2. Forward obstacle slowdown & hard stop
+        if out_cmd.linear.x > 0.0:
+            if self.min_front_range < self.front_stop_dist_m:
                 out_cmd.linear.x = 0.0
             elif self.min_front_range < self.front_slow_dist_m:
                 scale = max(
@@ -509,6 +550,22 @@ class RobotAgentNode(Node):
                     / max(0.05, self.front_slow_dist_m - self.front_stop_dist_m),
                 )
                 out_cmd.linear.x *= scale
+
+        # 3. Reverse obstacle slowdown & hard stop
+        elif out_cmd.linear.x < 0.0:
+            if self.min_rear_range < self.rear_stop_dist_m:
+                out_cmd.linear.x = 0.0
+            elif self.min_rear_range < self.rear_slow_dist_m:
+                scale = max(
+                    0.15,
+                    (self.min_rear_range - self.rear_stop_dist_m)
+                    / max(0.05, self.rear_slow_dist_m - self.rear_stop_dist_m),
+                )
+                out_cmd.linear.x *= scale
+
+        # 4. Tight-clearance rotation speed cap so rectangular corners do not clip obstacles
+        if abs(out_cmd.angular.z) > 0.40 and self.min_all_range < self.rotate_caution_dist_m:
+            out_cmd.angular.z = math.copysign(0.40, out_cmd.angular.z)
 
         self.cmd_vel_pub.publish(out_cmd)
 

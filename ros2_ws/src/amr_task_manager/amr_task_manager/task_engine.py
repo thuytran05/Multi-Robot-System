@@ -37,6 +37,7 @@ class SortingTask:
     phase: str = "TO_PICKUP"  # TO_PICKUP | PICKING_UP | TO_DROPOFF | DROPPING_OFF | TO_CHARGER | CHARGING
     rmf_task_id: str = ""
     rmf_request_id: str = ""
+    rmf_cancel_pending: bool = False
     pre_pause_status: str = ""
     payload_picked_up: bool = False
     payload_dropped_off: bool = False
@@ -340,6 +341,10 @@ class TaskEngine:
             if t.completed_time > t.started_time > 0
         ]
         avg_time = round(sum(durations) / len(durations), 2) if durations else 0.0
+        per_robot_completed: dict[str, int] = {}
+        for t in completed:
+            if t.assigned_robot:
+                per_robot_completed[t.assigned_robot] = per_robot_completed.get(t.assigned_robot, 0) + 1
 
         return {
             "total_tasks": len(all_tasks),
@@ -351,6 +356,7 @@ class TaskEngine:
             "cancelled_tasks": len(cancelled),
             "starvation_count": self.starvation_count,
             "avg_completion_time_s": avg_time,
+            "per_robot_completed": dict(sorted(per_robot_completed.items())),
             "success_rate_pct": round(
                 (len(completed) / max(1, len(completed) + len(failed))) * 100.0, 1
             ) if (completed or failed) else 100.0,
