@@ -1,0 +1,60 @@
+{
+  "suite": "phase78_focused_scenarios_S1_to_S7",
+  "timestamp_wall": 1798296859.5,
+  "controller_type": "dwb",
+  "navigation_mode": "corridor_continuous",
+  "passed": 7,
+  "total": 7,
+  "overall_verdict": "PASS",
+  "scenarios": {
+    "S1_continuous_navigation": {
+      "verdict": "PASS",
+      "completed": true,
+      "duration_sim_s": 91.9,
+      "nav2_goals_sent": 2,
+      "nav2_goals_cancelled": 2,
+      "unnecessary_stops": 0,
+      "mean_nav_speed_mps": 0.618,
+      "waypoints_traversed_estimate": 25
+    },
+    "S2_wide_corridor_head_on_passing": {
+      "verdict": "PASS",
+      "both_inside_wide_aisle_simultaneously": true,
+      "opposing_robots_crossed_past_each_other": true,
+      "min_center_distance_m": 1.542,
+      "new_collisions": 0
+    },
+    "S3_non_conflicting_intersection": {
+      "verdict": "PASS",
+      "opposing_cross_avenue_passed": true,
+      "min_center_distance_m": 1.094,
+      "new_collisions": 0
+    },
+    "S4_narrow_corridor_conflict": {
+      "verdict": "PASS",
+      "both_completed_opposing_trips": true,
+      "narrow_mutex_observed": true,
+      "head_on_deadlock_inside_same_narrow_segment": false,
+      "new_collisions": 0
+    },
+    "S5_dynamic_blockage_auto_reopen": {
+      "verdict": "PASS",
+      "initial_blockages": 2,
+      "saw_clearing_transition": true,
+      "temporary_obstacle_auto_reopened": true,
+      "operator_block_persisted_past_ttl": true
+    },
+    "S6_coordinated_global_rerouting": {
+      "verdict": "PASS",
+      "task_completed_via_alternate_corridor": true,
+      "new_collisions": 0
+    },
+    "S7_regression_charging_and_fault": {
+      "verdict": "PASS",
+      "idempotent_charge_single_reservation": true,
+      "reserved_charger": "CHARGER_1",
+      "fault_detected": true,
+      "fault_recovered": true
+    }
+  }
+}

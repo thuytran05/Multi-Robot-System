@@ -25,8 +25,8 @@ def test_partial_rmf_itinerary_extends_to_full_mission_destination() -> None:
     build_mission_leg_route must extend along valid directed nav-graph lanes all the way to the
     true mission destination and tag source='rmf_itinerary_plus_graph'."""
     tc = TrafficCoordinator(LARGE_LAYOUT)
-    # Robot at WAIT_1 heading to SORTING_A, but RMF itinerary currently stops at I_W_X1 (3.2, 9.0)
-    partial_itinerary = [[5.0, 1.2], [5.0, 2.7], [3.2, 2.7], [3.2, 4.5], [3.2, 7.5], [3.2, 9.0]]
+    # Robot at WAIT_1 heading to SORTING_A, but RMF itinerary currently stops at I_W_X1_EB (3.2, 8.4)
+    partial_itinerary = [[5.0, 1.2], [5.0, 2.7], [3.2, 2.7], [3.2, 4.5], [3.2, 7.5], [3.2, 8.4]]
     pts, src, wps = build_mission_leg_route(
         tc,
         robot_xy=(5.0, 1.2),
@@ -219,44 +219,44 @@ def test_phase77_route_integrity_rejects_stale_trims_passed_and_eliminates_loops
     assert all(p[0] >= 3.0 for p in res_stale.full_route_xy), f"Stale branch leaked into route: {res_stale.full_route_xy}"
 
     # 2. Already-passed itinerary prefix behind robot MUST be trimmed cleanly
-    full_it = [[3.2, 4.5], [3.2, 7.5], [3.2, 9.0], [10.5, 9.0]]
+    full_it = [[3.2, 4.5], [3.2, 7.5], [3.2, 8.4], [10.5, 8.4]]
     res_trim = build_mission_leg_route_bundle(
         tc,
-        robot_xy=(3.2, 8.2),
-        current_wp="I_W_X1",
+        robot_xy=(3.2, 8.0),
+        current_wp="I_W_X1_EB",
         mission_dest_wp="SORTING_C",
         rmf_itinerary_xy=full_it,
-        nav_dest_xy=(10.5, 9.0),
+        nav_dest_xy=(10.5, 8.4),
     )
     assert res_trim.route_source == "rmf_itinerary_plus_graph"
     assert len(res_trim.rmf_confirmed_xy) >= 2
     assert len(res_trim.graph_preview_xy) >= 2
-    # Start point must be near robot (y >= 8.0), NOT back at y=4.5!
-    assert res_trim.full_route_xy[0][1] >= 8.0
-    assert res_trim.rmf_confirmed_xy[0][1] >= 8.0
+    # Start point must be near robot (y >= 7.8), NOT back at y=4.5!
+    assert res_trim.full_route_xy[0][1] >= 7.8
+    assert res_trim.rmf_confirmed_xy[0][1] >= 7.8
     # Destination must be exact SORTING_C (34.5, 8.4)
     assert math.hypot(res_trim.full_route_xy[-1][0] - 34.5, res_trim.full_route_xy[-1][1] - 8.4) < 0.05
 
     # 3. Hairpin A -> B -> A oscillation removal
-    looped = [[3.2, 9.0], [10.5, 9.0], [12.0, 9.0], [10.5, 9.0], [18.0, 9.0]]
+    looped = [[3.2, 8.4], [10.5, 8.4], [12.0, 8.4], [10.5, 8.4], [18.6, 8.4]]
     cleaned = remove_hairpin_loops(looped)
     assert len(cleaned) <= 3
-    assert cleaned[0] == [3.2, 9.0] and cleaned[-1] == [18.0, 9.0]
+    assert cleaned[0] == [3.2, 8.4] and cleaned[-1] == [18.6, 8.4]
 
-    # 4. Blocked corridor edge forces clean parallel detour in route preview
-    tc.set_edge_blocked("I_X1_W1", "I_X2_W1", True, reason="BARRICADE", bidirectional=True)
+    # 4. Blocked corridor edge forces clean parallel detour in route preview (dual-lane WIDE_AISLE_1 NB)
+    tc.set_edge_blocked("I_X1_W1_NE", "I_X2_W1_SE", True, reason="BARRICADE", bidirectional=True)
     res_detour = build_mission_leg_route_bundle(
         tc,
-        robot_xy=(18.0, 9.0),
-        current_wp="I_X1_W1",
+        robot_xy=(18.6, 9.6),
+        current_wp="I_X1_W1_NE",
         mission_dest_wp="CHARGER_5",
         rmf_itinerary_xy=[],
         blocked_edges=set(tc.blocked_edges.keys()),
     )
     assert res_detour.route_source == "graph_preview"
-    # Verify I_X1_W1 -> I_X2_W1 edge is NOT used
+    # Verify blocked edge is NOT used
     for a, b in zip(res_detour.route_waypoints, res_detour.route_waypoints[1:]):
-        assert (a, b) != ("I_X1_W1", "I_X2_W1")
+        assert (a, b) != ("I_X1_W1_NE", "I_X2_W1_SE")
 
 
 def test_phase77_work_station_obb_occupancy_and_intelligent_allocation():
@@ -310,3 +310,115 @@ def test_phase77_work_station_obb_occupancy_and_intelligent_allocation():
     assert pair_map[t_south.task_id] == "robot_02"
     assert pair_map[t_north.task_id] == "robot_01"
     assert "robot_03" not in pair_map.values()
+
+
+def test_phase78_corridor_geometry_dual_lane_and_blockage_lifecycle():
+    """Phase 7.8 P0/P1: Geometric corridor classification, dual-lane clearance, 6-state blockage TTL vs permanent blocks."""
+    import yaml
+    from amr_fleet_adapter.corridor_manager import (
+        BLOCK_CLEAR,
+        BLOCK_CLEARING,
+        BLOCK_OPERATOR,
+        BLOCK_ROBOT_FAULT,
+        BLOCK_ROBOT_TRAFFIC,
+        BLOCK_TEMPORARY,
+        TWO_WAY_MIN_CLEAR_WIDTH_M,
+        CorridorNetworkManager,
+    )
+    from amr_fleet_adapter.traffic_coordinator import TrafficCoordinator
+
+    tc = TrafficCoordinator(LARGE_LAYOUT)
+    cm = CorridorNetworkManager(tc)
+    assert TWO_WAY_MIN_CLEAR_WIDTH_M == 2.00
+
+    # 1. Wide Corridors (2.6m >= 2.0m) -> passing_capable=True, DUAL_LANE_AUTONOMOUS, NO mutex!
+    w1 = cm.corridors["WIDE_AISLE_1"]
+    assert w1.corridor_type == "WIDE_CORRIDOR"
+    assert w1.clear_width_m >= 2.60
+    assert w1.passing_capable is True
+    assert w1.reservation_policy == "DUAL_LANE_AUTONOMOUS"
+    assert w1.mutex_groups == []
+
+    # Dual-lane separation (18.6 - 17.4 = 1.20m) > 2 * RMF vicinity (2 * 0.52 = 1.04m)
+    fleet_rmf = yaml.safe_load((ROOT / "config/rmf/fleet_config.yaml").read_text())
+    vicinity = float(fleet_rmf["rmf_fleet"]["profile"]["vicinity"])
+    nb_x = tc.waypoints["I_X1_W1_NE"].x
+    sb_x = tc.waypoints["I_X1_W1_NW"].x
+    assert abs(nb_x - sb_x) == pytest.approx(1.20, abs=0.05)
+    assert abs(nb_x - sb_x) > 2.0 * vicinity
+
+    # 2. Narrow Corridor (1.4m < 2.0m) -> passing_capable=False, DIRECTIONAL_MUTEX, RMF mutex present!
+    nar = cm.corridors["NARROW_AISLE_1"]
+    assert nar.corridor_type == "NARROW_CORRIDOR"
+    assert nar.clear_width_m < TWO_WAY_MIN_CLEAR_WIDTH_M
+    assert nar.passing_capable is False
+    assert nar.reservation_policy == "DIRECTIONAL_MUTEX"
+    assert set(nar.mutex_groups) >= {"large_narrow_aisle"}
+
+    # 3. 6-State Dynamic Blockage Lifecycle:
+    # ROBOT_TRAFFIC never creates a lane blockage
+    assert cm.report_blockage("I_X1_W1_NE", "I_X2_W1_SE", BLOCK_ROBOT_TRAFFIC, "AMR yield", now_sim=10.0) is None
+
+    # TEMPORARY_OBSTACLE -> CLEARING after TTL -> CLEAR after verify window!
+    rec_t = cm.report_blockage(
+        "I_X1_W1_NE", "I_X2_W1_SE", BLOCK_TEMPORARY, "Pedestrian", now_sim=10.0, ttl_override_s=10.0
+    )
+    assert rec_t is not None and rec_t.state == BLOCK_TEMPORARY
+    assert cm.tick_blockages(19.0) == []
+    assert cm.tick_blockages(20.5) == []
+    assert rec_t.state == BLOCK_CLEARING
+    reopened = cm.tick_blockages(25.0)
+    assert len(reopened) == 1
+    assert cm.corridors["WIDE_AISLE_1"].blockage_state == BLOCK_CLEAR
+
+    # ROBOT_FAULT & OPERATOR_BLOCK MUST NEVER auto-expire even after 10,000s!
+    rec_f = cm.report_blockage("I_X1_W2_NE", "I_X2_W2_SE", BLOCK_ROBOT_FAULT, "Faulted", now_sim=10.0, owner_robot="robot_03")
+    rec_o = cm.report_blockage("I_S_NAR", "I_X1_NAR_EB", BLOCK_OPERATOR, "Maintenance", now_sim=10.0)
+    assert rec_f is not None and rec_f.ttl_s is None
+    assert rec_o is not None and rec_o.ttl_s is None
+    assert cm.tick_blockages(10000.0) == []
+    assert len(cm.blockages) == 2
+    assert len(cm.clear_fault_blockages_for_robot("robot_03")) == 1
+    assert len(cm.blockages) == 1  # OPERATOR_BLOCK remains active!
+
+
+def test_phase78_narrow_corridor_tier2_reroute_and_tier3_bounded_recovery():
+    """Phase 7.8 P0: Tier 2 ETA Reroute (cooldown/hysteresis/battery) + Tier 3 Bounded Recovery (rear clearance & retry cap)."""
+    from amr_fleet_adapter.corridor_manager import CorridorNetworkManager
+    from amr_fleet_adapter.traffic_coordinator import TrafficCoordinator
+
+    tc = TrafficCoordinator(LARGE_LAYOUT)
+    cm = CorridorNetworkManager(tc)
+    narrow_edges = set(tc.narrow_edges)
+
+    # 1. Tier 2: High wait time (25s) at I_S_NAR heading to CHARGER_2 -> reroutes around narrow aisle via Wide/Perimeter!
+    should, alt, info = cm.evaluate_narrow_reroute(
+        "robot_01", "I_S_NAR", "CHARGER_2", narrow_edges, estimated_wait_s=25.0, now_sim=50.0, battery_pct=85.0
+    )
+    assert should is True and alt and alt[-1] == "CHARGER_2"
+    assert not any((a, b) in narrow_edges for a, b in zip(alt, alt[1:]))
+
+    # Immediate repeat within 15s cooldown MUST be suppressed!
+    should2, _, info2 = cm.evaluate_narrow_reroute(
+        "robot_01", "I_S_NAR", "CHARGER_2", narrow_edges, estimated_wait_s=30.0, now_sim=55.0, battery_pct=85.0
+    )
+    assert should2 is False and "cooldown_remaining_s" in info2
+
+    # 2. Tier 3: Consistent yielder + rear-clearance check + bounded max_retries=2 -> OPERATOR_ASSIST_REQUIRED
+    poses = {"robot_01": (10.5, 11.5), "robot_02": (10.5, 13.0)}
+    prios = {"robot_01": 3, "robot_02": 1}  # robot_02 lower priority => deterministic yielder
+    progs = {"robot_01": 0.6, "robot_02": 0.2}
+
+    # Insufficient rear clearance (<0.65m) inside narrow aisle -> unsafe, OPERATOR_ASSIST_REQUIRED!
+    p_unsafe = cm.plan_narrow_recovery("robot_01", "robot_02", poses, prios, progs, {"robot_01": 1.5, "robot_02": 0.35})
+    assert p_unsafe.yield_robot_id == "robot_02"
+    assert p_unsafe.safe_to_execute is False
+    assert "OPERATOR_ASSIST_REQUIRED" in p_unsafe.reason
+
+    # Sufficient rear clearance -> succeeds twice (max_retries=2), 3rd escalates to OPERATOR_ASSIST_REQUIRED!
+    p1 = cm.plan_narrow_recovery("robot_01", "robot_02", poses, prios, progs, {"robot_01": 1.5, "robot_02": 1.8})
+    p2 = cm.plan_narrow_recovery("robot_01", "robot_02", poses, prios, progs, {"robot_01": 1.5, "robot_02": 1.8})
+    p3 = cm.plan_narrow_recovery("robot_01", "robot_02", poses, prios, progs, {"robot_01": 1.5, "robot_02": 1.8})
+    assert p1.safe_to_execute is True and p1.hold_waypoint
+    assert p2.safe_to_execute is True
+    assert p3.safe_to_execute is False and "OPERATOR_ASSIST_REQUIRED" in p3.reason
