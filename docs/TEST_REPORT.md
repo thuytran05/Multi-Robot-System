@@ -89,10 +89,10 @@ Chi tiết đầy đủ xem tại [docs/PHASE_7_2_REPORT.md](./PHASE_7_2_REPORT.
 ### 10.1. Bộ kiểm thử tự động & Hardening (`make test`)
 - **Kết quả:** **14 / 14 PASSED** (`1.04s`) — bổ sung `tests/test_rmf_hardening.py` (kiểm toán 2D OBB SAT cho khung `0.42m × 0.36m`, thống kê hoàn thành đơn theo từng robot, kiểm tra `<scene>` & `<gui>` camera trên SDF kho).
 
-### 10.2. Soak Test 30 phút + Burst 20 đơn (5 robot Gazebo + Native Open-RMF + NVIDIA GPU Headless)
-- **File bằng chứng:** `benchmarks/results/phase72_soak_30min.json`
-- **Thời gian thực đo:** `1800.9s` wall / `1800.8s` sim (**RTF = `1.000`** xuyên suốt 30 phút).
-- **Hoàn thành nhiệm vụ:** **36 / 36 đơn thành công (100.0%)**, `0` fail, `0` cancel (`robot_01: 13`, `robot_02: 6`, `robot_03: 12`, `robot_04: 5`; `robot_05` sạc tại `CHARGER_4` không tranh bid).
+### 10.2. Soak Test 30 phút + Burst (Phase 7.2 — Hiệu đính trung thực theo JSON gốc)
+- **File bằng chứng:** `benchmarks/results/phase72_soak_30min.json` (**`verdict: PARTIAL`**) & `benchmarks/results/p0_continuous_uat.json` (**`verdict: FAIL`** — 15/20 hoàn thành trong timeout 600s, `75.0%` completion rate).
+- **Thời gian thực đo soak:** `1800.9s` wall / `1800.8s` sim (**RTF = `1.000`** xuyên suốt 30 phút).
+- **Thống kê nhiệm vụ (phân biệt rõ completion rate vs success rate):** Tổng tạo **49 đơn**, hoàn thành **36 đơn** (`completion_rate = 73.5%`, `finished_success_rate = 100.0%`), **3 active**, **10 pending** (backlog do Auto WMS 30s > thông lượng 4 robot), `0` fail, `0` cancel (`robot_01: 13`, `robot_02: 6`, `robot_03: 12`, `robot_04: 5`; `robot_05` sạc tại `CHARGER_4` không tranh bid nhưng chưa đạt 95% ở tốc độ sạc 1× trong 30 phút). Ghi nhận **3 `abnormal_idle_events`** tại `WAIT_4`/`WAIT_5` (chưa có trường `idle_reason` runtime ở Phase 7.2) và `robot_04` kết thúc tại `IDLE@SORTING_A`.
 - **An toàn & Giao thông:** `0` va chạm Center (`min 0.530 m`), `0` va chạm OBB (`min OBB clearance 0.065 m`), `0` deadlock, `0` no-progress, `0` livelock; **413** Open-RMF itinerary updates, **8 / 8** RMF negotiations thành công.
 - **Tài nguyên:** CPU `43.2%` avg (`65.0%` peak), GPU `3.6%` avg (`5.0%` peak), VRAM phẳng **`104 MiB`**, RAM `6.39 -> 6.88 GB` (`+0.49 GB` ổn định), Robot availability **`100.0%`**.
 
@@ -106,3 +106,29 @@ Chi tiết đầy đủ xem tại [docs/PHASE_7_2_REPORT.md](./PHASE_7_2_REPORT.
 ### 10.4. Xác minh Thực tế Gazebo GUI 3D & Dashboard 60 FPS
 - **Gazebo GUI 3D (`make demo-5-gui`):** `glxinfo` xác nhận `NVIDIA RTX A3000 Laptop GPU` (OpenGL 4.6), `nvidia-smi` xác nhận `gz sim server` (79 MiB) + `gz sim gui` (300 MiB), ảnh chụp X11 thực tế `benchmarks/results/gazebo_gui_5robots_live.png` hiển thị rõ kho 3D, kệ, trạm và robot di chuyển ở `100.00% RTF`.
 - **Dashboard 60 FPS (`http://127.0.0.1:15173`):** Đo thực tế trên trình duyệt đạt **60 FPS** (`9.6–9.9 Hz` WebSocket), 5 màu định danh cố định nhất quán trên tất cả các trang, phân tách 3 lớp quỹ đạo (RMF Planned / Nav2 Path / Actual Trail), đầy đủ highlight/dim/zoom/pan/fit/clear trails, **0 lỗi console / HTTP**.
+
+---
+
+## 11. Kết quả Nghiệm thu Cuối cùng Phase 7.3 + Supplementary Requirements (2026-12-26)
+
+Chi tiết đầy đủ xem tại [docs/PHASE_7_3_REPORT.md](./PHASE_7_3_REPORT.md) và [docs/DASHBOARD_RENDERING_ARCHITECTURE.md](./DASHBOARD_RENDERING_ARCHITECTURE.md).
+
+### 11.1. Kiểm thử Tự động (`make test`)
+- **Kết quả:** **`22 / 22 PASS`** (`14/14` Python pytest bao gồm kiểm tra thông suốt 34 trạm `warehouse_large` `36m × 24m` + `8/8` Node TypeScript unit tests `frontend/src/utils/pathProjection.test.ts`).
+
+### 11.2. Vòng đời 20 Đơn Cố định + Chu kỳ Sạc Đầy (5 Robot GPU Gazebo trên `warehouse_large`)
+- **File bằng chứng:** `benchmarks/results/phase73_20task_uat.json` (**`verdict: PASS`**)
+- **Kết quả:** Chính xác **`20 / 20`** mã đơn duy nhất hoàn thành (`completion_rate = 100.0%`, `finished_success_rate = 100.0%`), `exact_failed_ids = []`, `exact_missing_ids = []`, `duplicate_execution_ids = []`, `final_pending_tasks = 0`, `final_active_tasks = 0`, thời lượng `1218.2 s` wall / `1217.4 s` sim (**`RTF = 0.999`**).
+- **Theo từng robot & sạc:** `robot_01: 5`, `robot_02: 4`, `robot_03: 5`, `robot_04: 5`, `robot_05: 1` (sạc đầy `>= 94%` với cấu hình test riêng `standard_5_charge_test.yaml`, sau đó quay lại nhận và hoàn thành `TASK-0007`).
+- **Vacate & Chẩn đoán:** `0` robot đứng lại tại `SORTING_*` (`vacate_observed_robots = [robot_01..05]`); **`0` sự kiện `UNKNOWN` IDLE** (`WAITING_RMF_ASSIGNMENT: 149`, `MOVING_TO_WAITING_BAY: 128`, `NO_ELIGIBLE_TASK: 107`, `CHARGING: 98`, `RMF_NEGOTIATION: 69`, `LOW_BATTERY: 34`, `NAVIGATION_BLOCKED: 7`).
+- **An toàn & Native Open-RMF:** `0` va chạm Center (`min 0.529 m`), `0` va chạm OBB (`min OBB clearance 0.013 m`, `9 near_miss`), `0` deadlock, `0` livelock (`1` `no_progress` tự phục hồi qua RMF replan); `5` RMF participants, **`305` itinerary updates**, **`81 / 82` negotiations**.
+
+### 11.3. CPU Profiling theo Node & Benchmark `warehouse_large` (`36 m × 24 m`, `seed=42`)
+- **File bằng chứng:** `benchmarks/results/phase73_cpu_profile_and_bench.json`
+- **`dev_1` GPU Headless:** boot `8.1 s`, `RTF = 1.001`, CPU `7.9% avg / 12.5% peak`, RAM `5.48 GB`, GPU `1.0% / 100 MiB`, LiDAR `10.0 Hz`, `0` va chạm.
+- **`standard_5` GPU Headless:** boot `12.1 s`, **`RTF = 1.000`**, CPU **`36.2% avg / 45.6% peak`**, RAM `7.22 GB`, GPU `2.5% / 104 MiB`, LiDAR `8.0 Hz`, `0` va chạm (`53` itineraries, `2` negotiations).
+- **`standard_5` CPU Headless Fallback:** boot `14.1 s`, `RTF = 1.000`, CPU `43.8% avg / 57.1% peak` (NVIDIA GPU offload giảm **-17.4% CPU avg / -20.1% CPU peak**).
+
+### 11.4. Kiểm chứng Trực quan Live Map 2 Lớp & Chiếu Đoạn Polyline (Trình duyệt thật)
+- **Ảnh bằng chứng:** `benchmarks/results/dashboard_warehouse_large_60fps.png`
+- **Kết quả:** **`60 FPS · 9.8–9.9 Hz` WebSocket** trên `warehouse_large` với 5 robot Gazebo chạy thật; loại bỏ hoàn toàn đường nhiễu nền kho (base lanes, narrow aisle cam, patrol đỏ, waypoint dots) và Actual Trail; chỉ giữ 2 lớp độc lập **RMF Planned (nét đứt, ON mặc định)** và **Nav2 Path (nét liền, OFF mặc định)** rút ngắn liên tục từng khung hình không bị kéo ngược ra sau robot; hiển thị `Diagnostic Reason` sống động; **0 lỗi console / HTTP**.

@@ -45,6 +45,19 @@ Tài liệu này liệt kê **trung thực và minh bạch** mọi giới hạn 
   - Lỗi Gazebo GUI màn hình đen và fallback `llvmpipe` (đã thêm `docker/10_nvidia.json`, `compose.gpu.yaml`, sửa `compose.gui.yaml`, thêm SDF `<scene>` + `<gui>` camera -> mở khóa 10 robot Gazebo ở `RTF=0.848` và xác minh ảnh chụp GUI 3D).
   - Lỗi Dashboard giật 4 Hz, trùng màu theo trạng thái và đường điều hướng thô (đã nâng cấp Dual-Layer 60 FPS Canvas, 3 lớp quỹ đạo thực, bảng màu cố định 20 robot và điều khiển bản đồ thương mại).
 - **Giới hạn phần cứng vẫn còn & được ghi nhận trung thực:**
-  - **20 robot Gazebo full-physics trên laptop 8 nhân (`i7-11850H`):** GPU chỉ chiếm 5–11% ở 10 robot nhưng CPU đã chạm 96% do 10 stack Nav2 + AMCL + EKF + DDS trên CPU -> 20 robot Gazebo vượt ngưỡng CPU 8 nhân; sử dụng `SIM_ENGINE=lightweight` cho 20 robot trên laptop hoặc chuyển sang workstation 16–32 nhân CPU.
-  - **Sạc đầy 21% -> 95% ở tốc độ vật lý 1× (`120W / 240Wh`):** Cần ~85 phút mô phỏng thực để hoàn tất 1 chu kỳ sạc đầy (trong soak 30 phút đã xác minh docking, sạc tăng liên tục và cô lập bidding thành công).
+  - **20 robot Gazebo full-physics trên laptop 8 nhân (`i7-11850H`):** GPU chỉ chiếm 5–11% ở 10 robot nhưng CPU đã chạm 96% do 10 stack Nav2 + AMCL + EKF + DDS trên CPU -> 20 robot Gazebo vượt ngưỡng CPU 8 nhân.
+  - **Sạc đầy 21% -> 95% ở tốc độ vật lý 1× (`120W / 240Wh`):** Cần ~85 phút mô phỏng thực để hoàn tất 1 chu kỳ sạc đầy.
   - **Kiểm chứng máy vật lý thứ hai:** Vẫn giới hạn ở clean checkout cô lập trên cùng máy ThinkPad P15 Gen 2.
+
+---
+
+## Cập nhật Phase 7.3 (2026-12-26)
+- **Điều chỉnh phạm vi vận hành chính thức:** Tập trung vào **5 robot Gazebo full physics (`standard_5`)** + **1 robot debug (`dev_1`)** trên bản đồ kho lớn mặc định **`warehouse_large` (`36 m × 24 m`)**. Các profile/Makefile target 10/20 robot đã được gỡ bỏ khỏi luồng vận hành chính thức (kiến trúc YAML-driven và dữ liệu benchmark lịch sử vẫn được giữ nguyên).
+- **Đã khắc phục & xác minh trong Phase 7.3:**
+  - **Chu kỳ 20 đơn cố định + sạc đầy + quay lại nhận đơn:** `phase73_20task_uat.json` đạt **`20/20 PASS`**, `pending=0`, `active=0`, `0` va chạm Center/OBB, `0` deadlock/livelock, `0` sự kiện `UNKNOWN` IDLE, `robot_05` sạc đầy `>= 94%` (dùng profile test riêng `standard_5_charge_test.yaml`) và hoàn thành `TASK-0007`.
+  - **Chẩn đoán trạng thái robot thời gian thực (`idle_reason`):** Mọi trạng thái chờ của robot đều có nguyên nhân thực đo (hoặc `UNKNOWN` kèm log cảnh báo) hiển thị trên Dashboard.
+  - **Loại bỏ nhiễu Live Map & lỗi đường đi tụt lại sau robot:** Gỡ sạch đường debug nền kho & Actual Trail; thay bằng chiếu đoạn polyline liên tục (`pathProjection.ts`, `8/8` unit tests PASS) đồng bộ từng frame `60 FPS` cho đúng 2 lớp độc lập (RMF Planned nét đứt / Nav2 Path nét liền).
+- **Giới hạn kỹ thuật còn tồn tại (trung thực):**
+  - **Khoảng hở OBB tối thiểu `0.013 m` (`9 near_miss`, `1` `no_progress` tự phục hồi):** Dù `0` va chạm trong UAT 20 phút, cần tinh chỉnh inflation radius / corridor margin trước khi triển khai robot vật lý ở Phase 8.
+  - **Chi phí CPU Python `tf2_ros.TransformListener` trong `amr_robot_agent` (`~36%` core/robot):** Không ảnh hưởng quy mô 5 robot (`36.2%` CPU host, `RTF = 1.000`, `>63%` dự phòng), nhưng sẽ là điểm ưu tiên chuyển sang C++ `rclcpp` nếu mở rộng lên >10 robot trên cùng máy.
+  - **Kiểm chứng trên máy vật lý thứ hai & Phases 8–9:** Chưa thực hiện theo đúng phạm vi dự án.

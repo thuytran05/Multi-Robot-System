@@ -1,24 +1,145 @@
-# Quick Start — `warehouse_amr_system`
+# Hướng dẫn Khởi chạy Nhanh (`QUICK_START.md`)
 
-Khởi chạy nhanh hệ thống 5 robot AMR trong kho phân loại tự động (`20 m × 15 m`) chỉ với 3 bước:
+Tài liệu dành cho kỹ sư/người dùng **đã cài sẵn Docker + Docker Compose** (và NVIDIA Container Toolkit nếu chạy GPU). Toàn bộ lệnh bên dưới sử dụng bản đồ kho hàng mặc định **`warehouse_large` (`36 m × 24 m`)** với quy mô tiêu chuẩn **5 robot Gazebo full-physics + Nav2 + AMCL + EKF + Native Open-RMF** (cùng chế độ **1 robot debug**), tuyệt đối cô lập khỏi các dự án Docker khác.
+
+---
+
+## 1. Cập nhật mã nguồn mới nhất từ GitHub
 
 ```bash
-# 1. Clone và khởi tạo cấu hình cô lập (ROS_DOMAIN_ID=77, ports 18080/15173)
-git clone https://github.com/thuytran05/Multi-Robot-System.git
 cd Multi-Robot-System
+make stop-sim
+git pull --ff-only origin main
+```
+
+---
+
+## 2. Kiểm tra môi trường & GPU (chỉ đọc)
+
+```bash
+make check-env
+make check-gpu
+```
+
+---
+
+## 3. Build hệ thống (Docker images + ROS 2 + Frontend)
+
+```bash
+# Tạo file .env từ mẫu (chỉ chạy lần đầu nếu chưa có)
 make init
 
-# 2. Build Docker images (ROS 2 Jazzy + Gazebo Harmonic + Open-RMF + Web Dashboard)
+# Build Docker images (ROS 2 Jazzy + Frontend)
 make build
 
-# 3. Khởi chạy demo 5 robot Gazebo + Open-RMF + Dashboard
+# Nếu chỉ sửa mã nguồn giao diện Frontend, rebuild nhanh container Frontend:
+make build-frontend
+```
+
+---
+
+## 4. Chạy 5 robot Gazebo 3D GUI (NVIDIA GPU)
+
+Quan sát trực tiếp 5 robot di chuyển trong kho 3D `36 m × 24 m` (đã khắc phục lỗi màn hình đen):
+
+```bash
+make demo-5-gui
+```
+
+*(Nếu gặp lỗi xác thực X11 trên máy host, chạy `xhost +local:docker` rồi chạy lại `make demo-5-gui`.)*
+
+---
+
+## 5. Chạy 5 robot GPU Headless (Khuyến nghị vận hành dài hạn / benchmark)
+
+Không mở cửa sổ Gazebo GUI để tiết kiệm tài nguyên, vẫn tận dụng **NVIDIA GPU (EGL)** cho toàn bộ cảm biến `gpu_lidar`:
+
+```bash
+make demo-5-gpu
+```
+
+---
+
+## 6. Chạy 1 robot Debug hoặc 5 robot Fallback thuần CPU
+
+```bash
+# 1 robot debug trên bản đồ kho 36m x 24m (GPU headless hoặc GUI)
+make demo-1-gpu
+make demo-1-gui
+
+# 5 robot fallback thuần CPU (dành cho máy không có GPU NVIDIA)
 make demo-5
 ```
 
-Sau ~30 giây khởi tạo:
-- **Mở Web Dashboard:** `http://127.0.0.1:15173`
-- **Kiểm tra TF 5 robot:** `make validate-tf FLEET_PROFILE=standard_5`
-- **Chạy test tự động:** `make test`
-- **Dừng hệ thống (chỉ riêng dự án này):** `make stop-sim && make down`
+> **Lưu ý chuyển chế độ an toàn:** Mọi lệnh `make demo-*`, `make up*` đều tự động gọi `make stop-sim` trước khi chuyển chế độ CPU / GPU / GUI, đảm bảo không để lại tiến trình ROS 2/Gazebo cũ và không gây xung đột container.
 
-Xem hướng dẫn chi tiết 30 mục tại [docs/INSTALLATION.md](./docs/INSTALLATION.md).
+---
+
+## 7. Mở Web Dashboard 60 FPS
+
+Mở trình duyệt tại:
+
+- **AMR Fleet Dashboard:** `http://127.0.0.1:15173`
+- **Backend REST API / Swagger:** `http://127.0.0.1:18080/docs`
+
+Trên trang **Live Map**:
+- Mặc định bật **RMF Planned (nét đứt)**, tắt **Nav2 Path (nét liền)** — có thể bật/tắt độc lập.
+- Click chọn từng robot (hoặc chip dưới Legend) để highlight tuyến và làm mờ các robot khác.
+- Cuộn chuột để Zoom, kéo chuột để Pan, nhấn **Fit** để căn toàn bộ kho `36 m × 24 m`.
+
+---
+
+## 8. Tạo nhiệm vụ thủ công & Bật Auto WMS
+
+### Tạo task thủ công qua REST API (hoặc trang Task Management trên Dashboard)
+```bash
+curl -X POST http://127.0.0.1:15173/api/tasks \
+  -H "Content-Type: application/json" \
+  -d '{"pickup_station":"INBOUND_1","dropoff_station":"SORTING_A","priority":3,"parcel_id":"PKG-QUICK-01"}'
+```
+
+### Bật / Tắt Auto WMS (sinh đơn tự động theo seed cố định)
+```bash
+# Bật Auto WMS (1 đơn mỗi 40s — phù hợp thông lượng 5 robot trên kho 36m x 24m)
+curl -X POST http://127.0.0.1:15173/api/tasks/auto \
+  -H "Content-Type: application/json" \
+  -d '{"enabled":true,"interval_sec":40.0,"seed":42}'
+
+# Tắt Auto WMS
+curl -X POST http://127.0.0.1:15173/api/tasks/auto \
+  -H "Content-Type: application/json" \
+  -d '{"enabled":false,"interval_sec":40.0,"seed":42}'
+```
+
+---
+
+## 9. Xem Log, Kiểm tra TF & Chạy Test tự động
+
+```bash
+# Xem log ROS 2 / Gazebo / Nav2 / Open-RMF
+tail -f benchmarks/logs/sim_launch.log
+
+# Xem log tổng hợp các container thuộc dự án
+make logs
+
+# Kiểm tra cây TF đơn sở hữu cho toàn đội 5 robot
+make validate-tf FLEET_PROFILE=standard_5
+
+# Giám sát GPU & VRAM thực tế
+watch -n 1 nvidia-smi
+
+# Chạy toàn bộ test tự động (Python pytest + Frontend polyline projection tests)
+make test
+```
+
+---
+
+## 10. Dừng hệ thống (An toàn — không ảnh hưởng project Docker khác)
+
+```bash
+# Chỉ dừng mô phỏng ROS 2 (giữ container & Dashboard đang chạy)
+make stop-sim
+
+# Dừng toàn bộ 3 container của riêng warehouse_amr_system
+make down
+```

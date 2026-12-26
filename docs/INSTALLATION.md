@@ -163,20 +163,20 @@ Mở trình duyệt web trên máy host tại địa chỉ nội bộ:
 - **Backend REST API Swagger Docs:** `http://127.0.0.1:18080/docs`
 - **Live WebSocket Telemetry:** `ws://127.0.0.1:15173/ws`
 
-## 17. Chạy demo 1 robot
+## 17. Chạy demo 1 robot (Debug — kho mặc định `warehouse_large` `36 m × 24 m`)
 
-- **CPU-compatible headless (mặc định, chạy trên mọi máy):**
-  ```bash
-  make demo-1
-  ```
-- **NVIDIA GPU headless (tận dụng RTX GPU qua EGL cho `gpu_lidar`, tự động fallback về CPU nếu không có GPU):**
+- **NVIDIA GPU headless (tận dụng RTX GPU qua EGL cho `gpu_lidar`, tự động fallback CPU nếu không có GPU):**
   ```bash
   make demo-1-gpu
   ```
-- **NVIDIA GPU + Gazebo 3D GUI (mở cửa sổ mô phỏng 3D trực quan, đã sửa triệt để màn hình đen):**
+- **NVIDIA GPU + Gazebo 3D GUI (mở cửa sổ mô phỏng 3D trực quan):**
   ```bash
   make check-gpu
   make demo-1-gui
+  ```
+- **CPU-compatible headless (fallback cho máy không có GPU NVIDIA):**
+  ```bash
+  make demo-1
   ```
 
 Xác nhận cây TF chuẩn (1 publisher duy nhất mỗi transform):
@@ -184,13 +184,13 @@ Xác nhận cây TF chuẩn (1 publisher duy nhất mỗi transform):
 make validate-tf FLEET_PROFILE=dev_1
 ```
 
-## 18. Chạy demo 5 robot
+## 18. Chạy demo 5 robot (Chế độ vận hành tiêu chuẩn — kho mặc định `36 m × 24 m`)
 
-- **NVIDIA GPU headless (khuyến nghị trên máy có GPU NVIDIA — RTF 0.999, giảm tải CPU):**
+- **NVIDIA GPU headless (khuyến nghị chạy dài hạn / benchmark — RTF ~1.0, giảm tải CPU):**
   ```bash
   make demo-5-gpu
   ```
-- **NVIDIA GPU + Gazebo 3D GUI (quan sát trực tiếp 5 robot 3D trong kho):**
+- **NVIDIA GPU + Gazebo 3D GUI (quan sát trực tiếp 5 robot 3D trong kho `36 m × 24 m`):**
   ```bash
   make demo-5-gui
   ```
@@ -204,23 +204,17 @@ make validate-tf FLEET_PROFILE=dev_1
 make validate-tf FLEET_PROFILE=standard_5
 ```
 
-## 19. Chạy scale test 10 robot
+## 19. Chuyển đổi chế độ & Rebuild Frontend khi sửa giao diện
 
-- **Chế độ vật lý Gazebo Harmonic trên NVIDIA GPU trong kho lớn `36 m × 24 m` (khuyến nghị — đo thực tế đạt RTF = 0.848, 0 va chạm):**
+- Mọi lệnh `make demo-1*`, `make demo-5*`, `make up*` đều tự động chạy `make stop-sim` trước khi khởi động chế độ mới, tránh tiến trình ROS 2/Gazebo cũ sót lại.
+- Khi thay đổi mã nguồn giao diện trong `frontend/src/`, rebuild và khởi động lại duy nhất container Frontend bằng:
   ```bash
-  make scale-10-gpu
-  ```
-- **Chế độ Lightweight Kinematic trong kho lớn `36 m × 24 m` (tách biệt khỏi Gazebo physics, phù hợp máy không có GPU):**
-  ```bash
-  make start-sim FLEET_PROFILE=scale_10_large SIM_ENGINE=lightweight SIM_HEADLESS=true
+  make build-frontend
   ```
 
-## 20. Chạy scale test 20 robot
+## 20. Lưu ý phạm vi quy mô đội xe (Cập nhật Phase 7.3)
 
-Profile `stress_20_large` (20 robot `robot_01..robot_20` trong kho lớn `36 m × 24 m` có đủ 20 ô đỗ/sạc ngoài trục chính). Trên laptop 8 nhân CPU, 20 stack Nav2+AMCL+EKF vượt giới hạn CPU của Gazebo full-physics nên sử dụng chế độ `lightweight` (tách biệt rõ khỏi Gazebo physics):
-```bash
-make start-sim FLEET_PROFILE=stress_20_large SIM_ENGINE=lightweight SIM_HEADLESS=true
-```
+Phạm vi vận hành chính thức trên ThinkPad P15 Gen 2 tập trung vào **5 robot Gazebo full-physics** trên bản đồ kho rộng **`warehouse_large` (`36 m × 24 m`)** cùng **1 robot debug (`dev_1`)**. Các target/profile 10–20 robot đã được loại bỏ khỏi cấu hình vận hành để tối ưu chất lượng mô phỏng 5 robot (dữ liệu benchmark lịch sử vẫn lưu nguyên tại `benchmarks/results/` để tham khảo; kiến trúc backend/adapter/launch vẫn cấu hình động qua YAML, không hardcode 5 robot).
 
 ## 21. Chạy headless mode & Giám sát GPU
 

@@ -5,7 +5,7 @@
 - **Repository:** `https://github.com/thuytran05/Multi-Robot-System` (branch: `main`)
 - **Legacy Reference (Read-Only):** `https://github.com/thuytran05/ws` (commit `69dc9bda633d2ca2221cce5bbb41f7ab131692cf`)
 - **Long-Term Goal:** General-purpose, industrial-grade Multi-Robot AMR platform capable of scaling across scenarios and migrating cleanly from Gazebo simulation to real differential-drive (and future Mecanum) robot fleets.
-- **First Application Scenario:** Automated Sorting Warehouse (`20 m x 15 m`), default fleet of 5 robots, configurable from 1 to 20 robots.
+- **First Application Scenario:** Automated Sorting Warehouse — **`warehouse_large` (`36 m × 24 m`, 34 stations)** default operational layout for the standard **5-robot** full-physics Gazebo fleet (`standard_5`) plus **1-robot** debug profile (`dev_1`), while retaining `warehouse_sorting` (`20 m × 15 m`) as a secondary layout and keeping the core YAML-configurable for arbitrary N robots.
 
 ## 2. Host Development Environment (Verified Read-Only)
 - **Machine:** ThinkPad P15 Gen 2
