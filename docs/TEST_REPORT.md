@@ -132,3 +132,28 @@ Chi tiết đầy đủ xem tại [docs/PHASE_7_3_REPORT.md](./PHASE_7_3_REPORT.
 ### 11.4. Kiểm chứng Trực quan Live Map 2 Lớp & Chiếu Đoạn Polyline (Trình duyệt thật)
 - **Ảnh bằng chứng:** `benchmarks/results/dashboard_warehouse_large_60fps.png`
 - **Kết quả:** **`60 FPS · 9.8–9.9 Hz` WebSocket** trên `warehouse_large` với 5 robot Gazebo chạy thật; loại bỏ hoàn toàn đường nhiễu nền kho (base lanes, narrow aisle cam, patrol đỏ, waypoint dots) và Actual Trail; chỉ giữ 2 lớp độc lập **RMF Planned (nét đứt, ON mặc định)** và **Nav2 Path (nét liền, OFF mặc định)** rút ngắn liên tục từng khung hình không bị kéo ngược ra sau robot; hiển thị `Diagnostic Reason` sống động; **0 lỗi console / HTTP**.
+
+---
+
+## 12. Kết quả Nghiệm thu Phase 7.4 — Quản lý Tài nguyên Trạm Sạc & Ô Chờ (2026-12-26)
+
+Chi tiết đầy đủ xem tại [docs/PHASE_7_4_REPORT.md](./PHASE_7_4_REPORT.md) và [docs/CHARGING_RESOURCE_MANAGEMENT.md](./CHARGING_RESOURCE_MANAGEMENT.md).
+
+### 12.1. Bộ kiểm thử tự động (`make test`)
+- **Kết quả:** **`28 / 28 PASS`** (`20/20` Python pytest gồm 6 suite mới trong `tests/test_resource_manager.py` + `8/8` Node TypeScript polyline projection tests).
+
+### 12.2. Kiểm thử Tập trung (Tests 1–6) + Nghiệm thu Cuối 10 Đơn Hàng (5 Robot GPU Gazebo trên `warehouse_large`)
+- **File bằng chứng:** `benchmarks/results/phase74_charging_uat.json` (**`verdict: PASS`**) & ảnh trình duyệt `benchmarks/results/dashboard_phase74_charging.png`
+- **TF Validation:** **`PASS`** (15 single-owner TF publishers).
+- **Focused Tests (7/7 PASS):**
+  - `Test 6a` (Idempotent 3× `Send to Charger`): **`PASS`** (1 tác vụ `CHG-0001` duy nhất tại `CHARGER_7`).
+  - `Test 6b` (`stop_robot` khi đang sạc): **`PASS`** (đã vá triệt để SIGSEGV `-11` pybind11; `CHARGER_7` chuyển `BLOCKED` với `occupied_by=robot_05`).
+  - `Test 1` (Đúng kịch bản lỗi người dùng): **`PASS`** (`robot_05` sạc đầy tại `CHARGER_7` trạng thái `VACATING` -> `robot_02` được cấp `CHARGER_3`, không bị đẩy vào `CHARGER_7`).
+  - `Test 2` (Post-charge auto-vacate & giải phóng theo OBB footprint): **`PASS`** (`robot_05` tự về `WAIT_12`, `CHARGER_7` chỉ chuyển `AVAILABLE` tại khoảng cách `1.20 m`).
+  - `Test 3` (Yêu cầu sạc đồng thời): **`PASS`** (`robot_01 -> CHARGER_1`, `robot_03 -> CHARGER_5`).
+  - `Test 4` (Hết trạm sạc -> hàng đợi ưu tiên -> tự động cấp khi mở khóa): **`PASS`** (`success=false, WAITING_FOR_CHARGER` -> tự cấp `CHARGER_2`).
+  - `Test 5` (Khóa toàn bộ 10 ô `WAIT_*` trống): **`PASS`** (`0` vi phạm, không fallback vào ô đang bận).
+- **Final E2E 10-Task UAT (`status: PASS`):**
+  - Chính xác **`10 / 10`** mã đơn duy nhất (`P74-UAT-01..10`) hoàn thành (`100.0%`), `final_pending_tasks = 0`, `final_active_tasks = 0`, **`RTF = 1.000`** (`688.2 s / 688.5 s`).
+  - Cả chu kỳ sạc tự động (`robot_05`) lẫn sạc thủ công (`robot_02`) hoàn tất & tự rời trạm; **`8/8` trạm sạc `AVAILABLE`**, **`0`** robot kẹt dock, **`0`** vi phạm invariant, **`0`** `UNKNOWN` IDLE.
+  - **`0` va chạm Center**, **`0` va chạm OBB**, **`0` deadlock**, **`0` no-progress**, **`0` livelock**, `min_obb_clearance = 0.094 m`, `near_miss = 1`; `266` RMF itineraries, **`6/6` RMF negotiations**.

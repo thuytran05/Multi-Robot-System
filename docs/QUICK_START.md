@@ -82,9 +82,10 @@ Mở trình duyệt tại:
 - **AMR Fleet Dashboard:** `http://127.0.0.1:15173`
 - **Backend REST API / Swagger:** `http://127.0.0.1:18080/docs`
 
-Trên trang **Live Map**:
+Trên trang **Live Map** & **Charging Management**:
 - Mặc định bật **RMF Planned (nét đứt)**, tắt **Nav2 Path (nét liền)** — có thể bật/tắt độc lập.
-- Click chọn từng robot (hoặc chip dưới Legend) để highlight tuyến và làm mờ các robot khác.
+- Click chọn từng robot (hoặc chip dưới Legend) để highlight tuyến và làm mờ các robot khác; di chuột vào từng trạm sạc để xem trạng thái 6 mức (`AVAILABLE / RESERVED / CHARGING / OCCUPIED / VACATING / BLOCKED`) và robot đang giữ chỗ/chiếm dụng vật lý.
+- Trên trang **Charging Management**, bấm **Charge** sẽ tự động chọn trạm sạc trống thực tế theo chi phí đồ thị (hoặc xếp hàng `WAITING_FOR_CHARGER` nếu tất cả trạm bận); robot sạc đầy tự động rời trạm về ô `WAIT_*` trống và chỉ giải phóng trạm sau khi toàn bộ footprint thoát vùng docking.
 - Cuộn chuột để Zoom, kéo chuột để Pan, nhấn **Fit** để căn toàn bộ kho `36 m × 24 m`.
 
 ---

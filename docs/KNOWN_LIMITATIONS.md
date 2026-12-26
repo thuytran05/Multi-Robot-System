@@ -61,3 +61,14 @@ Tài liệu này liệt kê **trung thực và minh bạch** mọi giới hạn 
   - **Khoảng hở OBB tối thiểu `0.013 m` (`9 near_miss`, `1` `no_progress` tự phục hồi):** Dù `0` va chạm trong UAT 20 phút, cần tinh chỉnh inflation radius / corridor margin trước khi triển khai robot vật lý ở Phase 8.
   - **Chi phí CPU Python `tf2_ros.TransformListener` trong `amr_robot_agent` (`~36%` core/robot):** Không ảnh hưởng quy mô 5 robot (`36.2%` CPU host, `RTF = 1.000`, `>63%` dự phòng), nhưng sẽ là điểm ưu tiên chuyển sang C++ `rclcpp` nếu mở rộng lên >10 robot trên cùng máy.
   - **Kiểm chứng trên máy vật lý thứ hai & Phases 8–9:** Chưa thực hiện theo đúng phạm vi dự án.
+
+---
+
+## Cập nhật Phase 7.4 (2026-12-26)
+- **Đã khắc phục triệt để trong Phase 7.4:**
+  - Lỗi phân công robot thứ hai vào đúng trạm sạc đang có robot sạc đầy đứng vật lý (`StationResourceManager` với 2D OBB SAT footprint hysteresis `0.15 m / 0.25 m`, 6 trạng thái trạm sạc/ô chờ, tự động rời trạm sạc về `WAIT_*`, loại bỏ fallback ô `WAIT_*` đang bận, hàng đợi sạc ưu tiên chống starvation).
+  - Lỗi crash **SIGSEGV (`exit code -11`)** của `rmf_fleet_adapter_python 2.7.3` khi `stop_robot` gọi `unstable_decommission()`/`kill_task()` trong lúc đang thực hiện `perform_action` (đã chuyển hoàn toàn sang `set_commission()` + `/task_api_requests`).
+  - Cải thiện đáng kể biên độ an toàn giao thông (`vicinity: 0.42 -> 0.50 m`, `local_costmap.inflation_radius: 0.36 -> 0.42 m`): trong E2E Phase 7.4 đạt `min_obb_clearance = 0.094 m` (`9.4 cm`), `0` va chạm, `0` no-progress, `1` near-miss (giảm từ `9` near-miss / `0.013 m` ở Phase 7.3).
+- **Giới hạn vẫn giữ nguyên:**
+  - `amr_robot_agent` Python `/tf` CPU overhead (~36% core/robot, dư dả cho 5 robot ở `RTF=1.000`).
+  - Chưa kiểm thử cài đặt sạch trên máy vật lý thứ hai hoàn toàn trắng; Phases 8–9 (phần cứng thật) vẫn ở trạng thái deferred.
