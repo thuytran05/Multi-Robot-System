@@ -11,9 +11,9 @@ function fmtGb(v: number | null | undefined): string {
   return v === null || v === undefined ? 'N/A' : `${v.toFixed(2)} GB`;
 }
 
-function buildSvgPolyline(
+function buildSvgPath(
   pts: ResourceHistoryPoint[],
-  accessor: (p: ResourceHistoryPoint) => number | null,
+  accessor: (p: ResourceHistoryPoint) => number | null | undefined,
   xMin: number,
   xSpan: number,
   plotX: number,
@@ -21,17 +21,26 @@ function buildSvgPolyline(
   plotW: number,
   plotH: number,
 ): string {
-  const coords: string[] = [];
+  const cmds: string[] = [];
+  let inSeg = false;
+  let prevTs = -1;
   for (const p of pts) {
     const val = accessor(p);
-    if (val === null || val === undefined) continue;
+    if (val === null || val === undefined) {
+      inSeg = false;
+      continue;
+    }
     const nx = Math.max(0, Math.min(1, (p.ts - xMin) / Math.max(1, xSpan)));
     const ny = Math.max(0, Math.min(1, val / 100));
     const sx = plotX + nx * plotW;
     const sy = plotY + plotH - ny * plotH;
-    coords.push(`${sx.toFixed(1)},${sy.toFixed(1)}`);
+    // Break line cleanly across >12s telemetry gaps so stopped periods never draw fake ramps
+    const gapBreak = prevTs > 0 && p.ts - prevTs > 12;
+    cmds.push(`${!inSeg || gapBreak ? 'M' : 'L'}${sx.toFixed(1)},${sy.toFixed(1)}`);
+    inSeg = true;
+    prevTs = p.ts;
   }
-  return coords.join(' ');
+  return cmds.join(' ');
 }
 
 export const SystemResourcesPanel: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
@@ -73,10 +82,11 @@ export const SystemResourcesPanel: React.FC<{ compact?: boolean }> = ({ compact 
   const xSpan = windowMin * 60;
   const xMin = nowSec - xSpan;
 
-  const hostCpuLine = buildSvgPolyline(history, (p) => p.host_cpu_pct, xMin, xSpan, padL, padT, plotW, plotH);
-  const projCpuLine = buildSvgPolyline(history, (p) => p.project_cpu_pct, xMin, xSpan, padL, padT, plotW, plotH);
-  const hostRamLine = buildSvgPolyline(history, (p) => p.host_ram_pct, xMin, xSpan, padL, padT, plotW, plotH);
-  const gpuUtilLine = buildSvgPolyline(history, (p) => p.gpu_util_pct, xMin, xSpan, padL, padT, plotW, plotH);
+  const hostCpuPath = buildSvgPath(history, (p) => p.host_cpu_pct, xMin, xSpan, padL, padT, plotW, plotH);
+  const projCpuPath = buildSvgPath(history, (p) => p.project_cpu_pct, xMin, xSpan, padL, padT, plotW, plotH);
+  const hostRamPath = buildSvgPath(history, (p) => p.host_ram_pct, xMin, xSpan, padL, padT, plotW, plotH);
+  const gpuUtilPath = buildSvgPath(history, (p) => p.gpu_util_pct, xMin, xSpan, padL, padT, plotW, plotH);
+  const simLive = Boolean(sum?.simulation_live);
 
   const vramStr =
     sum?.gpu_vram_used_mib !== null && sum?.gpu_vram_used_mib !== undefined
@@ -90,9 +100,18 @@ export const SystemResourcesPanel: React.FC<{ compact?: boolean }> = ({ compact 
           <h3 className="font-semibold text-sm text-slate-900 flex items-center gap-2">
             <Cpu className="w-4 h-4 text-blue-600" />
             System &amp; Docker Project Resources
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                simLive
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-slate-100 text-slate-600 border-slate-200'
+              }`}
+            >
+              {simLive ? 'SIM LIVE' : 'SIM STOPPED'}
+            </span>
           </h3>
           <p className="text-[11px] text-slate-500">
-            1 Hz background sampler · 10s rolling average shown with raw {windowMin}m peaks preserved
+            1 Hz per-source monotonic sampler · 10s rolling average shown with raw {windowMin}m peaks preserved
           </p>
         </div>
 
@@ -126,8 +145,12 @@ export const SystemResourcesPanel: React.FC<{ compact?: boolean }> = ({ compact 
         <MetricPill
           icon={<Cpu className="w-3.5 h-3.5 text-violet-600" />}
           label="Project CPU (10s)"
-          value={fmtPct(sum?.project_cpu_10s_pct)}
-          sub={`Avg ${fmtPct(stats?.project_cpu_avg)} · Peak ${fmtPct(stats?.project_cpu_peak)}`}
+          value={simLive ? fmtPct(sum?.project_cpu_10s_pct) : `Idle ${fmtPct(sum?.project_cpu_current_pct)}`}
+          sub={
+            simLive
+              ? `Avg ${fmtPct(stats?.project_cpu_avg)} · Peak ${fmtPct(stats?.project_cpu_peak)}`
+              : 'Simulation stopped (backend only)'
+          }
           accentColor="#7C3AED"
         />
         <MetricPill
@@ -148,12 +171,20 @@ export const SystemResourcesPanel: React.FC<{ compact?: boolean }> = ({ compact 
           icon={<Gauge className="w-3.5 h-3.5 text-emerald-600" />}
           label="Gazebo RTF"
           value={
-            sum?.gazebo_rtf !== null && sum?.gazebo_rtf !== undefined
+            simLive && sum?.gazebo_rtf !== null && sum?.gazebo_rtf !== undefined
               ? `${sum.gazebo_rtf.toFixed(3)}×`
-              : 'N/A'
+              : simLive
+                ? 'N/A'
+                : 'STOPPED'
           }
-          sub={history.length > 0 ? `${stats?.samples ?? history.length} samples @ 1 Hz` : 'Collecting...'}
-          accentColor="#16A34A"
+          sub={
+            simLive
+              ? history.length > 0
+                ? `${stats?.samples ?? history.length} samples @ 1 Hz`
+                : 'Collecting...'
+              : 'Simulation not running'
+          }
+          accentColor={simLive ? '#16A34A' : '#64748B'}
         />
       </div>
 
@@ -201,18 +232,18 @@ export const SystemResourcesPanel: React.FC<{ compact?: boolean }> = ({ compact 
             );
           })}
 
-          {/* Series Polylines */}
-          {hostRamLine && (
-            <polyline fill="none" stroke="#0D9488" strokeWidth={1.6} strokeLinejoin="round" points={hostRamLine} />
+          {/* Series Paths (broken cleanly across stopped/null intervals) */}
+          {hostRamPath && (
+            <path fill="none" stroke="#0D9488" strokeWidth={1.6} strokeLinejoin="round" d={hostRamPath} />
           )}
-          {gpuUtilLine && (
-            <polyline fill="none" stroke="#D97706" strokeWidth={1.6} strokeLinejoin="round" points={gpuUtilLine} />
+          {gpuUtilPath && (
+            <path fill="none" stroke="#D97706" strokeWidth={1.6} strokeLinejoin="round" d={gpuUtilPath} />
           )}
-          {hostCpuLine && (
-            <polyline fill="none" stroke="#2563EB" strokeWidth={2.0} strokeLinejoin="round" points={hostCpuLine} />
+          {hostCpuPath && (
+            <path fill="none" stroke="#2563EB" strokeWidth={2.0} strokeLinejoin="round" d={hostCpuPath} />
           )}
-          {projCpuLine && (
-            <polyline fill="none" stroke="#7C3AED" strokeWidth={2.0} strokeDasharray="5,3" strokeLinejoin="round" points={projCpuLine} />
+          {projCpuPath && (
+            <path fill="none" stroke="#7C3AED" strokeWidth={2.0} strokeDasharray="5,3" strokeLinejoin="round" d={projCpuPath} />
           )}
         </svg>
       </div>

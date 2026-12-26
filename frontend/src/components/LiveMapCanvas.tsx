@@ -733,14 +733,49 @@ export const LiveMapCanvas: React.FC<Props> = ({
     }
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-    setView((v) => ({
-      ...v,
-      zoom: clamp(Number((v.zoom * factor).toFixed(3)), 0.7, 3.5),
-    }));
-  };
+  // Native non-passive wheel listener on the map canvas (Phase 7.6 P0):
+  // prevents page scrolling & scroll chaining while cursor is over Live Map,
+  // supports smooth mouse wheel & trackpad zoom anchored at the cursor position.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const cx = (e.clientX - rect.left) * (widthPx / rect.width);
+      const cy = (e.clientY - rect.top) * (heightPx / rect.height);
+
+      // Normalize wheel delta across mouse notches (deltaMode 0/1) and trackpad gestures
+      let deltaPx = e.deltaY;
+      if (e.deltaMode === 1) deltaPx *= 28;
+      else if (e.deltaMode === 2) deltaPx *= 120;
+      const clampedDelta = clamp(deltaPx, -140, 140);
+      const factor = Math.exp(-clampedDelta * 0.0018);
+
+      setView((prev) => {
+        const nextZoom = clamp(Number((prev.zoom * factor).toFixed(3)), 0.7, 3.5);
+        if (Math.abs(nextZoom - prev.zoom) < 1e-4) return prev;
+        const proj1 = getProjection(prev);
+        const offsetX1 = (widthPx - proj1.whW * proj1.scale) / 2 + prev.panX;
+        const offsetY1 = (heightPx - proj1.whH * proj1.scale) / 2 + prev.panY;
+        const wx = (cx - offsetX1) / proj1.scale;
+        const wy = proj1.whH - (cy - offsetY1) / proj1.scale;
+
+        const scale2 = proj1.baseScale * nextZoom;
+        const panX2 = cx - (widthPx - proj1.whW * scale2) / 2 - wx * scale2;
+        const panY2 = cy - (heightPx - proj1.whH * scale2) / 2 - (proj1.whH - wy) * scale2;
+        return { zoom: nextZoom, panX: panX2, panY: panY2 };
+      });
+    };
+
+    canvas.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => {
+      canvas.removeEventListener('wheel', onNativeWheel);
+    };
+  }, [getProjection, widthPx, heightPx]);
 
   const handleFitMap = () => setView({ zoom: 1, panX: 0, panY: 0 });
 
@@ -814,11 +849,11 @@ export const LiveMapCanvas: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Canvas Container + Light Theme Tooltips */}
-      <div ref={containerRef} className="relative select-none">
+      {/* Canvas Container + Light Theme Tooltips (overscroll-contain prevents scroll chaining) */}
+      <div ref={containerRef} className="relative select-none overscroll-contain" style={{ overscrollBehavior: 'contain' }}>
         <canvas
           ref={canvasRef}
-          style={{ aspectRatio: `${widthPx} / ${heightPx}` }}
+          style={{ aspectRatio: `${widthPx} / ${heightPx}`, touchAction: 'none' }}
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
@@ -828,7 +863,6 @@ export const LiveMapCanvas: React.FC<Props> = ({
             setHoverInfo(null);
             setChargerHover(null);
           }}
-          onWheel={handleWheel}
           className="w-full h-auto block rounded-lg border border-slate-200 bg-slate-100 cursor-grab active:cursor-grabbing"
         />
 

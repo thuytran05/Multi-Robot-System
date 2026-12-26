@@ -184,6 +184,9 @@ export interface FleetSnapshot {
     project_cpu_current_pct?: number | null;
     project_cpu_10s_pct?: number | null;
     project_cpu_peak_pct?: number | null;
+    be_cpu_current_pct?: number | null;
+    ros_cpu_current_pct?: number | null;
+    simulation_live?: boolean;
     host_ram_10s_pct?: number | null;
     project_ram_gb?: number | null;
     project_ram_pct?: number | null;
@@ -207,8 +210,11 @@ export interface FleetSnapshot {
 
 export interface ResourceHistoryPoint {
   ts: number;
+  simulation_live?: boolean;
   host_cpu_pct: number | null;
   project_cpu_pct: number | null;
+  be_cpu_pct?: number | null;
+  ros_cpu_pct?: number | null;
   host_ram_pct: number | null;
   host_ram_used_gb: number | null;
   host_ram_total_gb: number | null;
