@@ -26,6 +26,20 @@ import time
 from typing import Any
 
 from amr_interfaces.msg import RobotTelemetry
+from amr_robot_agent.docking_controller import (
+    DOCK_ALIGNING,
+    DOCK_DOCKED,
+    DOCK_DOCKING,
+    DOCK_FAILED,
+    DOCK_IDLE,
+    DOCK_NAVIGATING,
+    DOCK_PRE_DOCKING,
+    DOCK_UNDOCKING,
+    DockingSensorSample,
+    PrecisionDockingController,
+    StationDockingSpec,
+    load_station_docking_specs,
+)
 from geometry_msgs.msg import PoseStamped, Twist
 from nav2_msgs.action import NavigateThroughPoses, NavigateToPose
 from nav_msgs.msg import Odometry
@@ -57,6 +71,10 @@ class RobotAgentNode(Node):
         self.declare_parameter("robot_id", "robot_01")
         self.declare_parameter("robot_profile", "diff_drive")
         self.declare_parameter("sim_engine", "gazebo")
+        self.declare_parameter(
+            "layout_config",
+            "/workspace/config/warehouse/warehouse_large_layout.yaml",
+        )
         self.declare_parameter("initial_x", 4.5)
         self.declare_parameter("initial_y", 1.0)
         self.declare_parameter("initial_yaw", 1.5708)
@@ -87,6 +105,13 @@ class RobotAgentNode(Node):
         self.robot_id: str = str(self.get_parameter("robot_id").value)
         self.robot_profile: str = str(self.get_parameter("robot_profile").value)
         self.sim_engine: str = str(self.get_parameter("sim_engine").value)
+        self.layout_config: str = str(self.get_parameter("layout_config").value)
+        self.station_specs: dict[str, StationDockingSpec] = load_station_docking_specs(self.layout_config)
+        self.docking = PrecisionDockingController()
+        self._pending_after_undock: tuple[float, float, float, StationDockingSpec | None] | None = None
+        self._last_docking_state_pub: str = DOCK_IDLE
+        self.coop_speed_scale: float = 1.0
+        self.coop_speed_scale_until_s: float = 0.0
 
         # Pose & velocity (localized via TF map -> <ns>/base_footprint)
         self.x: float = float(self.get_parameter("initial_x").value)
@@ -148,6 +173,7 @@ class RobotAgentNode(Node):
         self.min_front_range: float = 10.0
         self.min_rear_range: float = 10.0
         self.min_all_range: float = 10.0
+        self.lidar_sector_min_m: list[float] = [10.0] * 8  # 8 x 45-deg map-frame LiDAR sectors for sensor-verified corridor checks
         self.front_blocked_s: float = 0.0
         self._last_obs_pub_s: float = -1e9
         self._obs_was_blocked: bool = False
@@ -240,6 +266,22 @@ class RobotAgentNode(Node):
         self.min_front_range = float(arr[f_valid].min()) if np.any(f_valid) else rmax
         r_valid = valid & self._rear_mask
         self.min_rear_range = float(arr[r_valid].min()) if np.any(r_valid) else rmax
+        # Compute 8 narrow-beam (+-4.0 deg) map-frame directional LiDAR rays (0=E, 1=NE, 2=N, ..., 7=SE)
+        # Narrow +-4.0 deg cone (0.32m half-width at 4.6m) stays strictly clear of side rack walls!
+        if self.localization_ok:
+            angles = msg.angle_min + np.arange(n, dtype=np.float32) * msg.angle_increment
+            world_ang = np.arctan2(np.sin(angles + self.yaw), np.cos(angles + self.yaw))
+            secs = [rmax] * 8
+            half_cone = math.radians(4.0)
+            # Use median across the +-4 deg centerline beam bundle so glancing rack-wall
+            # rays never cause false positives in an empty aisle while real obstacles block all rays!
+            for si in range(8):
+                center_ang = si * (math.pi / 4.0)
+                diff = np.abs(np.arctan2(np.sin(world_ang - center_ang), np.cos(world_ang - center_ang)))
+                sm = valid & (diff <= half_cone)
+                if np.any(sm):
+                    secs[si] = round(float(np.median(arr[sm])), 3)
+            self.lidar_sector_min_m = secs
         self.last_scan_s = self._now_s()
 
     def _on_heartbeat(self, _msg: String) -> None:
@@ -274,8 +316,83 @@ class RobotAgentNode(Node):
         self.nav_state = "STOPPED"
         self.error_message = f"SOFTWARE_STOP: {reason}"
         self.active_goal_xy = None
+        self._pending_after_undock = None
+        self.docking.reset()
         self._cancel_nav2_goal()
         self.cmd_vel_pub.publish(Twist())
+
+    def _detect_current_docked_bay(self) -> StationDockingSpec | None:
+        """Return station spec if robot is currently physically seated deep inside a station bay."""
+        best: StationDockingSpec | None = None
+        best_d = 0.58
+        for spec in self.station_specs.values():
+            d = math.hypot(self.x - spec.dock_x, self.y - spec.dock_y)
+            if d < best_d:
+                best_d = d
+                best = spec
+        return best
+
+    def _dispatch_navigation_with_optional_docking(
+        self,
+        gx: float,
+        gy: float,
+        gyaw: float,
+        dock_spec: StationDockingSpec | None,
+    ) -> None:
+        now_s = self._now_s()
+        self._pending_after_undock = None
+        self.coop_speed_scale = 1.0
+        self.coop_speed_scale_until_s = 0.0
+
+        # If robot is physically inside a station bay and leaving for a different destination,
+        # perform controlled straight UNDOCKING first so robot never clips bay borders!
+        cur_bay = self._detect_current_docked_bay()
+        if (
+            self.use_nav2
+            and cur_bay is not None
+            and (dock_spec is None or dock_spec.station_id != cur_bay.station_id)
+            and math.hypot(gx - cur_bay.dock_x, gy - cur_bay.dock_y) > 0.85
+        ):
+            self._cancel_nav2_goal()
+            self.docking.start_undocking(cur_bay, now_s)
+            self._pending_after_undock = (gx, gy, gyaw, dock_spec)
+            self.state = "UNDOCKING"
+            self.nav_state = DOCK_UNDOCKING
+            self.active_goal_xy = (
+                (dock_spec.approach_x, dock_spec.approach_y, dock_spec.approach_yaw)
+                if dock_spec is not None
+                else (gx, gy, gyaw)
+            )
+            return
+
+        if self.use_nav2 and dock_spec is not None:
+            dist_dock = math.hypot(self.x - dock_spec.dock_x, self.y - dock_spec.dock_y)
+            dist_app = math.hypot(self.x - dock_spec.approach_x, self.y - dock_spec.approach_y)
+            # Already near docking pose (e.g. arrived near bay with bad yaw) or right at approach_pose:
+            # go straight to closed-loop Precision Docking (PRE_DOCKING -> ALIGNING -> DOCKING -> DOCKED)!
+            if dist_dock <= 0.55 or dist_app <= 0.34:
+                self._cancel_nav2_goal()
+                self.docking.begin_precision_docking(dock_spec, now_s)
+                self.state = "DOCKING"
+                self.nav_state = DOCK_PRE_DOCKING
+                self.active_goal_xy = (dock_spec.dock_x, dock_spec.dock_y, dock_spec.dock_yaw)
+                return
+
+            # Stage 1: Global Navigation along CorridorGraphPlanner to `approach_pose`
+            self.docking.start_station_approach(dock_spec, now_s)
+            self.state = "NAVIGATING"
+            self.nav_state = DOCK_NAVIGATING
+            self.active_goal_xy = (dock_spec.approach_x, dock_spec.approach_y, dock_spec.approach_yaw)
+            self._send_nav2_goal(dock_spec.approach_x, dock_spec.approach_y, dock_spec.approach_yaw)
+            return
+
+        # Standard corridor/waypoint navigation (NO docking alignment required at intermediate nodes)
+        self.docking.reset()
+        self.state = "NAVIGATING"
+        self.nav_state = "ACTIVE"
+        self.active_goal_xy = (gx, gy, gyaw)
+        if self.use_nav2:
+            self._send_nav2_goal(gx, gy, gyaw)
 
     def _clear_software_stop(self) -> None:
         self.software_stopped = False
@@ -329,17 +446,34 @@ class RobotAgentNode(Node):
             gx = float(cmd["x"])
             gy = float(cmd["y"])
             gyaw = float(cmd.get("yaw", 0.0))
+            dock_station = str(cmd.get("dock_station", "") or "")
             self.current_task_id = str(cmd.get("task_id", self.current_task_id))
             self.destination_station = str(cmd.get("destination", ""))
             self.current_waypoint = str(cmd.get("waypoint", ""))
             self.route_waypoints = list(cmd.get("route", []))
             self.task_progress = float(cmd.get("progress", self.task_progress))
             self.is_charging = False
-            self.state = "NAVIGATING"
-            self.nav_state = "ACTIVE"
-            self.active_goal_xy = (gx, gy, gyaw)
-            if self.use_nav2:
-                self._send_nav2_goal(gx, gy, gyaw)
+            dock_spec = self.station_specs.get(dock_station) if dock_station else None
+            self._dispatch_navigation_with_optional_docking(gx, gy, gyaw, dock_spec)
+
+        elif action == "dock_at":
+            dock_station = str(cmd.get("station_id", "") or cmd.get("dock_station", ""))
+            dock_spec = self.station_specs.get(dock_station)
+            if dock_spec is not None and self.use_nav2:
+                self._cancel_nav2_goal()
+                self._pending_after_undock = None
+                self.is_charging = False
+                self.destination_station = dock_station
+                self.docking.begin_precision_docking(dock_spec, self._now_s())
+                self.state = "DOCKING"
+                self.nav_state = DOCK_PRE_DOCKING
+                self.active_goal_xy = (dock_spec.dock_x, dock_spec.dock_y, dock_spec.dock_yaw)
+
+        elif action == "set_coop_speed_scale":
+            scale = max(0.0, min(1.0, float(cmd.get("scale", 1.0))))
+            ttl_s = max(0.2, min(5.0, float(cmd.get("ttl_s", 1.0))))
+            self.coop_speed_scale = scale
+            self.coop_speed_scale_until_s = self._now_s() + ttl_s
 
         elif action == "navigate_through":
             raw_poses = cmd.get("poses", [])
@@ -378,13 +512,16 @@ class RobotAgentNode(Node):
             self.state = "WAITING_TRAFFIC"
             self.nav_state = "HOLDING"
             self.active_goal_xy = None
+            self._pending_after_undock = None
+            self.docking.reset()
             self._cancel_nav2_goal()
             self.cmd_vel_pub.publish(Twist())
 
         elif action == "pickup":
             self.state = "PICKING_UP"
-            self.nav_state = "IDLE"
+            self.nav_state = "DOCKED"
             self.active_goal_xy = None
+            self._pending_after_undock = None
             self._cancel_nav2_goal()
             self.cmd_vel_pub.publish(Twist())
             self.has_payload = True
@@ -394,8 +531,9 @@ class RobotAgentNode(Node):
 
         elif action == "dropoff":
             self.state = "DROPPING_OFF"
-            self.nav_state = "IDLE"
+            self.nav_state = "DOCKED"
             self.active_goal_xy = None
+            self._pending_after_undock = None
             self._cancel_nav2_goal()
             self.cmd_vel_pub.publish(Twist())
             self.has_payload = False
@@ -407,6 +545,7 @@ class RobotAgentNode(Node):
             self.nav_state = "DOCKED"
             self.is_charging = True
             self.active_goal_xy = None
+            self._pending_after_undock = None
             self._cancel_nav2_goal()
             self.cmd_vel_pub.publish(Twist())
 
@@ -419,6 +558,10 @@ class RobotAgentNode(Node):
             self.route_waypoints = []
             self.task_progress = 0.0
             self.active_goal_xy = None
+            self._pending_after_undock = None
+            self.coop_speed_scale = 1.0
+            self.coop_speed_scale_until_s = 0.0
+            self.docking.reset()
             self._cancel_nav2_goal()
             self.cmd_vel_pub.publish(Twist())
 
@@ -583,17 +726,18 @@ class RobotAgentNode(Node):
             self.waiting_time_s += dt
 
         # Sensor-driven LiDAR front blockage timer (ZERO ground-truth cheating!)
+        # 1.45m range catches both hard-stop (<0.46m) AND clean DWB costmap stops (0.8-1.35m) in front of barricades!
         lidar_sees_front_block = (
             self.state == "NAVIGATING"
             and self.use_nav2
             and self.last_scan_s > 0.0
             and (now_s - self.last_scan_s) <= self.scan_timeout_s
-            and self.min_front_range < max(self.front_slow_dist_m + 0.30, 0.85)
+            and self.min_front_range < 1.45
             and abs(self.linear_vel) < 0.06
         )
         if lidar_sees_front_block:
             self.front_blocked_s += dt
-        elif self.state != "NAVIGATING" or self.min_front_range > 1.05 or abs(self.linear_vel) > 0.12:
+        elif self.state != "NAVIGATING" or self.min_front_range > 1.65 or abs(self.linear_vel) > 0.12:
             self.front_blocked_s = 0.0
 
         # Honest physical measurement of unnecessary mid-corridor stops (Phase 7.8 benchmark metric):
@@ -615,15 +759,19 @@ class RobotAgentNode(Node):
             self._cruise_stop_s = 0.0
 
         is_blocked_now = self.front_blocked_s >= 1.5
+        docking_changed = self.docking.state != self._last_docking_state_pub
         periodic_stats_due = (now_s - self._last_stats_pub_s) >= 1.0
         if (
-            (is_blocked_now and (now_s - self._last_obs_pub_s) >= 0.5)
+            docking_changed
+            or (is_blocked_now and (now_s - self._last_obs_pub_s) >= 0.5)
             or (self._obs_was_blocked and not is_blocked_now)
             or periodic_stats_due
         ):
             self._last_obs_pub_s = now_s
             self._last_stats_pub_s = now_s
             self._obs_was_blocked = is_blocked_now
+            self._last_docking_state_pub = self.docking.state
+            dver = self.docking.last_verification
             omsg = String()
             omsg.data = json.dumps({
                 "robot_id": self.robot_id,
@@ -631,9 +779,21 @@ class RobotAgentNode(Node):
                 "front_blocked_s": round(self.front_blocked_s, 2),
                 "min_front_range_m": round(self.min_front_range, 3),
                 "min_rear_range_m": round(self.min_rear_range, 3),
+                "lidar_sector_min_m": list(self.lidar_sector_min_m),
                 "nav2_goals_sent": self.nav2_goals_sent,
                 "nav2_goals_cancelled": self.nav2_goals_cancelled,
                 "unnecessary_stops_count": self.unnecessary_stops_count,
+                "docking_state": self.docking.state,
+                "docking_station": self.docking.spec.station_id if self.docking.spec else "",
+                "docking_verified": bool(dver.verified) if dver else False,
+                "docking_x_err_m": round(dver.x_err_m, 4) if dver else None,
+                "docking_y_err_m": round(dver.y_err_m, 4) if dver else None,
+                "docking_pos_err_m": round(dver.pos_err_m, 4) if dver else None,
+                "docking_yaw_err_deg": round(dver.yaw_err_deg, 2) if dver else None,
+                "docking_fail_reason": self.docking.fail_reason,
+                "coop_speed_scale": round(
+                    self.coop_speed_scale if now_s < self.coop_speed_scale_until_s else 1.0, 2
+                ),
                 "x": round(self.x, 3),
                 "y": round(self.y, 3),
                 "yaw": round(self.yaw, 3),
@@ -656,7 +816,7 @@ class RobotAgentNode(Node):
         if (
             self.software_stopped
             or not self.connected
-            or self.state in ("SAFE_STOP", "FAULT", "CHARGING", "WAITING_TRAFFIC", "PICKING_UP", "DROPPING_OFF")
+            or self.state in ("SAFE_STOP", "FAULT", "CHARGING", "WAITING_TRAFFIC", "PICKING_UP", "DROPPING_OFF", "DOCKED", "DOCKING_FAILED")
         ):
             if (not self._idle_zero_sent) or abs(self.linear_vel) > 0.01 or abs(self.angular_vel) > 0.02 or (now_s - self._last_zero_pub_s) >= 0.5:
                 self.cmd_vel_pub.publish(out_cmd)
@@ -665,7 +825,80 @@ class RobotAgentNode(Node):
             return
 
         has_active_cmd = False
-        if not self.use_nav2:
+        # Stage 1 -> Stage 2 handoff: when Nav2 arrives at station `approach_pose`, engage Precision Docking!
+        if self.use_nav2 and self.docking.state == DOCK_NAVIGATING and self.docking.spec is not None:
+            d_app = math.hypot(
+                self.x - self.docking.spec.approach_x,
+                self.y - self.docking.spec.approach_y,
+            )
+            if d_app <= 0.28 or (self.nav_state == "SUCCEEDED" and d_app <= 0.45):
+                self._cancel_nav2_goal()
+                self.docking.begin_precision_docking(self.docking.spec, now_s)
+                self.state = "DOCKING"
+                self.nav_state = DOCK_PRE_DOCKING
+                self.active_goal_xy = (
+                    self.docking.spec.dock_x,
+                    self.docking.spec.dock_y,
+                    self.docking.spec.dock_yaw,
+                )
+
+        if self.use_nav2 and self.docking.state in (
+            DOCK_PRE_DOCKING,
+            DOCK_ALIGNING,
+            DOCK_DOCKING,
+            DOCK_UNDOCKING,
+        ):
+            sample = DockingSensorSample(
+                x=self.x,
+                y=self.y,
+                yaw=self.yaw,
+                linear_vel=self.linear_vel,
+                angular_vel=self.angular_vel,
+                min_front_range_m=self.min_front_range,
+                min_rear_range_m=self.min_rear_range,
+                min_all_range_m=self.min_all_range,
+            )
+            v_cmd, w_cmd, finished = self.docking.step(sample, now_s, dt)
+            out_cmd.linear.x = v_cmd
+            out_cmd.angular.z = w_cmd
+            has_active_cmd = True
+
+            if self.docking.state == DOCK_DOCKED:
+                self.state = "DOCKED"
+                self.nav_state = DOCK_DOCKED
+                self.active_goal_xy = None
+                out_cmd = Twist()
+            elif self.docking.state == DOCK_FAILED:
+                self.state = "DOCKING_FAILED"
+                self.nav_state = DOCK_FAILED
+                self.error_message = self.docking.fail_reason
+                self.active_goal_xy = None
+                out_cmd = Twist()
+            elif finished and self._pending_after_undock is not None:
+                # Finished straight UNDOCKING -> immediately launch Stage 1 Nav2 goal!
+                pgx, pgy, pgyaw, pdock = self._pending_after_undock
+                self._pending_after_undock = None
+                if pdock is not None:
+                    self.docking.start_station_approach(pdock, now_s)
+                    self.state = "NAVIGATING"
+                    self.nav_state = DOCK_NAVIGATING
+                    self.active_goal_xy = (pdock.approach_x, pdock.approach_y, pdock.approach_yaw)
+                    self._send_nav2_goal(pdock.approach_x, pdock.approach_y, pdock.approach_yaw)
+                else:
+                    self.state = "NAVIGATING"
+                    self.nav_state = "ACTIVE"
+                    self.active_goal_xy = (pgx, pgy, pgyaw)
+                    self._send_nav2_goal(pgx, pgy, pgyaw)
+            elif self.docking.state == DOCK_ALIGNING:
+                self.state = "ALIGNING"
+                self.nav_state = DOCK_ALIGNING
+            elif self.docking.state in (DOCK_PRE_DOCKING, DOCK_DOCKING):
+                self.state = "DOCKING"
+                self.nav_state = self.docking.state
+            elif self.docking.state == DOCK_UNDOCKING:
+                self.state = "UNDOCKING"
+                self.nav_state = DOCK_UNDOCKING
+        elif not self.use_nav2:
             if self.state == "NAVIGATING":
                 out_cmd = self._compute_lightweight_twist()
                 has_active_cmd = True
@@ -675,6 +908,13 @@ class RobotAgentNode(Node):
                 out_cmd = Twist()
                 out_cmd.linear.x = self.last_nav_cmd.linear.x
                 out_cmd.angular.z = self.last_nav_cmd.angular.z
+                # Smooth Cooperative Fleet Speed Governor (NO Nav2 goal cancellation!)
+                if now_s < self.coop_speed_scale_until_s and self.coop_speed_scale < 0.99:
+                    if out_cmd.linear.x > 0.0:
+                        out_cmd.linear.x *= self.coop_speed_scale
+                    if self.coop_speed_scale <= 0.01:
+                        out_cmd.linear.x = 0.0
+                        out_cmd.angular.z = 0.0
                 has_active_cmd = True
 
         # Safe idle optimization: when genuinely IDLE with no Nav2 cmd and stopped wheels, keepalive zero at 2 Hz instead of 20 Hz

@@ -108,6 +108,10 @@ class EdgeBlockageRecord:
     clearing_since_sim_s: float = 0.0
     bidirectional: bool = True
     corridor_id: str = ""
+    needs_verification: bool = False
+    is_traffic_hint: bool = False
+    last_verified_by: str = ""
+    verification_evidence: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -118,6 +122,10 @@ class EdgeBlockageRecord:
             "owner_robot": self.owner_robot,
             "corridor_id": self.corridor_id,
             "ttl_s": self.ttl_s,
+            "needs_verification": self.needs_verification,
+            "is_traffic_hint": self.is_traffic_hint,
+            "last_verified_by": self.last_verified_by,
+            "verification_evidence": self.verification_evidence,
             "created_sim_s": round(self.created_sim_s, 1),
             "last_confirmed_sim_s": round(self.last_confirmed_sim_s, 1),
         }
@@ -302,6 +310,7 @@ class CorridorNetworkManager:
         owner_robot: str = "",
         bidirectional: bool = True,
         ttl_override_s: float | None = None,
+        is_traffic_hint: bool = False,
     ) -> EdgeBlockageRecord | None:
         """
         Register or refresh a dynamic corridor blockage with explicit lifecycle classification.
@@ -331,8 +340,11 @@ class CorridorNetworkManager:
         cid = cdef.corridor_id if cdef else ""
 
         if existing:
-            # Escalate repeated temporary obstacles on the same edge within TTL -> PERSISTENT_BLOCKAGE
-            if existing.state == BLOCK_TEMPORARY and state == BLOCK_TEMPORARY and (now_sim - existing.created_sim_s) >= 12.0:
+            # Escalate repeated temporary obstacles (or re-encountered CLEARING obstacles) -> PERSISTENT_BLOCKAGE
+            if (
+                existing.state == BLOCK_CLEARING
+                or (existing.state == BLOCK_TEMPORARY and state == BLOCK_TEMPORARY and (now_sim - existing.created_sim_s) >= 12.0)
+            ) and not is_traffic_hint:
                 existing.state = BLOCK_PERSISTENT
                 existing.ttl_s = self.PERSISTENT_PROBE_TTL_S
             else:
@@ -342,6 +354,8 @@ class CorridorNetworkManager:
             existing.owner_robot = owner_robot or existing.owner_robot
             existing.last_confirmed_sim_s = now_sim
             existing.clearing_since_sim_s = 0.0
+            existing.needs_verification = False
+            existing.is_traffic_hint = existing.is_traffic_hint and is_traffic_hint
             rec = existing
         else:
             rec = EdgeBlockageRecord(
@@ -354,6 +368,8 @@ class CorridorNetworkManager:
                 ttl_s=ttl,
                 bidirectional=bidirectional,
                 corridor_id=cid,
+                needs_verification=False,
+                is_traffic_hint=is_traffic_hint,
             )
             self.blockages[key] = rec
 
@@ -391,26 +407,89 @@ class CorridorNetworkManager:
 
     def tick_blockages(self, now_sim: float) -> list[tuple[str, str, bool, str]]:
         """
-        Advance dynamic blockage lifecycle:
-          - TEMPORARY_OBSTACLE / PERSISTENT_BLOCKAGE -> CLEARING when TTL expires -> CLEAR (reopen!)
-          - ROBOT_FAULT / OPERATOR_BLOCK NEVER expire automatically!
-        Returns list of `(u, v, bidirectional, prev_state)` edges that transitioned to CLEAR and must be reopened in Open-RMF.
+        Phase 7.8.1 P0 Sensor-Verified Blockage Lifecycle:
+          - Physical TEMPORARY_OBSTACLE / PERSISTENT_BLOCKAGE -> CLEARING (`needs_verification=True`)
+            when TTL expires. NEVER auto-transitions CLEARING -> CLEAR on elapsed time alone!
+            Must be explicitly verified clear via `confirm_edge_observed_clear()` using real
+            LiDAR / costmap observation evidence!
+          - Non-physical narrow traffic reroute hints (`is_traffic_hint=True`) may expire cleanly.
+          - ROBOT_FAULT and OPERATOR_BLOCK NEVER auto-expire on TTL!
+        Returns list of `(u, v, bidirectional, prev_reason)` edges that transitioned to CLEAR.
         """
         reopened: list[tuple[str, str, bool, str]] = []
         for key, rec in list(self.blockages.items()):
             if rec.state in (BLOCK_ROBOT_FAULT, BLOCK_OPERATOR) or rec.ttl_s is None:
                 continue
             age = now_sim - rec.last_confirmed_sim_s
-            if rec.state in (BLOCK_TEMPORARY, BLOCK_PERSISTENT) and age >= rec.ttl_s:
-                rec.state = BLOCK_CLEARING
-                rec.clearing_since_sim_s = now_sim
-                if rec.corridor_id and rec.corridor_id in self.corridors:
-                    self.corridors[rec.corridor_id].blockage_state = BLOCK_CLEARING
-            elif rec.state == BLOCK_CLEARING and (now_sim - rec.clearing_since_sim_s) >= self.CLEARING_VERIFY_S:
+            if rec.is_traffic_hint and age >= rec.ttl_s:
                 prev_reason = rec.reason
                 self.clear_blockage(key[0], key[1], bidirectional=rec.bidirectional)
                 reopened.append((key[0], key[1], rec.bidirectional, prev_reason))
+                continue
+            if rec.state in (BLOCK_TEMPORARY, BLOCK_PERSISTENT) and age >= rec.ttl_s:
+                rec.state = BLOCK_CLEARING
+                rec.needs_verification = True
+                rec.clearing_since_sim_s = now_sim
+                if rec.corridor_id and rec.corridor_id in self.corridors:
+                    self.corridors[rec.corridor_id].blockage_state = BLOCK_CLEARING
         return reopened
+
+    def confirm_edge_observed_clear(
+        self,
+        u: str,
+        v: str,
+        observer_robot: str,
+        now_sim: float,
+        evidence: str = "lidar_clear_observation",
+        bidirectional: bool = True,
+    ) -> tuple[bool, str]:
+        """
+        Reopen a physical blockage ONLY when backed by real sensor observation evidence
+        (LiDAR / costmap scan confirming the corridor is physically unobstructed).
+        NEVER clears ROBOT_FAULT or OPERATOR_BLOCK via passive observation.
+        """
+        key = self._canon_edge(u, v, bidirectional)
+        rec = self.blockages.get(key) or self.blockages.get((u, v)) or self.blockages.get((v, u))
+        if rec is None:
+            return False, "not_blocked"
+        if rec.state in (BLOCK_ROBOT_FAULT, BLOCK_OPERATOR):
+            return False, f"locked_state:{rec.state}"
+        if not evidence or not observer_robot:
+            return False, "missing_observation_evidence"
+        # Require minimum settle time after blockage creation (>= 3s) before passive clear
+        if (now_sim - rec.last_confirmed_sim_s) < 3.0 and rec.state != BLOCK_CLEARING:
+            return False, "too_recent_after_detection"
+        prev_reason = rec.reason
+        rec.last_verified_by = observer_robot
+        rec.verification_evidence = evidence
+        self.clear_blockage(rec.edge[0], rec.edge[1], bidirectional=rec.bidirectional)
+        return True, f"verified_clear_by={observer_robot}({evidence}); prev={prev_reason}"
+
+    def reconfirm_edge_blocked(
+        self, u: str, v: str, observer_robot: str, now_sim: float, reason: str = ""
+    ) -> EdgeBlockageRecord | None:
+        """If an obstacle is still observed while in CLEARING, escalate to PERSISTENT_BLOCKAGE."""
+        return self.report_blockage(
+            u,
+            v,
+            state=BLOCK_PERSISTENT,
+            reason=reason or f"OBSTACLE_STILL_PRESENT({observer_robot})",
+            now_sim=now_sim,
+            owner_robot=observer_robot,
+            bidirectional=True,
+        )
+
+    def get_all_blocked_directed_edges(self) -> list[list[str]]:
+        """Return every directed edge [u, v] currently blocked (including unverified CLEARING)."""
+        pairs: set[tuple[str, str]] = set()
+        for rec in self.blockages.values():
+            if rec.state == BLOCK_CLEAR:
+                continue
+            u, v = rec.edge
+            pairs.add((u, v))
+            if rec.bidirectional:
+                pairs.add((v, u))
+        return [[u, v] for u, v in sorted(pairs)]
 
     # --------------------------------------------------------------------------
     # 3-Tier Narrow Corridor Control (Section 6: Prevent -> ETA Reroute -> Recovery)

@@ -108,6 +108,7 @@ class RobotMissionState:
     negotiation_state: str = "NONE"  # NONE | NEGOTIATING | WAITING_MUTEX | REROUTING
     lidar_blocked_s: float = 0.0
     lidar_min_front_m: float = 10.0
+    lidar_sector_min_m: list[float] = field(default_factory=lambda: [10.0] * 8)
     loaded_distance_m: float = 0.0
     empty_distance_m: float = 0.0
     active_mission_time_s: float = 0.0
@@ -155,6 +156,19 @@ class RobotMissionState:
     operator_assist_required: bool = False
     operator_assist_reason: str = ""
     narrow_wait_since_sim_s: float = 0.0
+    # Phase 7.8.1 Precision Docking & Autonomous Graph Planner state
+    docking_state: str = "IDLE"
+    docking_station: str = ""
+    docking_verified: bool = False
+    docking_x_err_m: float | None = None
+    docking_y_err_m: float | None = None
+    docking_pos_err_m: float | None = None
+    docking_yaw_err_deg: float | None = None
+    docking_fail_reason: str = ""
+    autonomous_plan_wps: list[str] = field(default_factory=list)
+    coop_yielding_to: str = ""
+    coop_yield_since_sim_s: float = 0.0
+    coop_last_scale: float = 1.0
     # Open-RMF perform_action runtime handles
     action_exec: Any = None
     action_category: str = ""
@@ -273,6 +287,21 @@ class FleetAdapterNode(Node):
         self._rmf_mutex_owners: dict[str, str] = {}
         self._fault_blocked_edges: dict[str, set[tuple[str, str]]] = {}  # robot_id -> set((u,v))
         self._sim_start_s: float = 0.0
+        self._docking_records: list[dict[str, Any]] = []
+        self._last_constraints_payload: str = ""
+        # Load per-station docking tolerances from unified layout YAML
+        self._station_dock_specs: dict[str, dict[str, Any]] = {}
+        dock_defs = self.traffic.layout.get("docking_defaults", {})
+        for st in self.traffic.layout.get("stations", []):
+            stype = str(st.get("type", "waiting"))
+            dd = dock_defs.get(stype, {})
+            self._station_dock_specs[str(st["id"])] = {
+                "x": float(st["x"]),
+                "y": float(st["y"]),
+                "yaw": float(st.get("yaw", 0.0)),
+                "position_tolerance_m": float(st.get("position_tolerance_m", dd.get("position_tolerance_m", 0.08))),
+                "angular_tolerance_deg": float(st.get("angular_tolerance_deg", dd.get("angular_tolerance_deg", 4.5))),
+            }
         self._metrics_thread = threading.Thread(
             target=self._container_metrics_loop, name="ros_container_metrics", daemon=True
         )
@@ -353,6 +382,16 @@ class FleetAdapterNode(Node):
                     "unnecessary_stops_count": 0,
                     "operator_assist_required": False,
                     "operator_assist_reason": "",
+                    "docking_state": "IDLE",
+                    "docking_station": "",
+                    "docking_verified": False,
+                    "docking_x_err_m": None,
+                    "docking_y_err_m": None,
+                    "docking_pos_err_m": None,
+                    "docking_yaw_err_deg": None,
+                    "docking_fail_reason": "",
+                    "global_planner": "CorridorGraphPlanner",
+                    "autonomous_plan_wps": [],
                     "pose_wall_ts": round(time.time(), 4),
                     "distance_traveled_m": 0.0,
                     "waiting_time_s": 0.0,
@@ -363,6 +402,12 @@ class FleetAdapterNode(Node):
                 NavPath,
                 f"/{rid}/plan",
                 lambda msg, r_id=rid: self._on_nav2_plan(r_id, msg),
+                5,
+            )
+            self.create_subscription(
+                String,
+                f"/{rid}/corridor_plan_meta",
+                lambda msg, r_id=rid: self._on_corridor_plan_meta(r_id, msg),
                 5,
             )
 
@@ -402,9 +447,10 @@ class FleetAdapterNode(Node):
         if bool(self.get_parameter("enable_rmf_easy_control").value):
             self._init_rmf_easy_adapter()
 
-        # Fleet Telemetry, Traffic, Heartbeat, Safety, & WMS Publishers/Subscribers
+        # Fleet Telemetry, Traffic, Corridor Constraints, Heartbeat, Safety, & WMS Publishers/Subscribers
         self.fleet_json_pub = self.create_publisher(String, "/fleet/state_json", 10)
         self.traffic_pub = self.create_publisher(TrafficState, "/fleet/traffic_state", 10)
+        self.corridor_constraints_pub = self.create_publisher(String, "/fleet/corridor_constraints", rmf_tl_qos)
         self.heartbeat_pub = self.create_publisher(String, "/fleet/heartbeat", 10)
         self.safety_stop_pub = self.create_publisher(String, "/fleet/safety_stop", 10)
         self.wms_cfg_pub = self.create_publisher(String, "/wms/config", 10)
@@ -595,13 +641,15 @@ class FleetAdapterNode(Node):
                 # Exclude legitimate active task pickup/dropoff/charger targets and the bay the robot is already departing from.
                 mission_ref = m.active_task_id or m.charge_mission_id or m.wait_mission_id or "idle"
                 mission_dest = m.target_wp or m.vacating_to_wp or ""
-                allowed_terminals: set[str] = {d for d in (mission_dest, m.assigned_charger, m.current_wp) if d}
+                allowed_terminals: set[str] = {
+                    d for d in (mission_dest, m.assigned_charger, m.current_wp, m.docking_station) if d
+                }
                 atask = self.task_engine.tasks.get(m.active_task_id) if m.active_task_id else None
                 if atask:
                     allowed_terminals.update({atask.pickup_station, atask.dropoff_station})
                 rx_now = float(m.telemetry.get("x", 0.0))
                 ry_now = float(m.telemetry.get("y", 0.0))
-                already_inside = math.hypot(float(pos[0]) - rx_now, float(pos[1]) - ry_now) < 0.65
+                already_inside = math.hypot(float(pos[0]) - rx_now, float(pos[1]) - ry_now) < 1.20
                 if (
                     new_dest in self._terminal_station_names
                     and mission_dest
@@ -775,6 +823,44 @@ class FleetAdapterNode(Node):
                 m.rmf_itinerary_version = -1
                 m.rmf_itinerary_seq += 1
 
+    def _on_corridor_plan_meta(self, rid: str, msg: String) -> None:
+        try:
+            data = json.loads(msg.data)
+        except Exception:
+            return
+        with self._lock:
+            m = self.missions.get(rid)
+            if not m:
+                return
+            wps = [str(w) for w in data.get("waypoints", [])]
+            m.autonomous_plan_wps = wps
+            m.telemetry["autonomous_plan_wps"] = wps
+            m.telemetry["global_planner"] = str(data.get("planner", "CorridorGraphPlanner"))
+
+    def _publish_corridor_constraints(self, force: bool = False) -> None:
+        """
+        Publish live dynamic corridor constraints (blocked edges + narrow-aisle mutex owners)
+        to `/fleet/corridor_constraints` so EVERY robot's autonomous C++ CorridorGraphPlanner
+        hard-excludes blocked corridors and stays synchronized with Open-RMF!
+        """
+        blocked = self.corridors.get_all_blocked_directed_edges()
+        narrow_owners = {
+            k: v for k, v in self._rmf_mutex_owners.items() if k.startswith("large_narrow") or "narrow" in k
+        }
+        payload = json.dumps(
+            {
+                "blocked_edges": blocked,
+                "narrow_mutex_owners": narrow_owners,
+            },
+            separators=(",", ":"),
+        )
+        if not force and payload == self._last_constraints_payload:
+            return
+        self._last_constraints_payload = payload
+        msg = String()
+        msg.data = payload
+        self.corridor_constraints_pub.publish(msg)
+
     def _on_rmf_mutex_states(self, msg: MutexGroupStates) -> None:
         """Synchronize live native Open-RMF mutex_group_supervisor locks into TrafficCoordinator."""
         with self._lock:
@@ -789,6 +875,7 @@ class FleetAdapterNode(Node):
                 owners[group] = owner
             self._rmf_mutex_owners = owners
             self.traffic.mutex_owners = dict(owners)
+            self._publish_corridor_constraints()
 
     def _on_robot_obstacle_status(self, msg: String) -> None:
         """
@@ -810,6 +897,8 @@ class FleetAdapterNode(Node):
             min_front = float(data.get("min_front_range_m", 10.0))
             m.lidar_blocked_s = dur_s if blocked else 0.0
             m.lidar_min_front_m = min_front
+            if "lidar_sector_min_m" in data and isinstance(data["lidar_sector_min_m"], list) and len(data["lidar_sector_min_m"]) == 8:
+                m.lidar_sector_min_m = [float(v) for v in data["lidar_sector_min_m"]]
             if "min_rear_range_m" in data:
                 m.min_rear_range_m = float(data["min_rear_range_m"])
             if "nav2_goals_sent" in data:
@@ -821,6 +910,23 @@ class FleetAdapterNode(Node):
             if "unnecessary_stops_count" in data:
                 m.unnecessary_stops_count = int(data["unnecessary_stops_count"])
                 m.telemetry["unnecessary_stops_count"] = m.unnecessary_stops_count
+            if "docking_state" in data:
+                m.docking_state = str(data.get("docking_state", "IDLE"))
+                m.docking_station = str(data.get("docking_station", ""))
+                m.docking_verified = bool(data.get("docking_verified", False))
+                m.docking_x_err_m = data.get("docking_x_err_m")
+                m.docking_y_err_m = data.get("docking_y_err_m")
+                m.docking_pos_err_m = data.get("docking_pos_err_m")
+                m.docking_yaw_err_deg = data.get("docking_yaw_err_deg")
+                m.docking_fail_reason = str(data.get("docking_fail_reason", ""))
+                m.telemetry["docking_state"] = m.docking_state
+                m.telemetry["docking_station"] = m.docking_station
+                m.telemetry["docking_verified"] = m.docking_verified
+                m.telemetry["docking_x_err_m"] = m.docking_x_err_m
+                m.telemetry["docking_y_err_m"] = m.docking_y_err_m
+                m.telemetry["docking_pos_err_m"] = m.docking_pos_err_m
+                m.telemetry["docking_yaw_err_deg"] = m.docking_yaw_err_deg
+                m.telemetry["docking_fail_reason"] = m.docking_fail_reason
             if not blocked or dur_s < 5.0:
                 return
             # In AGV baseline mode, do NOT perform intelligent global aisle rerouting (demonstrates AMR advantage!)
@@ -885,10 +991,12 @@ class FleetAdapterNode(Node):
         blockage_state: str = BLOCK_OPERATOR,
         owner_robot: str = "",
         ttl_override_s: float | None = None,
+        is_traffic_hint: bool = False,
     ) -> bool:
         """
         Coordinate corridor blockage globally across CorridorNetworkManager (6-state lifecycle),
-        Open-RMF (`limit_lane_speeds` -> 0.02 m/s / `remove_speed_limits`), and TrafficCoordinator.
+        Open-RMF (`limit_lane_speeds` -> 0.02 m/s / `remove_speed_limits`), TrafficCoordinator,
+        and `/fleet/corridor_constraints` (hard exclusion in every robot's CorridorGraphPlanner).
         """
         if u not in self.traffic.waypoints or v not in self.traffic.waypoints:
             return False
@@ -905,6 +1013,7 @@ class FleetAdapterNode(Node):
                 owner_robot=owner_robot,
                 bidirectional=bidirectional,
                 ttl_override_s=ttl_override_s,
+                is_traffic_hint=is_traffic_hint,
             )
             if rec is None:
                 return False
@@ -948,6 +1057,7 @@ class FleetAdapterNode(Node):
                 om.cont_segment_wps = []
                 om.cont_segment_end_wp = ""
                 om.nav_cmd_sent_key = ""
+        self._publish_corridor_constraints(force=True)
         return True
 
     def _trigger_replan_affected(
@@ -1561,6 +1671,16 @@ class FleetAdapterNode(Node):
                 "unnecessary_stops_count": m.unnecessary_stops_count,
                 "operator_assist_required": m.operator_assist_required,
                 "operator_assist_reason": m.operator_assist_reason,
+                "docking_state": m.docking_state,
+                "docking_station": m.docking_station,
+                "docking_verified": m.docking_verified,
+                "docking_x_err_m": m.docking_x_err_m,
+                "docking_y_err_m": m.docking_y_err_m,
+                "docking_pos_err_m": m.docking_pos_err_m,
+                "docking_yaw_err_deg": m.docking_yaw_err_deg,
+                "docking_fail_reason": m.docking_fail_reason,
+                "global_planner": "CorridorGraphPlanner",
+                "autonomous_plan_wps": list(m.autonomous_plan_wps),
                 "pose_wall_ts": round(now_wall, 4),
                 "distance_traveled_m": round(msg.distance_traveled_m, 2),
                 "waiting_time_s": round(msg.waiting_time_s, 2),
@@ -2839,11 +2959,13 @@ class FleetAdapterNode(Node):
                     st_wp = self.traffic.waypoints.get(station)
                     dist_st = math.hypot(st_wp.x - rx, st_wp.y - ry) if st_wp else 0.0
                     if not m.action_cmd_sent:
-                        if dist_st > 0.65:
+                        ver = self._verify_and_record_docking(m, station, "pickup", wms_tid, now_sim)
+                        if not ver["verified"] and self.sim_engine == "gazebo":
                             self._log_event(
                                 "WARN",
-                                "TASK",
-                                f"{rid} pickup proximity check warning: dist={dist_st:.2f}m from {station}",
+                                "DOCKING",
+                                f"{rid} pickup docking alignment check warning at {station}: "
+                                f"pos_err={ver['pos_err_m']:.3f}m, yaw_err={ver['yaw_err_deg']:.1f}deg",
                                 robot_id=rid,
                                 task_id=wms_tid,
                             )
@@ -2898,11 +3020,13 @@ class FleetAdapterNode(Node):
                             m.action_exec = None
                             m.action_cmd_sent = False
                             continue
-                        if dist_st > 0.65:
+                        ver = self._verify_and_record_docking(m, station, "dropoff", wms_tid, now_sim)
+                        if not ver["verified"] and self.sim_engine == "gazebo":
                             self._log_event(
                                 "WARN",
-                                "TASK",
-                                f"{rid} dropoff proximity check warning: dist={dist_st:.2f}m from {station}",
+                                "DOCKING",
+                                f"{rid} dropoff docking alignment check warning at {station}: "
+                                f"pos_err={ver['pos_err_m']:.3f}m, yaw_err={ver['yaw_err_deg']:.1f}deg",
                                 robot_id=rid,
                                 task_id=wms_tid,
                             )
@@ -2941,6 +3065,7 @@ class FleetAdapterNode(Node):
                 elif cat == "charge":
                     charger = str(desc.get("charger", m.assigned_charger))
                     if not m.action_cmd_sent:
+                        ver = self._verify_and_record_docking(m, charger, "charge", wms_tid, now_sim)
                         if atask:
                             atask.phase = "CHARGING"
                             atask.status = "IN_TRANSIT"
@@ -2950,7 +3075,8 @@ class FleetAdapterNode(Node):
                         self._log_event(
                             "INFO",
                             "CHARGING",
-                            f"{rid} docked at {charger} and started charging.",
+                            f"{rid} docked at {charger} (pos_err={ver['pos_err_m']:.3f}m, "
+                            f"yaw_err={ver['yaw_err_deg']:.1f}deg) and started charging.",
                             robot_id=rid,
                             task_id=wms_tid,
                         )
@@ -3031,13 +3157,61 @@ class FleetAdapterNode(Node):
                         except Exception:
                             pass
                 else:
-                    # Terminal bay, narrow-corridor holding boundary, or legacy waypoint mode: exact docking stop
-                    is_station_junction = m.nav_dest_name.startswith(("I_E_", "I_W_", "I_N_C", "I_S_W"))
-                    if self.sim_engine == "gazebo":
-                        arrive_tol = 0.26 if is_station_junction else 0.30
+                    # Terminal bay precision docking gate vs corridor holding boundary
+                    is_terminal_dest = (
+                        m.nav_dest_name in self._terminal_station_names
+                        or m.nav_dest_name.startswith("WAIT_")
+                    )
+                    if is_terminal_dest and self.sim_engine == "gazebo":
+                        # Phase 7.8.1 P0 Precision Docking Gate: NEVER confirm station arrival merely
+                        # from loose XY proximity — require verified DOCKED pose + yaw + zero velocity!
+                        dspec = self._station_dock_specs.get(m.nav_dest_name)
+                        pos_tol = float(dspec["position_tolerance_m"]) if dspec else 0.08
+                        ang_tol = float(dspec["angular_tolerance_deg"]) if dspec else 5.0
+                        ryaw_now = float(m.telemetry.get("yaw", 0.0))
+                        target_yaw = float(dspec["yaw"]) if dspec else gyaw
+                        yaw_err_deg = abs(
+                            math.degrees(math.atan2(math.sin(target_yaw - ryaw_now), math.cos(target_yaw - ryaw_now)))
+                        )
+                        v_lin = abs(float(m.telemetry.get("linear_vel", 0.0)))
+                        v_ang = abs(float(m.telemetry.get("angular_vel", 0.0)))
+                        pose_and_vel_ok = (
+                            dist_to_dest <= (pos_tol + 0.015)
+                            and yaw_err_deg <= (ang_tol + 0.5)
+                            and v_lin < 0.035
+                            and v_ang < 0.055
+                        )
+                        if m.docking_state == "DOCKING_FAILED" and m.docking_station == m.nav_dest_name:
+                            if not m.operator_assist_required:
+                                m.operator_assist_required = True
+                                m.operator_assist_reason = m.docking_fail_reason or f"DOCKING_FAILED at {m.nav_dest_name}"
+                                m.telemetry["operator_assist_required"] = True
+                                m.telemetry["operator_assist_reason"] = m.operator_assist_reason
+                                self._log_event(
+                                    "ERROR",
+                                    "DOCKING",
+                                    f"[DOCKING_FAILED] {rid} at {m.nav_dest_name}: {m.operator_assist_reason}",
+                                    robot_id=rid,
+                                    task_id=m.active_task_id,
+                                )
+                            continue
+                        checkpoint_reached = (
+                            pose_and_vel_ok
+                            and (
+                                (m.docking_state == "DOCKED" and m.docking_station == m.nav_dest_name)
+                                or (m.docking_state == "IDLE" and m.nav_cmd_sent_key == "")
+                            )
+                        )
+                        # Record WAIT park verification ONLY on real precision docking arrival (not 30s ResponsiveWait keepalive)
+                        if checkpoint_reached and m.nav_dest_name.startswith("WAIT_") and m.docking_state == "DOCKED":
+                            self._verify_and_record_docking(m, m.nav_dest_name, "park", m.active_task_id, now_sim)
                     else:
-                        arrive_tol = 0.24
-                    checkpoint_reached = dist_to_dest < arrive_tol
+                        is_station_junction = m.nav_dest_name.startswith(("I_E_", "I_W_", "I_N_C", "I_S_W"))
+                        if self.sim_engine == "gazebo":
+                            arrive_tol = 0.28 if is_station_junction else 0.32
+                        else:
+                            arrive_tol = 0.24
+                        checkpoint_reached = dist_to_dest < arrive_tol
 
                 if checkpoint_reached:
                     # Arrived at / physically crossed RMF-negotiated waypoint -> finish RMF CommandExecution!
@@ -3063,10 +3237,11 @@ class FleetAdapterNode(Node):
                             exec_done.identifier,
                         )
                     exec_done.finished()
-                    # If this was a waiting-bay vacate or direct waypoint with no active WMS task,
+                    # If this was a waiting-bay vacate/park or direct waypoint with no active WMS task,
                     # transition robot_agent cleanly back to IDLE so state reflects reality!
                     if not m.active_task_id and (
-                        (m.vacating_to_wp and dest_reached == m.vacating_to_wp)
+                        dest_reached.startswith("WAIT_")
+                        or (m.vacating_to_wp and dest_reached == m.vacating_to_wp)
                         or (m.target_wp and dest_reached == m.target_wp)
                     ):
                         m.vacating_to_wp = ""
@@ -3080,41 +3255,80 @@ class FleetAdapterNode(Node):
                 active_nav_poses[rid] = (rx, ry)
                 active_nav_wps[rid] = m.nav_dest_name or m.current_wp
 
-                # Phase 7.8 Section 5 Cooperative Fleet Proximity Yield (strictly AMCL+EKF poses, ZERO ground truth!):
-                # Leaves 1.20m dual-lane wide-corridor passing completely untouched while braking any robot
-                # approaching within 0.85m of a peer robot ahead in its forward heading cone at turns/merges!
+                # Phase 7.8.1 P0 Asymmetric Cooperative Speed Governor (strictly AMCL+EKF poses, ZERO ground truth!):
+                # Fixes Phase 7.8's mutual-stop deadlock (`if o_vel < 0.12`) AND eliminates Nav2 goal cancel storms:
+                #   - Strict total-order priority: (has_payload, task_priority, progress, -robot_num)
+                #   - Lateral gap filter (< 0.72m) leaves 1.20m dual-lane wide passing 100% untouched
+                #   - Smooth speed scaling (`0.0..1.0`) via `set_coop_speed_scale` (NEVER cancels Nav2 goal!)
+                #   - Hysteresis (1.05m slow / 0.78m hold / 1.18m release) + 6.0s anti-starvation release
                 ryaw_now = float(m.telemetry.get("yaw", 0.0))
                 hx, hy = math.cos(ryaw_now), math.sin(ryaw_now)
-                coop_yield = False
-                for other_id, (ox, oy) in robot_poses.items():
-                    if other_id == rid:
-                        continue
-                    dx_o, dy_o = ox - rx, oy - ry
-                    d_o = math.hypot(dx_o, dy_o)
-                    if d_o < 0.85 and d_o > 1e-3:
-                        forward_cos = (dx_o * hx + dy_o * hy) / d_o
-                        # Yield if peer is ahead (>0.25) AND either peer is stopped/slower or higher priority
-                        if forward_cos > 0.25:
-                            o_vel = abs(float(self.missions[other_id].telemetry.get("linear_vel", 0.0)))
-                            if o_vel < 0.12 or rid > other_id:
-                                coop_yield = True
-                                break
-                if coop_yield:
-                    if m.telemetry.get("state") == "NAVIGATING":
-                        self._send_agent_cmd(rid, {"action": "hold_traffic"})
-                        m.nav_cmd_sent_key = ""
-                        m.cont_segment_key = ""
-                        m.cont_segment_wps = []
-                        m.cont_segment_end_wp = ""
-                    continue
+                desired_scale = 1.0
+                yield_peer = ""
+                if m.docking_state not in ("PRE_DOCKING", "ALIGNING", "DOCKING", "DOCKED", "UNDOCKING"):
+                    my_prio = self._coop_priority_key(rid, m)
+                    for other_id, (ox, oy) in robot_poses.items():
+                        if other_id == rid:
+                            continue
+                        dx_o, dy_o = ox - rx, oy - ry
+                        d_o = math.hypot(dx_o, dy_o)
+                        # Hysteresis engagement vs release radius
+                        engage_r = 1.18 if m.coop_yielding_to == other_id else 1.05
+                        if d_o >= engage_r or d_o < 1e-3:
+                            continue
+                        # Project peer onto our heading frame (forward_proj & lateral_gap)
+                        fwd_proj = dx_o * hx + dy_o * hy
+                        lat_gap = abs(-dx_o * hy + dy_o * hx)
+                        if fwd_proj <= 0.15 or lat_gap >= 0.72:
+                            continue
+                        om = self.missions[other_id]
+                        other_prio = self._coop_priority_key(other_id, om)
+                        # Determine if peer is also facing us (head-on) vs same-direction rear-following
+                        oyaw = float(om.telemetry.get("yaw", 0.0))
+                        other_fwd_cos = ((-dx_o) * math.cos(oyaw) + (-dy_o) * math.sin(oyaw)) / d_o
+                        is_following_behind = other_fwd_cos < 0.15
+                        # Always throttle if following directly behind a slower/stopped robot in same lane;
+                        # for head-on / converging encounters, strictly lower-priority robot yields!
+                        should_yield = is_following_behind or (my_prio < other_prio)
+                        if not should_yield:
+                            continue
+                        # Anti-starvation: if peer is stationary and we yielded > 6.0s, release to let Nav2/RMF resolve
+                        o_vel = abs(float(om.telemetry.get("linear_vel", 0.0)))
+                        if (
+                            m.coop_yielding_to == other_id
+                            and o_vel < 0.03
+                            and (now_sim - m.coop_yield_since_sim_s) > 6.0
+                        ):
+                            continue
+                        cand_scale = 0.0 if d_o <= 0.78 else max(0.20, (d_o - 0.78) / 0.30)
+                        if cand_scale < desired_scale:
+                            desired_scale = cand_scale
+                            yield_peer = other_id
+
+                if desired_scale < 0.99:
+                    if m.coop_yielding_to != yield_peer:
+                        m.coop_yielding_to = yield_peer
+                        m.coop_yield_since_sim_s = now_sim
+                    m.coop_last_scale = desired_scale
+                    self._send_agent_cmd(
+                        rid,
+                        {"action": "set_coop_speed_scale", "scale": round(desired_scale, 2), "ttl_s": 0.9},
+                    )
+                elif m.coop_last_scale < 0.99:
+                    m.coop_yielding_to = ""
+                    m.coop_yield_since_sim_s = 0.0
+                    m.coop_last_scale = 1.0
+                    self._send_agent_cmd(rid, {"action": "set_coop_speed_scale", "scale": 1.0, "ttl_s": 0.5})
 
                 # Update cached full mission-leg route (Phase 7.5 P0: zero redundant Dijkstra!)
                 self._refresh_mission_route(m)
 
-                # Retry Nav2 goal if it aborted/ended prematurely while still far from RMF target
+                # Retry Nav2 goal ONLY if it aborted/ended prematurely while NOT actively docking/undocking
                 nav_st = str(m.telemetry.get("nav_state", ""))
+                in_dock_phase = m.docking_state in ("PRE_DOCKING", "ALIGNING", "DOCKING", "DOCKED", "UNDOCKING")
                 if (
-                    m.nav_cmd_sent_key
+                    not in_dock_phase
+                    and m.nav_cmd_sent_key
                     and (now_sim - m.nav_cmd_sent_sim_s) > 2.5
                     and (
                         nav_st in ("SUCCEEDED", "CANCELED", "FAILED", "IDLE", "REJECTED", "NAV2_UNAVAILABLE")
@@ -3126,9 +3340,10 @@ class FleetAdapterNode(Node):
                     m.cont_segment_wps = []
                     m.cont_segment_end_wp = ""
 
-                # Compute desired Nav2 dispatch (continuous multi-waypoint segment vs single-waypoint legacy)
+                # Compute desired single-goal mission-leg dispatch (Phase 7.8.1 P0:
+                # Server dispatches ONE destination goal; robot's own C++ CorridorGraphPlanner
+                # computes the full graph-constrained Global Path autonomously!)
                 if self.navigation_mode == "corridor_continuous" and self.sim_engine == "gazebo":
-                    # If active continuous segment ALREADY covers this RMF waypoint, only update lightweight metadata!
                     if m.cont_segment_key and m.cont_segment_wps and m.nav_dest_name in m.cont_segment_wps and m.nav_cmd_sent_key == m.cont_segment_key:
                         prog = 0.25
                         if task:
@@ -3154,7 +3369,7 @@ class FleetAdapterNode(Node):
 
                     seg_wps, guide_poses = self._build_continuous_segment(m)
                     seg_end = seg_wps[-1] if seg_wps else m.nav_dest_name
-                    cmd_key = f"CONT:{m.mission_leg_id}:{seg_wps[0] if seg_wps else m.nav_dest_name}->{seg_end}:{len(guide_poses)}"
+                    cmd_key = f"AUTO_GRAPH:{m.mission_leg_id}:{seg_end}"
                 else:
                     seg_wps = [m.nav_dest_name] if m.nav_dest_name else []
                     guide_poses = [[gx, gy, gyaw]]
@@ -3183,48 +3398,36 @@ class FleetAdapterNode(Node):
                             prog = 0.30
                         task.progress = round(prog, 3)
 
-                    if self.navigation_mode == "corridor_continuous" and self.sim_engine == "gazebo" and len(guide_poses) >= 2:
-                        self._send_agent_cmd(
-                            rid,
-                            {
-                                "action": "navigate_through",
-                                "poses": guide_poses,
-                                "waypoint": m.nav_dest_name,
-                                "destination": m.target_wp or seg_end,
-                                "route": m.route_preview,
-                                "task_id": m.active_task_id,
-                                "progress": prog,
-                            },
-                        )
+                    tx, ty, tyaw = guide_poses[-1]
+                    dock_st = (
+                        seg_end
+                        if (seg_end in self._terminal_station_names or seg_end.startswith("WAIT_"))
+                        else ""
+                    )
+                    self._send_agent_cmd(
+                        rid,
+                        {
+                            "action": "navigate_to",
+                            "x": tx,
+                            "y": ty,
+                            "yaw": tyaw,
+                            "dock_station": dock_st,
+                            "waypoint": m.nav_dest_name,
+                            "destination": m.target_wp or seg_end or m.nav_dest_name,
+                            "route": m.route_preview,
+                            "task_id": m.active_task_id,
+                            "progress": prog,
+                        },
+                    )
+                    if self.navigation_mode == "corridor_continuous" and self.sim_engine == "gazebo" and len(seg_wps) >= 1:
                         m.cont_segment_key = cmd_key
                         m.cont_segment_wps = seg_wps
                         m.cont_segment_end_wp = seg_end
                         m.cont_segment_sent_sim_s = now_sim
                     else:
-                        tx, ty, tyaw = guide_poses[-1]
-                        self._send_agent_cmd(
-                            rid,
-                            {
-                                "action": "navigate_to",
-                                "x": tx,
-                                "y": ty,
-                                "yaw": tyaw,
-                                "waypoint": m.nav_dest_name,
-                                "destination": m.target_wp or seg_end or m.nav_dest_name,
-                                "route": m.route_preview,
-                                "task_id": m.active_task_id,
-                                "progress": prog,
-                            },
-                        )
-                        if self.navigation_mode == "corridor_continuous" and self.sim_engine == "gazebo" and len(seg_wps) >= 2:
-                            m.cont_segment_key = cmd_key
-                            m.cont_segment_wps = seg_wps
-                            m.cont_segment_end_wp = seg_end
-                            m.cont_segment_sent_sim_s = now_sim
-                        else:
-                            m.cont_segment_key = ""
-                            m.cont_segment_wps = []
-                            m.cont_segment_end_wp = ""
+                        m.cont_segment_key = ""
+                        m.cont_segment_wps = []
+                        m.cont_segment_end_wp = ""
                     m.nav_cmd_sent_key = cmd_key
                     m.nav_cmd_sent_sim_s = now_sim
 
@@ -3459,63 +3662,89 @@ class FleetAdapterNode(Node):
             if nxt == dest_wp:
                 break
 
-        # 3. Build SPARSE corridor guide poses so Nav2 glides freely without orbiting close intermediate nodes:
-        #    - For short segments (<= 8.0m): emit ONLY final `seg_end` (pure 1-goal NavigateToPose!).
-        #    - For longer multi-corridor segments: emit sparse corridor-channel anchors (>= 7.0m apart,
-        #      at least 2.8m from robot start AND 3.0m from final destination) paired with RemovePassedGoals
-        #      radius=1.4m so the AMR stays on Open-RMF's chosen keep-right corridor at full speed!
-        if len(seg) == 1:
-            wp0 = self.traffic.waypoints[seg[0]]
-            gyaw = m.nav_dest_xyyaw[2] if m.nav_dest_xyyaw else wp0.yaw
-            return seg, [[wp0.x, wp0.y, gyaw]]
-
+        # 3. Phase 7.8.1 P0: Emit ONLY the single final target pose (`seg_end`)!
+        #    ZERO sparse guide poses or server-pushed intermediate waypoints — each robot's
+        #    own C++ `CorridorGraphPlanner` computes the complete directed graph path locally!
         end_wid = seg[-1]
         end_w = self.traffic.waypoints[end_wid]
         if end_wid in self._terminal_station_names or end_wid.startswith("WAIT_"):
             end_yaw = end_w.yaw
-        else:
+        elif len(seg) >= 2:
             pw = self.traffic.waypoints[seg[-2]]
             end_yaw = math.atan2(end_w.y - pw.y, end_w.x - pw.x)
+        else:
+            end_yaw = m.nav_dest_xyyaw[2] if m.nav_dest_xyyaw else end_w.yaw
         final_pose = [round(end_w.x, 3), round(end_w.y, 3), round(end_yaw, 4)]
+        return seg, [final_pose]
 
-        seg_total_len = self.traffic.route_distance(seg)
-        if seg_total_len <= 8.5:
-            return seg, [final_pose]
+    def _coop_priority_key(self, rid: str, m: RobotMissionState) -> tuple[int, int, float, int]:
+        """Strict total-order priority key for Asymmetric Cooperative Yield (prevents mutual deadlock)."""
+        has_payload = 1 if m.telemetry.get("has_payload") else 0
+        task = self.task_engine.tasks.get(m.active_task_id) if m.active_task_id else None
+        prio = int(task.priority) if task else 0
+        prog = round(float(m.telemetry.get("task_progress", 0.0)), 2)
+        try:
+            rnum = int(rid.split("_")[-1])
+        except Exception:
+            rnum = 999
+        return (has_payload, prio, prog, -rnum)
 
-        guide_poses: list[list[float]] = []
-        rx_now = float(m.telemetry.get("x", 0.0))
-        ry_now = float(m.telemetry.get("y", 0.0))
-        last_added_xy: tuple[float, float] = (rx_now, ry_now)
-        for i, wid in enumerate(seg[:-1]):
-            w = self.traffic.waypoints[wid]
-            # Never place a guide pose right on top of robot start or final destination!
-            if math.hypot(w.x - rx_now, w.y - ry_now) < 2.2:
-                continue
-            if math.hypot(w.x - end_w.x, w.y - end_w.y) < 2.4:
-                continue
-            nw = self.traffic.waypoints[seg[i + 1]]
-            yaw_out = math.atan2(nw.y - w.y, nw.x - w.x)
-            is_turn = False
-            if i > 0:
-                pw = self.traffic.waypoints[seg[i - 1]]
-                yaw_in = math.atan2(w.y - pw.y, w.x - pw.x)
-                d_ang = abs(math.atan2(math.sin(yaw_out - yaw_in), math.cos(yaw_out - yaw_in)))
-                is_turn = d_ang > 0.60  # > 34 deg corridor turn: keep robot on keep-right lane!
-            dist_since = math.hypot(w.x - last_added_xy[0], w.y - last_added_xy[1])
-            if (is_turn and dist_since >= 2.4) or dist_since >= 6.0:
-                guide_poses.append([round(w.x, 3), round(w.y, 3), round(yaw_out, 4)])
-                last_added_xy = (w.x, w.y)
-        guide_poses.append(final_pose)
-
-        return seg, guide_poses
+    def _verify_and_record_docking(
+        self, m: RobotMissionState, station_id: str, action_type: str, task_id: str, now_sim: float
+    ) -> dict[str, Any]:
+        """Audit exact (x_err, y_err, pos_err, yaw_err_deg, velocities) at pickup/dropoff/charge/park."""
+        dspec = self._station_dock_specs.get(station_id)
+        rx = float(m.telemetry.get("x", 0.0))
+        ry = float(m.telemetry.get("y", 0.0))
+        ryaw = float(m.telemetry.get("yaw", 0.0))
+        v_lin = float(m.telemetry.get("linear_vel", 0.0))
+        v_ang = float(m.telemetry.get("angular_vel", 0.0))
+        if dspec:
+            tx, ty, tyaw = dspec["x"], dspec["y"], dspec["yaw"]
+            pos_tol = dspec["position_tolerance_m"]
+            ang_tol = dspec["angular_tolerance_deg"]
+        else:
+            wp = self.traffic.waypoints.get(station_id)
+            tx, ty, tyaw = (wp.x, wp.y, wp.yaw) if wp else (rx, ry, ryaw)
+            pos_tol, ang_tol = 0.08, 5.0
+        x_err = rx - tx
+        y_err = ry - ty
+        pos_err = math.hypot(x_err, y_err)
+        yaw_err_deg = abs(math.degrees(math.atan2(math.sin(tyaw - ryaw), math.cos(tyaw - ryaw))))
+        verified = (
+            pos_err <= (pos_tol + 0.015)
+            and yaw_err_deg <= (ang_tol + 0.5)
+            and abs(v_lin) < 0.035
+            and abs(v_ang) < 0.055
+        )
+        rec = {
+            "sim_time_s": round(now_sim, 2),
+            "robot_id": m.robot_id,
+            "station_id": station_id,
+            "action": action_type,
+            "task_id": task_id,
+            "x_err_m": round(x_err, 4),
+            "y_err_m": round(y_err, 4),
+            "pos_err_m": round(pos_err, 4),
+            "yaw_err_deg": round(yaw_err_deg, 2),
+            "linear_vel_mps": round(v_lin, 3),
+            "angular_vel_rps": round(v_ang, 3),
+            "pos_tol_m": pos_tol,
+            "ang_tol_deg": ang_tol,
+            "verified": verified,
+        }
+        self._docking_records.append(rec)
+        if len(self._docking_records) > 200:
+            self._docking_records = self._docking_records[-200:]
+        return rec
 
     def _tick_corridor_blockages_and_narrow_control(self) -> None:
         """
-        Phase 7.8 P0/P1:
-          1. Advance 6-state Dynamic Blockage Lifecycle (auto-reopen cleared TEMPORARY_OBSTACLE /
-             PERSISTENT_BLOCKAGE via CLEARING -> CLEAR; NEVER auto-expire ROBOT_FAULT / OPERATOR_BLOCK).
-          2. Tier 2 Narrow Corridor ETA Rerouting (cooldown + hysteresis) when a robot waits at a
-             contested narrow-aisle mutex and a faster Wide Corridor bypass exists.
+        Phase 7.8.1 P0 Sensor-Verified Blockage Lifecycle & Tier-2 Narrow Rerouting:
+          1. TTL ONLY advances physical obstacles to `CLEARING` (`needs_verification=True`).
+          2. `CLEARING -> CLEAR` happens ONLY when a real robot's LiDAR observes the blocked edge
+             unobstructed (or when an operator explicitly clears an OPERATOR_BLOCK).
+          3. Syncs `/fleet/corridor_constraints` so every robot's CorridorGraphPlanner stays locked.
         """
         now_sim = self._now_sim()
         reopened = self.corridors.tick_blockages(now_sim)
@@ -3524,8 +3753,74 @@ class FleetAdapterNode(Node):
             self._log_event(
                 "INFO",
                 "AMR_REPLAN",
-                f"[CORRIDOR_REOPEN] Corridor {u}<->{v} verified CLEAR after TTL ({prev_reason}) -> reopened in Open-RMF",
+                f"[CORRIDOR_REOPEN] Traffic hint {u}<->{v} expired ({prev_reason}) -> reopened in Open-RMF",
             )
+
+        # Sensor-Verified Reopening Check for edges in CLEARING (`needs_verification=True`):
+        # Uses REAL 360-degree map-frame LiDAR sector ray toward the blocked edge midpoint (u<->v)!
+        # Any robot passing an adjacent intersection (<= 4.8m from midpoint) naturally sweeps the
+        # corridor with its real 2D LiDAR: if obstacle still hits the ray -> reconfirm PERSISTENT_BLOCKAGE;
+        # if ray extends cleanly past the midpoint -> VERIFIED CLEAR -> reopen!
+        for key, rec in list(self.corridors.blockages.items()):
+            if rec.state != "CLEARING" or not rec.needs_verification:
+                continue
+            wu = self.traffic.waypoints.get(rec.edge[0])
+            wv = self.traffic.waypoints.get(rec.edge[1])
+            if not wu or not wv:
+                continue
+            mx, my = 0.5 * (wu.x + wv.x), 0.5 * (wu.y + wv.y)
+            for rid, om in self.missions.items():
+                if not om.telemetry.get("localization_ok", False):
+                    continue
+                if om.telemetry.get("software_stopped") or not om.telemetry.get("connected", True):
+                    continue
+                rx, ry = float(om.telemetry.get("x", 0.0)), float(om.telemetry.get("y", 0.0))
+                d_mid = math.hypot(mx - rx, my - ry)
+                if d_mid > 4.8 or d_mid < 0.25:
+                    continue
+                # Ensure robot is strictly inside the corridor line-of-sight band (lat_d <= 0.45m)
+                # so its LiDAR ray looks cleanly DOWN the aisle instead of hitting adjacent rack corners!
+                edx, edy = wv.x - wu.x, wv.y - wu.y
+                elen = max(1e-6, math.hypot(edx, edy))
+                lat_d = abs((rx - wu.x) * (-edy) + (ry - wu.y) * edx) / elen
+                if lat_d > 0.30:
+                    continue
+                ang_to_mid = math.atan2(my - ry, mx - rx)
+                sec_idx = int(math.floor(((ang_to_mid + math.pi / 8.0) % (2.0 * math.pi)) / (math.pi / 4.0))) % 8
+                ray_m = float(om.lidar_sector_min_m[sec_idx]) if len(om.lidar_sector_min_m) == 8 else om.lidar_min_front_m
+                # Obstacle still physically present along ray -> reconfirm PERSISTENT_BLOCKAGE!
+                if ray_m < max(1.0, d_mid - 0.15):
+                    self.corridors.reconfirm_edge_blocked(
+                        rec.edge[0], rec.edge[1], rid, now_sim, reason=f"LIDAR_RECONFIRMED({rid},ray={ray_m:.2f}m)"
+                    )
+                    self._publish_corridor_constraints(force=True)
+                    self._log_event(
+                        "WARN",
+                        "AMR_REPLAN",
+                        f"[CORRIDOR_RECONFIRMED] {rid} LiDAR ray (sec={sec_idx}) still detects obstacle on {rec.edge[0]}<->{rec.edge[1]} "
+                        f"({ray_m:.2f}m < {d_mid:.2f}m) -> escalated to PERSISTENT_BLOCKAGE",
+                        robot_id=rid,
+                    )
+                    break
+                # Ray extends cleanly past the blocked midpoint -> VERIFIED CLEAR by real 2D LiDAR!
+                if ray_m >= min(4.8, d_mid + 0.55):
+                    ok, ev_msg = self.corridors.confirm_edge_observed_clear(
+                        rec.edge[0],
+                        rec.edge[1],
+                        rid,
+                        now_sim,
+                        evidence=f"lidar_360_clear(sec={sec_idx},d_mid={d_mid:.2f}m,ray={ray_m:.2f}m)",
+                        bidirectional=rec.bidirectional,
+                    )
+                    if ok:
+                        self._set_corridor_blocked(rec.edge[0], rec.edge[1], False, bidirectional=rec.bidirectional)
+                        self._log_event(
+                            "INFO",
+                            "AMR_REPLAN",
+                            f"[CORRIDOR_REOPEN_VERIFIED] {rec.edge[0]}<->{rec.edge[1]} reopened after real LiDAR verification ({ev_msg})",
+                            robot_id=rid,
+                        )
+                    break
 
         # Tier 2 Narrow Corridor ETA Rerouting
         if self.task_engine.coordination_mode == "agv_baseline":
@@ -3574,6 +3869,7 @@ class FleetAdapterNode(Node):
                             blockage_state=BLOCK_TEMPORARY,
                             owner_robot=rid,
                             ttl_override_s=12.0,
+                            is_traffic_hint=True,
                         )
                         break
                 m.cont_segment_key = ""
@@ -3905,6 +4201,7 @@ class FleetAdapterNode(Node):
                 "total_unnecessary_stops": tot_unnec_stops,
             },
             "corridor_network": self.corridors.snapshot(),
+            "docking_records": self._docking_records[-50:],
             "auto_tasks_enabled": self.task_engine.auto_enabled,
             "auto_interval_s": self.task_engine.auto_interval_s,
             "task_seed": self.task_engine.seed,
@@ -3920,6 +4217,8 @@ class FleetAdapterNode(Node):
             "events_seq": self._events_seq,
             "events": events_payload,
         }
+        if self._snapshot_tick_count % 10 == 1:
+            self._publish_corridor_constraints(force=True)
         smsg = String()
         smsg.data = json.dumps(snapshot, separators=(",", ":"))
         self.fleet_json_pub.publish(smsg)
