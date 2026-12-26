@@ -146,3 +146,52 @@ test('arrival within 0.12m clears remaining path cleanly', () => {
   assert.equal(arrived.points.length, 0);
   assert.equal(arrived.deviated, false);
 });
+
+test('partial RMF itinerary extended to mission destination shrinks smoothly across waypoint updates', () => {
+  const tracker = new RouteProgressTracker();
+  const routeV1: Point2D[] = [
+    [3.2, 9.0],
+    [18.0, 9.0],
+    [32.8, 9.0],
+    [32.8, 3.6],
+    [34.5, 3.6],
+  ];
+  const r1 = tracker.computeRemainingPath('robot_01:rmf', routeV1, [10.0, 9.0], 'TASK-1:SORTING_A:1');
+  assert.ok(r1.points.length >= 4);
+  assert.deepEqual(r1.points[r1.points.length - 1], [34.5, 3.6]);
+
+  const routeV2: Point2D[] = [
+    [18.0, 9.0],
+    [32.8, 9.0],
+    [32.8, 3.6],
+    [34.5, 3.6],
+  ];
+  const r2 = tracker.computeRemainingPath('robot_01:rmf', routeV2, [22.0, 9.0], 'TASK-1:SORTING_A:2');
+  assert.ok(r2.points[0][0] >= 21.9 && r2.points[0][0] <= 22.1);
+  assert.deepEqual(r2.points[r2.points.length - 1], [34.5, 3.6]);
+});
+
+test('mission leg switch from pickup (INBOUND_1) to dropoff (SORTING_A) resets route cleanly', () => {
+  const tracker = new RouteProgressTracker();
+  const pickupLeg: Point2D[] = [
+    [5.0, 2.7],
+    [3.2, 2.7],
+    [3.2, 4.5],
+    [1.5, 4.5],
+  ];
+  const dropoffLeg: Point2D[] = [
+    [1.5, 4.5],
+    [3.2, 4.5],
+    [3.2, 9.0],
+    [32.8, 9.0],
+    [32.8, 3.6],
+    [34.5, 3.6],
+  ];
+  const p1 = tracker.computeRemainingPath('robot_02:rmf', pickupLeg, [3.2, 3.5], 'TASK-2:INBOUND_1:1');
+  assert.deepEqual(p1.points[p1.points.length - 1], [1.5, 4.5]);
+
+  const p2 = tracker.computeRemainingPath('robot_02:rmf', dropoffLeg, [1.6, 4.5], 'TASK-2:SORTING_A:2');
+  assert.ok(p2.arcS < 0.5, `Expected arcS reset near 0 on leg switch, got ${p2.arcS}`);
+  assert.equal(p2.deviated, false);
+  assert.deepEqual(p2.points[p2.points.length - 1], [34.5, 3.6]);
+});
