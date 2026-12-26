@@ -107,3 +107,16 @@ Tài liệu này liệt kê **trung thực và minh bạch** mọi giới hạn 
 - **Giới hạn kỹ thuật mới phát hiện & ghi nhận trung thực:**
   - **Phân biệt vật cản động tạm thời (người đi bộ đứng nhường `>= 5.0 s`) với rào chắn vĩnh viễn:** Bộ phát hiện cản LiDAR hiện chưa có TTL tự mở lại làn sau `~60 s` để kiểm tra lại, nên nếu người đi bộ đứng lâu trước robot tại giao lộ có thể kích hoạt tránh làn tạm thời (đã quan sát trung thực trong `phase77_amr_vs_agv_bench.json`).
   - Vẫn duy trì tránh `close_lanes()` động của `rmf_traffic 2.7.3` (dùng `limit_lane_speeds(0.02 m/s)` an toàn bộ nhớ), nền CPU Python `rclpy` (~38.8% Project CPU headless), chưa kiểm thử máy vật lý thứ hai, Phases 8–9 vẫn deferred.
+
+
+---
+
+## Cập nhật Phase 7.8 (2026-12-26)
+- **Đã khắc phục trong Phase 7.8:**
+  - Chuyển đổi từ dừng-khởi-tạo `NavigateToPose` theo từng waypoint sang điều hướng hành lang liên tục (`corridor_navigate_through_poses.xml` `radius=1.4 m` + dual-lane keep-right `WIDE_CORRIDOR` + unified `large_narrow_aisle` mutex + `DWB` mặc định), cắt giảm `-82.0%` số Nav2 goals và `-78.1%` số lần dừng thừa.
+  - Khắc phục triệt để góc mù 2D `gpu_lidar` `z = 0.19 m` vượt trên đỉnh thân xe `0.175 m` bằng vỏ bảo vệ cảm biến `Ø 0.31 m` đặt tâm xe (`x=0, range_min=0.18 m`), nâng `min_obb_clearance` lên `+0.433 m` với `0` va chạm trên benchmark 6 đơn.
+  - Bổ sung vòng đời tắc nghẽn 6 trạng thái có tự mở lại (`TEMPORARY_OBSTACLE -> CLEARING -> CLEAR`) tách biệt hoàn toàn với `ROBOT_FAULT` và `OPERATOR_BLOCK` (không tự hết hạn TTL).
+- **Giới hạn trung thực còn tồn tại:**
+  - Trong bài UAT 10 đơn mật độ cao (`phase78_10task_uat.json`), dù đạt `10/10` trong `320.2 s` (`112.4/hr`, `0` deadlock), vẫn xuất hiện `1` sự kiện AMCL/OBB overlap (`-0.206 m`, verdict `PARTIAL`); lớp bảo vệ `Cooperative Fleet Proximity Yield (< 0.85 m)` và lọc sentinel mutex `uint64(-1)` đã được bổ sung hậu UAT nhưng chưa chạy lại lần UAT 10 đơn thứ hai để tuân thủ ràng buộc chạy tối đa 1 lần UAT 10 đơn của Phase 7.8.
+  - Khi bật lớp debug tùy chọn `Corridors` trên Dashboard, nhãn chữ `station_*` có thể hơi chồng nhẹ lên nhãn trạm `INBOUND_*`/`SORTING_*` ở mức zoom 100% (mặc định tắt nên không ảnh hưởng giao diện vận hành chính).
+  - Các giới hạn phần cứng laptop, clean-checkout trên cùng host và phạm vi deferred Phase 8–9 vẫn giữ nguyên.

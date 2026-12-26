@@ -89,6 +89,14 @@ make scenario-5       # Charging Contention & Footprint Vacate
 make scenario-6       # Robot Failure Recovery
 make scenarios-all    # Chạy cả 6 kịch bản
 make bench-amr-vs-agv # So sánh công bằng AMR Intelligent vs AGV Baseline
+
+# Chạy các kịch bản & benchmark Phase 7.8 (Hybrid Corridor Navigation + DWB/RPP/MPPI)
+make demo-5-gpu CONTROLLER_TYPE=dwb NAVIGATION_MODE=corridor_continuous # Mặc định Phase 7.8
+make demo-5-gpu CONTROLLER_TYPE=rpp NAVIGATION_MODE=waypoint_legacy     # Chế độ đối chứng 7.7
+make bench-controllers # So sánh RPP vs DWB vs MPPI trên Gazebo 5 robot
+make scenarios-78      # 7 kịch bản S1–S7 (Continuous Nav, Wide Passing, Narrow Mutex, Auto-Reopen...)
+make bench-78-vs-77    # Benchmark công bằng Phase 7.7 vs Phase 7.8 (cùng 6/6 đơn)
+make uat-78-10task     # Nghiệm thu E2E 5 robot, 10 đơn
 ```
 
 > **Lưu ý chuyển chế độ an toàn:** Mọi lệnh `make demo-*`, `make up*` đều tự động gọi `make stop-sim` trước khi chuyển chế độ CPU / GPU / GUI, đảm bảo không để lại tiến trình ROS 2/Gazebo cũ và không gây xung đột container.

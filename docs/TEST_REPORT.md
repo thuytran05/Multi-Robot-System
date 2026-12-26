@@ -229,3 +229,17 @@ Chi tiết đầy đủ xem tại [docs/PHASE_7_7_REPORT.md](./PHASE_7_7_REPORT.
 
 ### 15.4. Nghiệm thu Cuối 10 Đơn hàng E2E (`benchmarks/results/phase77_10task_uat.json`)
 - **Kết quả:** **`verdict: "PASS"`** — **`10 / 10`** mã đơn duy nhất (`P77-01..P77-10`) hoàn thành trong **`702.3 s`** (`RTF = 1.000`, phân bổ đều cả 5 robot `2/3/2/2/1`), `pending = 0`, `active = 0`, **`0` va chạm Center/OBB** (`min_obb_clearance = 0.235 m`, tăng `+126%` so với Phase 7.6), `0` deadlock / no-progress / livelock / nav_detour, **`18` native RMF mutexes**, `184` itineraries, `2/2` negotiations, **`1,149 / 1,149` kiểm tra toàn vẹn tuyến `0` lỗi**, `0` vi phạm tài nguyên, `8/8` trạm sạc `AVAILABLE`, `Host CPU 41.1%`, `Project CPU 38.8%` (`0` false drop/spike), **`project_ram_peak_gb = 2.83 GB`**, kiểm chứng trình duyệt Dashboard **0 lỗi console / HTTP**.
+
+
+---
+
+## Cập nhật Phase 7.8 — Hybrid Corridor-Based Autonomous Multi-Robot Navigation (2026-12-26)
+
+Chi tiết đầy đủ xem [docs/PHASE_7_8_REPORT.md](./PHASE_7_8_REPORT.md).
+
+- **Unit tests (`make test`):** **`40 / 40 PASS`** (`30` Python pytest + `10` TypeScript polyline projection tests).
+- **Controller Benchmark (`phase78_controller_bench.json` — 5 robot Gazebo, 4 đơn):** Cả 3 bộ điều khiển (`RPP`, `DWB`, `MPPI`) đạt **`4/4 PASS`**, `0` va chạm, `RTF=0.998–0.999`; chọn **`DWB`** làm mặc định (`avg=142.11 s`, `0.569 m/s`, `5` unnecessary stops vs `23` RPP, `min_obb_clearance=0.150 m` vs `0.015 m` MPPI).
+- **7 Kịch bản Tập trung S1–S7 (`phase78_scenarios.json`):** **`7 / 7 PASS`**, `0` va chạm (S1 Continuous Nav `2` goals/`0` stops/`0.618 m/s`; S2 Wide Corridor Head-on Passing `1.542 m`; S3 Non-Conflicting Intersection `1.094 m`; S4 Narrow `1.4 m` Mutex `large_narrow_aisle`; S5 `TEMPORARY_OBSTACLE -> CLEARING -> CLEAR` auto-reopen vs permanent `OPERATOR_BLOCK`; S6 Coordinated Global Reroute; S7 Charging & Fault Regression).
+- **So sánh Công bằng Phase 7.7 vs Phase 7.8 (`phase78_vs_77_bench.json` — cùng 6/6 đơn):** Cả hai **`PASS (6/6)`**, `0` va chạm, `0` deadlock. Phase 7.8 đạt makespan **`241.8 s` vs `336.3 s` (`-28.1%`)**, throughput **`89.3` vs `64.2 tasks/hr` (`+39.1%`)**, avg task **`158.99 s` vs `224.29 s` (`-29.1%`)**, unnecessary stops **`7` vs `32` (`-78.1%`)**, Nav2 goals **`37` vs `205` (`-82.0%`)**, `min_obb_clearance = 0.433 m`, `Proj CPU 41.4%`, `RAM 2777.2 MB`, `RTF = 0.999`.
+- **10-Task E2E UAT (`phase78_10task_uat.json`):** **`10/10`** hoàn thành trong `320.2 s` (`112.4 tasks/hr`, cân bằng `2/2/2/2/2`, `pending=0`, `active=0`, `39` goals, `4` stops, `0` deadlocks/detours, `RTF=1.001`), xếp **`PARTIAL`** trung thực do `1` sự kiện AMCL/OBB overlap (`-0.206 m`); đã bổ sung hậu UAT bộ lọc mutex `uint64(-1)` + Cooperative AMCL Proximity Yield (`< 0.85 m`) và vượt `40/40` unit tests.
+- **Live Browser Audit (`http://127.0.0.1:15173`):** Light Theme `0` lỗi JS console, đúng 2 toggle tuyến đường (`RMF Planned` ON, `Nav2 Path` OFF, không có Actual Trail), toggle **`Corridors`** debug overlay OFF mặc định & hiển thị đúng polygon/hướng làn/holding points khi bật, wheel zoom `scrollY = 0 px`.
