@@ -180,6 +180,9 @@ class RobotAgentNode(Node):
 
         # Timers (driven by ROS clock -> consistent with /clock in Gazebo mode)
         self._last_tick_s = self._now_s()
+        self._idle_zero_sent: bool = False
+        self._last_zero_pub_s: float = 0.0
+        self._telemetry_tick_count: int = 0
         self.safety_timer = self.create_timer(0.05, self._safety_and_control_tick)  # 20 Hz
         self.telemetry_timer = self.create_timer(0.10, self._telemetry_tick)        # 10 Hz for smooth dashboard interpolation
 
@@ -520,18 +523,33 @@ class RobotAgentNode(Node):
             or not self.connected
             or self.state in ("SAFE_STOP", "FAULT", "CHARGING", "WAITING_TRAFFIC", "PICKING_UP", "DROPPING_OFF")
         ):
-            self.cmd_vel_pub.publish(out_cmd)
+            if (not self._idle_zero_sent) or abs(self.linear_vel) > 0.01 or abs(self.angular_vel) > 0.02 or (now_s - self._last_zero_pub_s) >= 0.5:
+                self.cmd_vel_pub.publish(out_cmd)
+                self._idle_zero_sent = True
+                self._last_zero_pub_s = now_s
             return
 
+        has_active_cmd = False
         if not self.use_nav2:
             if self.state == "NAVIGATING":
                 out_cmd = self._compute_lightweight_twist()
+                has_active_cmd = True
         else:
             # Allow Nav2 cmd_vel_nav forwarding (including direct Nav2 action calls in Scenario 1)
             if (now_s - self.last_nav_cmd_s) <= self.cmd_timeout_s:
                 out_cmd = Twist()
                 out_cmd.linear.x = self.last_nav_cmd.linear.x
                 out_cmd.angular.z = self.last_nav_cmd.angular.z
+                has_active_cmd = True
+
+        # Safe idle optimization: when genuinely IDLE with no Nav2 cmd and stopped wheels, keepalive zero at 2 Hz instead of 20 Hz
+        if not has_active_cmd and self.state == "IDLE" and abs(self.linear_vel) < 0.01 and abs(self.angular_vel) < 0.02:
+            if (not self._idle_zero_sent) or (now_s - self._last_zero_pub_s) >= 0.5:
+                self.cmd_vel_pub.publish(out_cmd)
+                self._idle_zero_sent = True
+                self._last_zero_pub_s = now_s
+            return
+        self._idle_zero_sent = False
 
         # Local LiDAR 360° safety guard:
         # 1. Missing/stale LiDAR scan guard (in Gazebo/Nav2 mode after startup grace)
@@ -573,21 +591,25 @@ class RobotAgentNode(Node):
         self.cmd_vel_pub.publish(out_cmd)
 
     def _telemetry_tick(self) -> None:
+        self._telemetry_tick_count += 1
         self._update_pose_from_tf()
         now_msg = self.get_clock().now().to_msg()
 
-        bat = BatteryState()
-        bat.header.stamp = now_msg
-        bat.header.frame_id = f"{self.robot_id}/base_link"
-        bat.voltage = 21.0 + 4.2 * (self.battery_pct / 100.0)
-        bat.percentage = float(self.battery_pct / 100.0)
-        bat.power_supply_status = (
-            BatteryState.POWER_SUPPLY_STATUS_CHARGING
-            if self.is_charging
-            else BatteryState.POWER_SUPPLY_STATUS_DISCHARGING
-        )
-        bat.present = True
-        self.battery_pub.publish(bat)
+        voltage = 21.0 + 4.2 * (self.battery_pct / 100.0)
+        # Publish BatteryState at 2 Hz (every 5th 10 Hz tick) — saves 80% redundant DDS BatteryState msgs
+        if self._telemetry_tick_count % 5 == 1:
+            bat = BatteryState()
+            bat.header.stamp = now_msg
+            bat.header.frame_id = f"{self.robot_id}/base_link"
+            bat.voltage = voltage
+            bat.percentage = float(self.battery_pct / 100.0)
+            bat.power_supply_status = (
+                BatteryState.POWER_SUPPLY_STATUS_CHARGING
+                if self.is_charging
+                else BatteryState.POWER_SUPPLY_STATUS_DISCHARGING
+            )
+            bat.present = True
+            self.battery_pub.publish(bat)
 
         # Publish RobotTelemetry
         effective_nav_state = self.nav_state
@@ -606,7 +628,7 @@ class RobotAgentNode(Node):
         tel.linear_vel = self.linear_vel
         tel.angular_vel = self.angular_vel
         tel.battery_pct = round(self.battery_pct, 2)
-        tel.battery_voltage = round(bat.voltage, 2)
+        tel.battery_voltage = round(voltage, 2)
         tel.is_charging = self.is_charging
         tel.has_payload = self.has_payload
         tel.payload_id = self.payload_id

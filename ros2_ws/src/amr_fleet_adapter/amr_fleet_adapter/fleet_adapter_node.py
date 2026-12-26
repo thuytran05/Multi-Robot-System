@@ -26,6 +26,8 @@ from datetime import timedelta
 import json
 import math
 from pathlib import Path
+import shutil
+import subprocess
 import threading
 import time
 from typing import Any
@@ -40,6 +42,7 @@ from amr_fleet_adapter.resource_manager import (
     STATUS_RESERVED,
     STATUS_VACATING,
 )
+from amr_fleet_adapter.route_planner import build_mission_leg_route
 from amr_fleet_adapter.traffic_coordinator import TrafficCoordinator
 from amr_interfaces.msg import RobotTelemetry, TrafficState
 from amr_interfaces.srv import FleetControl
@@ -72,6 +75,10 @@ class RobotMissionState:
     route_preview: list[str] = field(default_factory=list)
     rmf_itinerary_xy: list[list[float]] = field(default_factory=list)
     rmf_itinerary_seq: int = 0
+    mission_route_xy: list[list[float]] = field(default_factory=list)
+    mission_route_seq: int = 0
+    mission_route_source: str = "none"  # rmf_itinerary | rmf_itinerary_plus_graph | graph_preview | none
+    mission_route_cache_key: tuple[Any, ...] = field(default_factory=tuple)
     nav2_path_xy: list[list[float]] = field(default_factory=list)
     nav2_path_seq: int = 0
     # Post-delivery / post-charge waiting-bay vacate & real idle diagnostics
@@ -188,6 +195,22 @@ class FleetAdapterNode(Node):
         self.missions: dict[str, RobotMissionState] = {}
         self.agent_pubs: dict[str, Any] = {}
         self.events: list[dict[str, Any]] = []
+        self._events_seq: int = 0
+        self._last_sent_events_seq: int = -1
+        self._snapshot_tick_count: int = 0
+        self._metrics_stop = threading.Event()
+        self._ros_container_metrics: dict[str, Any] = {
+            "cpu_usage_usec": None,
+            "ram_bytes": None,
+            "wall_ts": time.time(),
+            "gpu_util_pct": None,
+            "gpu_vram_used_mib": None,
+            "gpu_vram_total_mib": None,
+        }
+        self._metrics_thread = threading.Thread(
+            target=self._container_metrics_loop, name="ros_container_metrics", daemon=True
+        )
+        self._metrics_thread.start()
         self._req_to_wms_task: dict[str, str] = {}           # rmf request_id -> wms task_id
         self._rmf_to_wms_task: dict[str, str] = {}           # rmf task_id -> wms task_id
         self._cancel_req_to_wms_task: dict[str, str] = {}    # cancel request_id -> wms task_id
@@ -231,7 +254,13 @@ class FleetAdapterNode(Node):
                     "error_message": "",
                     "current_waypoint": near_wp,
                     "destination_station": "",
+                    "mission_destination": "",
+                    "mission_destination_xy": None,
+                    "current_nav_goal_xy": None,
                     "route_waypoints": [],
+                    "mission_route": [],
+                    "mission_route_seq": 0,
+                    "mission_route_source": "none",
                     "rmf_itinerary": [],
                     "rmf_itinerary_seq": 0,
                     "nav2_path": [],
@@ -651,6 +680,102 @@ class FleetAdapterNode(Node):
     # ==========================================================================
     # Core Event & Telemetry Helpers
     # ==========================================================================
+    def _container_metrics_loop(self) -> None:
+        """
+        Decoupled 1 Hz cgroup v2 + 0.5 Hz NVIDIA GPU sampler running on a background thread.
+        Never blocks the 4 Hz control tick or 10 Hz telemetry snapshot.
+        """
+        has_nvidia_smi = shutil.which("nvidia-smi") is not None
+        tick = 0
+        gpu_util: float | None = None
+        vram_used: float | None = None
+        vram_total: float | None = None
+        while not self._metrics_stop.is_set():
+            cpu_usec: int | None = None
+            ram_bytes: int | None = None
+            try:
+                with open("/sys/fs/cgroup/cpu.stat", "r", encoding="utf-8") as f:
+                    for ln in f:
+                        if ln.startswith("usage_usec "):
+                            cpu_usec = int(ln.split()[1])
+                            break
+            except Exception:
+                cpu_usec = None
+            try:
+                with open("/sys/fs/cgroup/memory.current", "r", encoding="utf-8") as f:
+                    ram_bytes = int(f.read().strip())
+            except Exception:
+                ram_bytes = None
+
+            if has_nvidia_smi and (tick % 2 == 0):
+                try:
+                    out = subprocess.check_output(
+                        [
+                            "nvidia-smi",
+                            "--query-gpu=utilization.gpu,memory.used,memory.total",
+                            "--format=csv,noheader,nounits",
+                        ],
+                        text=True,
+                        timeout=2.0,
+                    ).strip()
+                    parts = [p.strip() for p in out.splitlines()[0].split(",")]
+                    if len(parts) >= 3:
+                        gpu_util = float(parts[0])
+                        vram_used = float(parts[1])
+                        vram_total = float(parts[2])
+                except Exception:
+                    gpu_util, vram_used, vram_total = None, None, None
+
+            self._ros_container_metrics = {
+                "cpu_usage_usec": cpu_usec,
+                "ram_bytes": ram_bytes,
+                "wall_ts": round(time.time(), 3),
+                "gpu_util_pct": gpu_util,
+                "gpu_vram_used_mib": vram_used,
+                "gpu_vram_total_mib": vram_total,
+            }
+            tick += 1
+            self._metrics_stop.wait(1.0)
+
+    def _refresh_mission_route(self, m: RobotMissionState) -> None:
+        """
+        Build & cache the full remaining mission-leg route to `m.target_wp` (Phase 7.5 P0).
+        Only recomputes when current_wp, mission destination, RMF itinerary version, or blocked zones change.
+        """
+        dest_wp = m.target_wp
+        if not dest_wp or dest_wp not in self.traffic.waypoints:
+            if m.mission_route_xy:
+                m.mission_route_xy = []
+                m.mission_route_source = "none"
+                m.mission_route_seq += 1
+                m.route_preview = []
+                m.mission_route_cache_key = ()
+            return
+
+        blocked_key = tuple(sorted(self.traffic.blocked_zones.keys()))
+        cache_key = (m.current_wp, dest_wp, m.rmf_itinerary_seq, blocked_key)
+        if cache_key == m.mission_route_cache_key and m.mission_route_xy:
+            return
+
+        rx = float(m.telemetry.get("x", 0.0))
+        ry = float(m.telemetry.get("y", 0.0))
+        pts, src, wps = build_mission_leg_route(
+            self.traffic,
+            (rx, ry),
+            m.current_wp,
+            dest_wp,
+            m.rmf_itinerary_xy,
+        )
+        m.mission_route_cache_key = cache_key
+        m.mission_route_source = src
+        if wps:
+            m.route_preview = wps
+        elif m.current_wp in self.traffic.waypoints:
+            m.route_preview = [m.current_wp, dest_wp]
+        if pts != m.mission_route_xy:
+            m.mission_route_xy = pts
+            m.mission_route_seq += 1
+
     def _log_event(
         self, level: str, category: str, message: str, robot_id: str = "", task_id: str = ""
     ) -> None:
@@ -663,6 +788,7 @@ class FleetAdapterNode(Node):
             "task_id": task_id,
         }
         self.events.append(ev)
+        self._events_seq += 1
         if len(self.events) > 300:
             self.events = self.events[-300:]
         self.get_logger().info(f"[{category}] {message}")
@@ -690,12 +816,14 @@ class FleetAdapterNode(Node):
                 if m.nav2_path_xy:
                     m.nav2_path_xy = []
                     m.nav2_path_seq += 1
-            target_xy = None
+            current_nav_goal_xy = None
             if m.nav_dest_xyyaw is not None:
-                target_xy = [round(m.nav_dest_xyyaw[0], 3), round(m.nav_dest_xyyaw[1], 3)]
-            elif m.target_wp and m.target_wp in self.traffic.waypoints:
+                current_nav_goal_xy = [round(m.nav_dest_xyyaw[0], 3), round(m.nav_dest_xyyaw[1], 3)]
+            mission_dest_xy = None
+            if m.target_wp and m.target_wp in self.traffic.waypoints:
                 twp = self.traffic.waypoints[m.target_wp]
-                target_xy = [round(twp.x, 3), round(twp.y, 3)]
+                mission_dest_xy = [round(twp.x, 3), round(twp.y, 3)]
+            target_xy = mission_dest_xy or current_nav_goal_xy
             m.telemetry = {
                 "robot_id": msg.robot_id,
                 "robot_profile": msg.robot_profile,
@@ -719,7 +847,13 @@ class FleetAdapterNode(Node):
                 "error_message": msg.error_message,
                 "current_waypoint": near_wp,
                 "destination_station": m.target_wp or msg.destination_station,
+                "mission_destination": m.target_wp,
+                "mission_destination_xy": mission_dest_xy,
+                "current_nav_goal_xy": current_nav_goal_xy,
                 "route_waypoints": list(m.route_preview),
+                "mission_route": list(m.mission_route_xy),
+                "mission_route_seq": m.mission_route_seq,
+                "mission_route_source": m.mission_route_source,
                 "rmf_itinerary": list(m.rmf_itinerary_xy),
                 "rmf_itinerary_seq": m.rmf_itinerary_seq,
                 "nav2_path": list(m.nav2_path_xy),
@@ -1191,9 +1325,11 @@ class FleetAdapterNode(Node):
             task_id=atask.task_id if atask else "",
         )
 
-    def _check_battery_and_charging(self) -> None:
+    def _check_battery_and_charging(
+        self, precomputed_views: dict[str, RobotResourceView] | None = None
+    ) -> dict[str, RobotResourceView]:
         now_sim = self._now_sim()
-        views = self._reconcile_resources()
+        views = precomputed_views if precomputed_views is not None else self._reconcile_resources()
 
         # Check pending preempt-for-charge cancel ACK timeouts (3.5s safe verified-inactive check)
         for rid, m in self.missions.items():
@@ -1284,7 +1420,7 @@ class FleetAdapterNode(Node):
 
         # Drain prioritized charging queue into genuinely AVAILABLE chargers (atomic!)
         if self.fleet_stopped or not self.rmf_adapter_active:
-            return
+            return views
         for entry in self.resources.sorted_charging_queue(now_sim):
             rid = entry.robot_id
             m = self.missions.get(rid)
@@ -1304,7 +1440,6 @@ class FleetAdapterNode(Node):
             ):
                 continue
 
-            views = self._reconcile_resources()
             charger, token = self.resources.allocate_charger(
                 robot_id=rid,
                 start_wp=m.current_wp,
@@ -1329,6 +1464,7 @@ class FleetAdapterNode(Node):
 
             ctask = self.task_engine.create_charging_task(rid, charger, now_s=now_sim)
             if self._dispatch_direct_rmf_charge(m, charger, ctask, token):
+                views = self._build_robot_resource_views()
                 self._log_event(
                     "INFO" if entry.is_manual else "WARN",
                     "CHARGING",
@@ -1340,6 +1476,7 @@ class FleetAdapterNode(Node):
             else:
                 ctask.status = "FAILED"
                 self._release_charger_reservation(rid, charger_id=charger, mission_id=token)
+        return views
 
     # ==========================================================================
     # WMS -> Open-RMF Task Dispatcher (`rmf_task_dispatcher` via `/task_api_requests`)
@@ -1551,7 +1688,9 @@ class FleetAdapterNode(Node):
                 task_id=task.task_id,
             )
 
-    def _maybe_vacate_idle_robots(self) -> None:
+    def _maybe_vacate_idle_robots(
+        self, precomputed_views: dict[str, RobotResourceView] | None = None
+    ) -> None:
         """
         Post-delivery & post-charge waiting-bay management (Phase 7.4 P0):
         - Covers sorting docks, inbound docks, AND charging bays!
@@ -1565,7 +1704,7 @@ class FleetAdapterNode(Node):
         if self.fleet_stopped or not self.rmf_adapter_active or not self.waiting_stations:
             return
         now_sim = self._now_sim()
-        views = self._reconcile_resources()
+        views = precomputed_views if precomputed_views is not None else self._reconcile_resources()
         dock_station_set = set(self.sorting_stations) | set(self.inbound_stations) | set(self.charger_stations)
         targeted_bays = {
             t.pickup_station
@@ -1655,7 +1794,6 @@ class FleetAdapterNode(Node):
                     continue
 
             # Allocate a genuinely AVAILABLE waiting bay — NEVER fall back to occupied bays!
-            views = self._reconcile_resources()
             vacate_wp, wait_tok = self.resources.allocate_wait_bay(rid, m.current_wp, views, now_sim)
             if not vacate_wp:
                 if not m.waiting_for_free_wait_bay:
@@ -1670,9 +1808,10 @@ class FleetAdapterNode(Node):
 
             m.waiting_for_free_wait_bay = False
             tag = "vacate_charger" if in_charger_bay else "vacate_bay"
-            self._submit_direct_go_to_place(
+            if self._submit_direct_go_to_place(
                 m, vacate_wp, category_tag=tag, is_vacate=True, wait_mission_id=wait_tok
-            )
+            ):
+                views = self._build_robot_resource_views()
 
     # ==========================================================================
     # Open-RMF State Sync, Callback Execution & Safety/Progress Monitoring
@@ -2064,9 +2203,8 @@ class FleetAdapterNode(Node):
                 active_nav_poses[rid] = (rx, ry)
                 active_nav_wps[rid] = m.nav_dest_name or m.current_wp
 
-                # Update route preview purely for Dashboard Live Map visualization
-                if m.target_wp and m.current_wp in self.traffic.waypoints and m.target_wp in self.traffic.waypoints:
-                    m.route_preview = self.traffic.plan_route(m.current_wp, m.target_wp)
+                # Update cached full mission-leg route (Phase 7.5 P0: zero redundant Dijkstra!)
+                self._refresh_mission_route(m)
 
                 # Retry Nav2 hop if it aborted/ended prematurely while still far from RMF target
                 nav_st = str(m.telemetry.get("nav_state", ""))
@@ -2355,10 +2493,14 @@ class FleetAdapterNode(Node):
 
     def _fleet_tick(self) -> None:
         with self._lock:
-            self._check_battery_and_charging()
+            # Single ResourceManager reconciliation per 4 Hz control tick (eliminates 3-5x redundant checks!)
+            views = self._reconcile_resources()
+            views = self._check_battery_and_charging(views)
             self._dispatch_pending_tasks_to_rmf()
-            self._maybe_vacate_idle_robots()
+            self._maybe_vacate_idle_robots(views)
             self._sync_rmf_and_execute()
+            for m in self.missions.values():
+                self._refresh_mission_route(m)
             self._update_robot_diagnostics()
 
     def _snapshot_tick(self) -> None:
@@ -2371,18 +2513,29 @@ class FleetAdapterNode(Node):
         self.heartbeat_pub.publish(msg)
 
     def _publish_snapshots(self) -> None:
+        self._snapshot_tick_count += 1
         tr = self.traffic.snapshot()
-        tmsg = TrafficState()
-        tmsg.header.stamp = self.get_clock().now().to_msg()
-        tmsg.header.frame_id = "map"
-        tmsg.active_reservations_json = json.dumps(tr["vertex_locks"])
-        tmsg.active_conflicts_json = json.dumps(tr["active_conflicts"])
-        tmsg.blocked_zones_json = json.dumps(tr["blocked_zones"])
-        tmsg.mutex_owners_json = json.dumps(tr["mutex_owners"])
-        tmsg.deadlock_count = int(tr["deadlock_count"])
-        tmsg.collision_count = int(tr["collision_count"])
-        tmsg.active_conflict_count = int(tr["active_conflict_count"])
-        self.traffic_pub.publish(tmsg)
+        # Publish ROS TrafficState at 2 Hz (every 5th 10 Hz snapshot tick) — saves 80% DDS TrafficState JSON churn
+        if self._snapshot_tick_count % 5 == 1:
+            tmsg = TrafficState()
+            tmsg.header.stamp = self.get_clock().now().to_msg()
+            tmsg.header.frame_id = "map"
+            tmsg.active_reservations_json = json.dumps(tr["vertex_locks"])
+            tmsg.active_conflicts_json = json.dumps(tr["active_conflicts"])
+            tmsg.blocked_zones_json = json.dumps(tr["blocked_zones"])
+            tmsg.mutex_owners_json = json.dumps(tr["mutex_owners"])
+            tmsg.deadlock_count = int(tr["deadlock_count"])
+            tmsg.collision_count = int(tr["collision_count"])
+            tmsg.active_conflict_count = int(tr["active_conflict_count"])
+            self.traffic_pub.publish(tmsg)
+
+        # Only include recent events batch when new events occurred (or every 10th tick = 1 Hz sync)
+        events_changed = self._events_seq != self._last_sent_events_seq
+        if events_changed or (self._snapshot_tick_count % 10 == 1):
+            events_payload = self.events[-25:]
+            self._last_sent_events_seq = self._events_seq
+        else:
+            events_payload = []
 
         snapshot = {
             "timestamp": round(time.time(), 3),
@@ -2413,10 +2566,12 @@ class FleetAdapterNode(Node):
             "chargers": self.resources.chargers_snapshot(),
             "waiting_bays": self.resources.waiting_bays_snapshot(),
             "charging_queue": self.resources.charging_queue_snapshot(self._now_sim()),
-            "events": self.events[-100:],
+            "ros_container_metrics": dict(self._ros_container_metrics),
+            "events_seq": self._events_seq,
+            "events": events_payload,
         }
         smsg = String()
-        smsg.data = json.dumps(snapshot)
+        smsg.data = json.dumps(snapshot, separators=(",", ":"))
         self.fleet_json_pub.publish(smsg)
 
     # ==========================================================================
@@ -2702,6 +2857,7 @@ class FleetAdapterNode(Node):
         self.safety_stop_pub.publish(msg)
 
     def destroy_node(self) -> bool:
+        self._metrics_stop.set()
         try:
             if self.rmf_adapter is not None:
                 self.rmf_adapter.stop()

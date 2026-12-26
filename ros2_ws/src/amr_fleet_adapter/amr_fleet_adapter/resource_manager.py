@@ -226,9 +226,14 @@ class StationResourceManager:
                 max_gap = gap
         return max_gap
 
+    # Broad-phase AABB half-extent (robot 0.21m + bay 0.35m + exit buffer 0.25m = 0.81m; 1.25m is conservative & exact!)
+    BROAD_PHASE_M = 1.25
+
     def is_robot_in_bay(
         self, rx: float, ry: float, ryaw: float, res: StationResource, currently_occupying: bool = False
     ) -> bool:
+        if abs(rx - res.x) > self.BROAD_PHASE_M or abs(ry - res.y) > self.BROAD_PHASE_M:
+            return False
         gap = self.robot_bay_clearance_m(rx, ry, ryaw, res)
         if currently_occupying:
             # Hysteresis: remain physically occupied until full footprint + 0.25m clearance exits!
