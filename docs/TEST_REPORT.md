@@ -182,3 +182,24 @@ Chi tiết đầy đủ xem tại [docs/PHASE_7_5_REPORT.md](./PHASE_7_5_REPORT.
 - **Toàn vẹn tuyến đường (`route_integrity: PASS`):** **`1,477 / 1,477`** mẫu điều hướng có đuôi `mission_route` khớp `mission_destination_xy` (`0` sai lệch) trên đủ 4 chặng (`pickup_inbound: 530`, `dropoff_sorting: 624`, `charger: 108`, `wait_bay: 215`); `nav2_path_live_samples = 1,496`.
 - **10-Task E2E & Hồi quy Phase 7.4 (`status: PASS`):** Chính xác **`10 / 10`** mã đơn (`P75-01..P75-10`) hoàn thành (`100.0%`), `final_pending_tasks = 0`, `final_active_tasks = 0`, **`RTF = 1.000`** (`671.2 s / 670.9 s`), cả `robot_05` auto-charge (`CHARGER_7`) và `robot_02` idempotent manual charge (`CHARGER_8`) hoàn tất & tự rời về `WAIT_*`, **`8/8` trạm sạc `AVAILABLE`**, **`0` vi phạm invariant**, **`0` `UNKNOWN` IDLE**, **`0` va chạm Center/OBB** (`min_obb_clearance = 0.173 m`), `0` deadlock/no-progress/livelock, `232` RMF itineraries, **`4/4` negotiations**.
 - **Trình duyệt thật (`http://127.0.0.1:15173`):** Toàn bộ Industrial Light Theme + màu trạm chuẩn hóa (`INBOUND` xanh dương, `SORTING` xanh lá, `CHARGER` cam vàng + `⚡`, `WAIT` xám) + tuyến RMF Planned nét đứt trọn chặng + `SystemResourcesPanel` SVG `0–100%` kiểm chứng trực quan **0 lỗi console / HTTP**.
+
+---
+
+## 14. Kết quả Nghiệm thu Phase 7.6 — Gazebo GUI Quen thuộc, Kiểm toán Điều hướng & Sửa lỗi Tương tác (2026-12-26)
+
+Chi tiết đầy đủ xem tại [docs/PHASE_7_6_REPORT.md](./PHASE_7_6_REPORT.md) và [docs/GAZEBO_GUI_GUIDE.md](./GAZEBO_GUI_GUIDE.md).
+
+### 14.1. Bộ kiểm thử tự động (`make test`)
+- **Kết quả:** **`36 / 36 PASS`** (`26/26` Python pytest bổ sung kiểm thử sampling-beat monotonicity, counter-reset, swept-volume `pedestrian_large_01`, nav-graph policy & familiar GUI config + `10/10` Node TypeScript polyline tests).
+
+### 14.2. Benchmark Headless -> Mở Gazebo GUI Trực tiếp -> Đóng GUI (5 Robot, `warehouse_large`)
+- **File bằng chứng:** `benchmarks/results/phase76_headless_vs_gui_bench.json` & ảnh chụp `benchmarks/results/gazebo_gui_familiar_phase76.png`.
+- **Kết quả:** Boot `13.6 s`, `TF PASS`, `Pedestrian PASS` (`x=18.000`, `min_rack_clearance = 1.05 m`, `0.45 m/s`); **Pha A Headless**: Host `48.9%`, Proj `40.9%`, RAM `3.01 GB`, `RTF=0.999`; **Pha B GUI Balanced**: Host **`57.7%` avg (`59.2%` peak)**, Proj `51.7%`, GPU `26.8%` (NVIDIA RTX A3000 OpenGL 4.6), VRAM `397 MiB`, RAM `3.43 GB`, **`RTF=1.001`**; **Pha C GUI Closed**: `server_survived = True` (`PIDs 16464, 16467`), Host `44.5%`, Proj `41.3%`, VRAM `104 MiB`, RAM `3.12 GB`, **`RTF=1.001`**; `CPU Trend Audit: PASS` (`105` steady samples, `37.8%–54.8%`, `0` false 0% drops, `0` false >85% spikes).
+
+### 14.3. Trình duyệt thật — Live Map Wheel Zoom & Project CPU Trend (`http://127.0.0.1:15173`)
+- **Wheel Zoom:** `scrollY` giữ nguyên `66 -> 66 px` (`0 px` delta) và `30 -> 30 px` (`0 px` delta) trên `<canvas>`; cuộn ngoài `<canvas>` bình thường (`30 -> 66 -> 0 px`); Fit reset đúng; **0 lỗi console / 0 lỗi HTTP**.
+- **Project CPU Trend:** Hiển thị rõ `SIM LIVE` / `SIM STOPPED`, không còn tụt giả `0%` hay spike giả `100%` (`37.3%–64.3%`).
+
+### 14.4. Nghiệm thu Cuối 10 Đơn hàng E2E (`benchmarks/results/phase76_10task_uat.json`)
+- **Kết quả đo thực tế:** **`10 / 10`** mã đơn duy nhất (`P75-01..P75-10`) hoàn thành (`100.0%`), `final_pending_tasks = 0`, `final_active_tasks = 0`, **`RTF = 1.000`** (`895.0 s / 894.9 s`), **`0` va chạm Center/OBB** (`min_obb_clearance = 0.104 m`), `0` deadlock / no-progress / livelock, `0` vi phạm invariant, `0` `UNKNOWN` IDLE, **`8/8` trạm sạc `AVAILABLE`**, `1,484/1,484` route checks PASS, **`project_ram_peak_gb = 3.3 GB`** phẳng suốt 15.5 phút, `steady_proj_cpu = 35.7%–46.3%` (`0` tụt giả / `0` spike giả).
+- **Giải trình trung thực JSON gốc:** `verdict: FAIL` trong JSON thô phát sinh duy nhất từ `nav_detour_count = 2` của bộ lọc cảnh báo sơ khởi; kiểm toán log `benchmarks/logs/phase76_uat.log` chứng minh cả 2 đều là cảnh báo giả (`robot_01` rời `INBOUND_1` và `robot_02` vào đúng `INBOUND_2` của `TASK-0007`), **số lần đi vòng sai trạm thực tế = `0`**. Đã tinh chỉnh điều kiện lọc trong `fleet_adapter_node.py` (không sửa JSON gốc).

@@ -83,3 +83,16 @@ Tài liệu này liệt kê **trung thực và minh bạch** mọi giới hạn 
 - **Giới hạn kỹ thuật được chứng minh định lượng (trung thực):**
   - **Nền CPU ~38.5% IDLE / ~41.6% ACTIVE của Python `rclpy` ở `/clock` 250 Hz:** Để giảm sâu hơn xuống <25% Project CPU mà không hạ tần số vật lý Gazebo 250 Hz, cần chuyển `amr_robot_agent` sang C++ `rclcpp` và/hoặc gộp Nav2 components (xem [RUNTIME_PERFORMANCE_PROFILING.md](./RUNTIME_PERFORMANCE_PROFILING.md)).
   - **Kiểm chứng máy vật lý thứ hai & Phases 8–9:** Tiếp tục giữ trạng thái deferred theo phạm vi dự án.
+
+---
+
+## Cập nhật Phase 7.6 (2026-12-26)
+- **Đã khắc phục hoàn toàn trong Phase 7.6:**
+  - Lỗi cuộn chuột zoom Live Map kéo cuộn cả trang web (native `{ passive: false }` wheel listener + cursor-centered zoom + `overscroll-contain`).
+  - Lỗi vật cản động `pedestrian_large_01` chồng lấn tường/kệ do cộng chồng `<actor><pose>` + `<waypoint><pose>` và thiếu `<collision>` (chuyển sang physical `<model>` + `VelocityControl` + `pedestrian_controller_node.py` + `enable_dynamic_pedestrian` + swept-volume validator).
+  - Khôi phục kiến trúc tách rời Gazebo Physics Server (`gz sim -r -s --headless-rendering`) + GUI Client (`gz sim -g`) quen thuộc (Entity Tree, Component Inspector, Transform Control, World Control) với `make gazebo-gui` / `make gazebo-gui-stop` và `GZ_PARTITION=warehouse_amr_77`; hạ Host CPU khi mở GUI xuống `57.7%` avg / `59.2%` peak tại `RTF = 1.001`.
+  - Lỗi đồ thị Project CPU tụt giả `0%` / spike giả `100%` (tách monotonic clock riêng giữa ROS & Backend, giữ mẫu trùng không đẩy về 0, hiển thị `SIM STOPPED` khi dừng).
+  - Khắc phục triệt để lỗi đệ quy `ResponsiveWait` (`5 mm` offset khởi tạo) và lỗi lệch `/clock` `-57 năm` gây phình RAM `rmf_traffic_schedule` (vòng chờ đồng bộ `/clock` trước `add_robot()`, giữ RAM phẳng `3.0–3.4 GB`).
+- **Giới hạn kỹ thuật vẫn ghi nhận trung thực:**
+  - **`rmf_traffic 2.7.3` `close_lanes()` memory leak:** Không sử dụng `close_lanes()` động trên 10+ nhánh cụt trong lúc lập kế hoạch; chống đi vòng vào trạm terminal nhàn rỗi bằng docking `speed_limit: 0.35 m/s` + `arrive_tol = 0.22 m` + `default_max_merge_lane_distance = 0.55 m` (`0` lần đi vòng sai trạm thực tế trong toàn bộ 10 đơn hàng).
+  - Nền CPU Python `rclpy` (~39–41% Project CPU headless, ~51.7% khi mở GUI), chưa kiểm thử máy vật lý thứ hai, Phases 8–9 vẫn deferred.

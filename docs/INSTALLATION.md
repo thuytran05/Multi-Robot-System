@@ -339,3 +339,19 @@ docker compose --env-file .env -f docker/compose.yaml restart amr_backend
 ---
 
 > **Phạm vi kiểm chứng tài liệu cài đặt (Cập nhật Phase 7.1):** Toàn bộ chuỗi lệnh cài đặt đã được kiểm chứng thực tế bằng **clean `git clone` trong thư mục tạm cô lập** (`/tmp/warehouse_amr_clean_audit`, `COMPOSE_PROJECT_NAME=warehouse_amr_clean_audit`, `AMR_RESOURCE_PREFIX=warehouse_amr_clean_audit`, `AMR_ROS_DOMAIN_ID=88`, ports `18180`/`15273`) chạy song song trên ThinkPad P15 Gen 2 (Ubuntu 22.04.5 LTS, Docker 29.1.3, Compose 2.40.3): `make check-env`, `make up`, `make build-ros`, `make test` (`11 passed`), `make start-sim`, `make validate-tf` (`PASS`), `/api/health`, `make stop-sim`, và `make clean-project` đều PASS mà không đụng chạm các container đang chạy khác (`airport_guide_*`, `warehouse_amr_*`). **Chưa thực hiện kiểm chứng trên một máy vật lý thứ hai hoàn toàn trắng.**
+
+---
+
+## Phụ lục Phase 7.6 — Tách Gazebo Server/GUI & Cô lập `GZ_PARTITION`
+
+Từ Phase 7.6, `warehouse_amr_system` đặt biến môi trường `GZ_PARTITION=${AMR_GZ_PARTITION:-warehouse_amr_77}` trong `docker/compose.yaml` và tách hoàn toàn tiến trình vật lý (`gz sim -r -s --headless-rendering`) khỏi cửa sổ giao diện (`gz sim -g --gui-config /workspace/config/gazebo/gui_balanced.config`):
+
+```bash
+make demo-5-gpu                    # Khởi chạy 5 robot + Gazebo Server (GPU EGL, sẵn sàng gắn GUI)
+make gazebo-gui                    # Gắn Gazebo GUI quen thuộc (Entity Tree + Inspector) vào sim đang chạy
+make gazebo-gui-stop               # Đóng CHỈ cửa sổ GUI mà không dừng mô phỏng hay mất đơn hàng
+make demo-5-gui                    # Khởi chạy 5 robot kèm mở sẵn Gazebo GUI
+make demo-5-gpu ENABLE_PEDESTRIAN=false  # Tùy chọn tắt vật cản động người đi bộ
+```
+
+Chi tiết kiến trúc & benchmark Headless vs GUI xem tại [docs/GAZEBO_GUI_GUIDE.md](./GAZEBO_GUI_GUIDE.md) và [docs/PHASE_7_6_REPORT.md](./PHASE_7_6_REPORT.md).

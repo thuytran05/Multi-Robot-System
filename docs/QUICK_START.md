@@ -38,15 +38,25 @@ make build-frontend
 
 ---
 
-## 4. Chạy 5 robot Gazebo 3D GUI (NVIDIA GPU)
+## 4. Chạy 5 robot Gazebo 3D GUI & Bật/Tắt GUI Nóng (Phase 7.6)
 
-Quan sát trực tiếp 5 robot di chuyển trong kho 3D `36 m × 24 m` (đã khắc phục lỗi màn hình đen):
+Hệ thống tách riêng **Gazebo Physics Server (`gz sim -r -s`)** và **Gazebo GUI Client (`gz sim -g`)** (đầy đủ Entity Tree, Component Inspector, Transform Control, World Control như Linorobot2):
 
 ```bash
+# Cách khuyến nghị: chạy 5 robot GPU Server, sau đó bật/tắt GUI bất kỳ lúc nào mà không mất đơn!
+make demo-5-gpu
+make gazebo-gui                    # Mở Gazebo GUI quen thuộc (profile Balanced)
+make gazebo-gui GUI_QUALITY=high   # Hoặc profile High đầy đủ công cụ
+make gazebo-gui-stop               # Đóng CHỈ GUI — robot, đơn hàng & Dashboard chạy tiếp bình thường!
+
+# Hoặc khởi động ngay kèm sẵn GUI:
 make demo-5-gui
+
+# Tùy chọn tắt người đi bộ động (mặc định bật):
+make demo-5-gpu ENABLE_PEDESTRIAN=false
 ```
 
-*(Nếu gặp lỗi xác thực X11 trên máy host, chạy `xhost +local:docker` rồi chạy lại `make demo-5-gui`.)*
+*(Nếu gặp lỗi xác thực X11 trên máy host, chạy `xhost +local:docker` rồi chạy lại `make gazebo-gui`. Chi tiết xem tại [GAZEBO_GUI_GUIDE.md](./GAZEBO_GUI_GUIDE.md).)*
 
 ---
 
@@ -86,7 +96,7 @@ Trên trang **Live Map** & **Charging Management**:
 - Mặc định bật **RMF Planned (nét đứt)**, tắt **Nav2 Path (nét liền)** — có thể bật/tắt độc lập.
 - Click chọn từng robot (hoặc chip dưới Legend) để highlight tuyến và làm mờ các robot khác; di chuột vào từng trạm sạc để xem trạng thái 6 mức (`AVAILABLE / RESERVED / CHARGING / OCCUPIED / VACATING / BLOCKED`) và robot đang giữ chỗ/chiếm dụng vật lý.
 - Trên trang **Charging Management**, bấm **Charge** sẽ tự động chọn trạm sạc trống thực tế theo chi phí đồ thị (hoặc xếp hàng `WAITING_FOR_CHARGER` nếu tất cả trạm bận); robot sạc đầy tự động rời trạm về ô `WAIT_*` trống và chỉ giải phóng trạm sau khi toàn bộ footprint thoát vùng docking.
-- Cuộn chuột để Zoom, kéo chuột để Pan, nhấn **Fit** để căn toàn bộ kho `36 m × 24 m`.
+- Cuộn chuột trực tiếp trên vùng bản đồ để Zoom mượt theo vị trí con trỏ (không kéo cuộn trang web), kéo chuột để Pan, nhấn **Fit** để căn toàn bộ kho `36 m × 24 m`.
 
 ---
 
