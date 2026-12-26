@@ -1,0 +1,228 @@
+{
+  "warehouse_layout": "warehouse_large",
+  "seed": 42,
+  "results": [
+    {
+      "mode": "gpu_headless",
+      "profile": "dev_1",
+      "layout": "warehouse_large",
+      "expected_robots": 1,
+      "status": "OK",
+      "seed": 42,
+      "boot_s": 8.1,
+      "warmup_s": 12.0,
+      "measure_wall_s": 91.2,
+      "measure_sim_s": 91.3,
+      "rtf": 1.001,
+      "cpu_avg_pct": 7.9,
+      "cpu_peak_pct": 12.5,
+      "ram_avg_gb": 5.48,
+      "ram_peak_gb": 5.55,
+      "gpu_util_avg_pct": 1.0,
+      "gpu_util_peak_pct": 1.0,
+      "vram_avg_mib": 100.0,
+      "vram_peak_mib": 100.0,
+      "lidar_hz_measured": 10.0,
+      "tasks_submitted": 3,
+      "tasks_completed": 0,
+      "tasks_active": 1,
+      "tasks_pending": 2,
+      "tasks_failed": 0,
+      "avg_completion_time_s": 0.0,
+      "queue_depth_max": 2,
+      "collisions": 0,
+      "obb_collisions": 0,
+      "near_misses": 0,
+      "deadlocks": 0,
+      "livelocks": 0,
+      "min_inter_robot_dist_m": null,
+      "rmf_itineraries": 4,
+      "rmf_negotiations": 0,
+      "node_cpu_profile": null
+    },
+    {
+      "mode": "gpu_headless",
+      "profile": "standard_5",
+      "layout": "warehouse_large",
+      "expected_robots": 5,
+      "status": "OK",
+      "seed": 42,
+      "boot_s": 12.1,
+      "warmup_s": 12.0,
+      "measure_wall_s": 121.9,
+      "measure_sim_s": 121.9,
+      "rtf": 1.0,
+      "cpu_avg_pct": 36.2,
+      "cpu_peak_pct": 45.6,
+      "ram_avg_gb": 7.22,
+      "ram_peak_gb": 7.27,
+      "gpu_util_avg_pct": 2.5,
+      "gpu_util_peak_pct": 5.0,
+      "vram_avg_mib": 104.0,
+      "vram_peak_mib": 104.0,
+      "lidar_hz_measured": 8.0,
+      "tasks_submitted": 8,
+      "tasks_completed": 1,
+      "tasks_active": 5,
+      "tasks_pending": 2,
+      "tasks_failed": 0,
+      "avg_completion_time_s": 111.0,
+      "queue_depth_max": 3,
+      "collisions": 0,
+      "obb_collisions": 0,
+      "near_misses": 1,
+      "deadlocks": 0,
+      "livelocks": 0,
+      "min_inter_robot_dist_m": 0.604,
+      "rmf_itineraries": 53,
+      "rmf_negotiations": 2,
+      "node_cpu_profile": {
+        "total_cpu_core_pct": 664.6,
+        "total_host_16t_pct_equiv": 41.5,
+        "total_rss_mb": 4628.4,
+        "by_component": {
+          "robot_agent": {
+            "processes": 5,
+            "cpu_core_pct_avg": 180.2,
+            "host_16t_pct_equiv": 11.26,
+            "rss_mb_avg": 438.1
+          },
+          "nav2_lifecycle_and_map": {
+            "processes": 12,
+            "cpu_core_pct_avg": 57.5,
+            "host_16t_pct_equiv": 3.59,
+            "rss_mb_avg": 462.4
+          },
+          "gz_sim_server": {
+            "processes": 2,
+            "cpu_core_pct_avg": 46.0,
+            "host_16t_pct_equiv": 2.88,
+            "rss_mb_avg": 848.0
+          },
+          "fleet_adapter_easy_rmf": {
+            "processes": 1,
+            "cpu_core_pct_avg": 40.6,
+            "host_16t_pct_equiv": 2.54,
+            "rss_mb_avg": 138.3
+          },
+          "nav2_bt_navigator": {
+            "processes": 5,
+            "cpu_core_pct_avg": 39.5,
+            "host_16t_pct_equiv": 2.47,
+            "rss_mb_avg": 310.1
+          },
+          "nav2_planner_server": {
+            "processes": 5,
+            "cpu_core_pct_avg": 36.9,
+            "host_16t_pct_equiv": 2.31,
+            "rss_mb_avg": 284.9
+          },
+          "ros_gz_bridge": {
+            "processes": 6,
+            "cpu_core_pct_avg": 36.7,
+            "host_16t_pct_equiv": 2.29,
+            "rss_mb_avg": 334.9
+          },
+          "nav2_controller_server": {
+            "processes": 5,
+            "cpu_core_pct_avg": 36.3,
+            "host_16t_pct_equiv": 2.27,
+            "rss_mb_avg": 236.9
+          },
+          "amcl": {
+            "processes": 5,
+            "cpu_core_pct_avg": 31.5,
+            "host_16t_pct_equiv": 1.97,
+            "rss_mb_avg": 241.1
+          },
+          "nav2_behavior_server": {
+            "processes": 5,
+            "cpu_core_pct_avg": 30.3,
+            "host_16t_pct_equiv": 1.89,
+            "rss_mb_avg": 215.9
+          },
+          "ekf_localization": {
+            "processes": 5,
+            "cpu_core_pct_avg": 29.4,
+            "host_16t_pct_equiv": 1.84,
+            "rss_mb_avg": 196.8
+          },
+          "nav2_smoother_server": {
+            "processes": 5,
+            "cpu_core_pct_avg": 28.5,
+            "host_16t_pct_equiv": 1.78,
+            "rss_mb_avg": 216.4
+          },
+          "nav2_velocity_smoother": {
+            "processes": 5,
+            "cpu_core_pct_avg": 21.2,
+            "host_16t_pct_equiv": 1.32,
+            "rss_mb_avg": 173.8
+          },
+          "robot_state_publisher": {
+            "processes": 5,
+            "cpu_core_pct_avg": 18.8,
+            "host_16t_pct_equiv": 1.18,
+            "rss_mb_avg": 175.1
+          },
+          "wms_task_node": {
+            "processes": 1,
+            "cpu_core_pct_avg": 15.8,
+            "host_16t_pct_equiv": 0.99,
+            "rss_mb_avg": 72.7
+          },
+          "open_rmf_core": {
+            "processes": 4,
+            "cpu_core_pct_avg": 13.0,
+            "host_16t_pct_equiv": 0.81,
+            "rss_mb_avg": 174.2
+          },
+          "backend_uvicorn": {
+            "processes": 1,
+            "cpu_core_pct_avg": 2.4,
+            "host_16t_pct_equiv": 0.15,
+            "rss_mb_avg": 108.8
+          }
+        }
+      }
+    },
+    {
+      "mode": "cpu_headless",
+      "profile": "standard_5",
+      "layout": "warehouse_large",
+      "expected_robots": 5,
+      "status": "OK",
+      "seed": 42,
+      "boot_s": 14.1,
+      "warmup_s": 12.0,
+      "measure_wall_s": 121.1,
+      "measure_sim_s": 121.1,
+      "rtf": 1.0,
+      "cpu_avg_pct": 43.8,
+      "cpu_peak_pct": 57.1,
+      "ram_avg_gb": 6.93,
+      "ram_peak_gb": 7.08,
+      "gpu_util_avg_pct": 0.0,
+      "gpu_util_peak_pct": 0.0,
+      "vram_avg_mib": 15.0,
+      "vram_peak_mib": 15.0,
+      "lidar_hz_measured": 8.0,
+      "tasks_submitted": 8,
+      "tasks_completed": 1,
+      "tasks_active": 5,
+      "tasks_pending": 2,
+      "tasks_failed": 0,
+      "avg_completion_time_s": 110.5,
+      "queue_depth_max": 3,
+      "collisions": 0,
+      "obb_collisions": 0,
+      "near_misses": 1,
+      "deadlocks": 0,
+      "livelocks": 0,
+      "min_inter_robot_dist_m": 0.625,
+      "rmf_itineraries": 58,
+      "rmf_negotiations": 2,
+      "node_cpu_profile": null
+    }
+  ]
+}
