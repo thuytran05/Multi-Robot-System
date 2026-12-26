@@ -345,8 +345,21 @@ export const LiveMapCanvas: React.FC<Props> = ({
       }
       renderedChargersRef.current = nextChargers;
 
-      // 2b. Safety-blocked zones (only when a robot is faulted/stopped)
+      // 2b. Safety-blocked zones & dynamically blocked corridors (faulted robot or LiDAR-detected barricade)
       if (snap) {
+        for (const be of snap.traffic.blocked_edges || []) {
+          if (!be.from_xy || !be.to_xy) continue;
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(toX(be.from_xy[0]), toY(be.from_xy[1]));
+          ctx.lineTo(toX(be.to_xy[0]), toY(be.to_xy[1]));
+          ctx.strokeStyle = 'rgba(220, 38, 38, 0.55)';
+          ctx.lineWidth = 6;
+          ctx.setLineDash([6, 6]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
         for (const wpId of Object.keys(snap.traffic.blocked_zones || {})) {
           const v = verts[wpId];
           if (!v) continue;
@@ -391,18 +404,15 @@ export const LiveMapCanvas: React.FC<Props> = ({
         if (!opts.showRmfRoutes) continue;
         if (opts.selectedOnly && opts.selectedRobotId && tr.robotId !== opts.selectedRobotId) continue;
 
-        // Phase 7.5 P0: Use full remaining mission-leg route (`mission_route`) so RMF Planned ALWAYS
-        // extends to the true mission-leg destination (pickup, dropoff, charger, or wait bay)!
+        // Phase 7.7 P0: Atomic mission-leg route with honest visual separation between
+        // confirmed Open-RMF itinerary (crisp dash) vs unconfirmed graph preview suffix (subtle dot)!
         let rawMissionPts: Point2D[] = [];
         if (rob.mission_route && rob.mission_route.length >= 2) {
           rawMissionPts = rob.mission_route;
-        } else if (rob.rmf_itinerary && rob.rmf_itinerary.length >= 2) {
-          rawMissionPts = rob.rmf_itinerary;
-        } else if (rob.route_waypoints && rob.route_waypoints.length >= 2) {
-          for (const wpId of rob.route_waypoints) {
-            const v = verts[wpId];
-            if (v) rawMissionPts.push([v.x, v.y]);
-          }
+        } else if (rob.rmf_confirmed_route && rob.rmf_confirmed_route.length >= 2) {
+          rawMissionPts = rob.rmf_confirmed_route;
+        } else if (rob.graph_preview_route && rob.graph_preview_route.length >= 2) {
+          rawMissionPts = rob.graph_preview_route;
         }
         if (rawMissionPts.length < 2) {
           tracker.clearKey(rmfKey);
@@ -410,25 +420,76 @@ export const LiveMapCanvas: React.FC<Props> = ({
         }
 
         const destTag = rob.mission_destination || rob.destination_station || '';
-        const versionKey = `${rob.current_task_id || (rob.is_vacating ? 'vacate' : 'nav')}:${destTag}:${rob.mission_route_seq ?? rob.rmf_itinerary_seq ?? 0}`;
+        const legTag = rob.mission_leg_id || `${rob.current_task_id || (rob.is_vacating ? 'vacate' : 'nav')}:${destTag}`;
+        const versionKey = `${legTag}:${rob.mission_route_seq ?? 0}`;
         const rem = tracker.computeRemainingPath(rmfKey, rawMissionPts, [pos.wx, pos.wy], versionKey);
         if (rem.points.length < 2) continue;
 
         const isFocused = !focusId || focusId === tr.robotId;
         const col = getRobotColor(tr.robotId);
+        const routeSrc = rob.mission_route_source || 'none';
 
         ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(toX(rem.points[0][0]), toY(rem.points[0][1]));
-        for (let i = 1; i < rem.points.length; i++) {
-          ctx.lineTo(toX(rem.points[i][0]), toY(rem.points[i][1]));
-        }
-        ctx.strokeStyle = hexToRgba(col, isFocused ? 0.92 : 0.18);
-        ctx.lineWidth = focusId === tr.robotId ? 3.2 : 2.3;
-        ctx.setLineDash([9, 6]);
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
-        ctx.stroke();
+
+        if (routeSrc === 'rmf_itinerary') {
+          // 100% confirmed Open-RMF itinerary all the way to mission destination
+          ctx.beginPath();
+          ctx.moveTo(toX(rem.points[0][0]), toY(rem.points[0][1]));
+          for (let i = 1; i < rem.points.length; i++) {
+            ctx.lineTo(toX(rem.points[i][0]), toY(rem.points[i][1]));
+          }
+          ctx.strokeStyle = hexToRgba(col, isFocused ? 0.94 : 0.18);
+          ctx.lineWidth = focusId === tr.robotId ? 3.2 : 2.4;
+          ctx.setLineDash([10, 5]);
+          ctx.stroke();
+        } else if (routeSrc === 'rmf_itinerary_plus_graph' && rob.rmf_confirmed_route && rob.rmf_confirmed_route.length >= 2) {
+          // Split honestly: draw RMF-confirmed prefix in crisp dash, unconfirmed graph suffix in lighter dot
+          const confTail = rob.rmf_confirmed_route[rob.rmf_confirmed_route.length - 1];
+          let splitIdx = 0;
+          let bestTailD = Infinity;
+          for (let i = 0; i < rem.points.length; i++) {
+            const d = Math.hypot(rem.points[i][0] - confTail[0], rem.points[i][1] - confTail[1]);
+            if (d < bestTailD) {
+              bestTailD = d;
+              splitIdx = i;
+            }
+          }
+          if (splitIdx >= 1) {
+            ctx.beginPath();
+            ctx.moveTo(toX(rem.points[0][0]), toY(rem.points[0][1]));
+            for (let i = 1; i <= splitIdx; i++) {
+              ctx.lineTo(toX(rem.points[i][0]), toY(rem.points[i][1]));
+            }
+            ctx.strokeStyle = hexToRgba(col, isFocused ? 0.94 : 0.18);
+            ctx.lineWidth = focusId === tr.robotId ? 3.2 : 2.4;
+            ctx.setLineDash([10, 5]);
+            ctx.stroke();
+          }
+          if (splitIdx < rem.points.length - 1) {
+            ctx.beginPath();
+            ctx.moveTo(toX(rem.points[splitIdx][0]), toY(rem.points[splitIdx][1]));
+            for (let i = splitIdx + 1; i < rem.points.length; i++) {
+              ctx.lineTo(toX(rem.points[i][0]), toY(rem.points[i][1]));
+            }
+            ctx.strokeStyle = hexToRgba(col, isFocused ? 0.48 : 0.12);
+            ctx.lineWidth = focusId === tr.robotId ? 2.4 : 1.9;
+            ctx.setLineDash([3, 5]);
+            ctx.stroke();
+          }
+        } else {
+          // Pure unconfirmed graph preview (awaiting Open-RMF itinerary publication)
+          ctx.beginPath();
+          ctx.moveTo(toX(rem.points[0][0]), toY(rem.points[0][1]));
+          for (let i = 1; i < rem.points.length; i++) {
+            ctx.lineTo(toX(rem.points[i][0]), toY(rem.points[i][1]));
+          }
+          ctx.strokeStyle = hexToRgba(col, isFocused ? 0.52 : 0.14);
+          ctx.lineWidth = focusId === tr.robotId ? 2.5 : 2.0;
+          ctx.setLineDash([3, 5]);
+          ctx.stroke();
+        }
         ctx.setLineDash([]);
 
         // Target marker strictly at TRUE mission-leg destination (NEVER at an intermediate partial waypoint!)
@@ -869,7 +930,10 @@ export const LiveMapCanvas: React.FC<Props> = ({
         {/* Compact Path + Station Legend */}
         <div className="pointer-events-none absolute top-2.5 left-2.5 flex flex-wrap items-center gap-3 px-2.5 py-1 rounded-md bg-white/95 border border-slate-200 text-[10px] text-slate-700 shadow-sm">
           <span className="flex items-center gap-1.5 font-medium">
-            <span className="inline-block w-4 border-t-2 border-dashed border-blue-600" /> RMF Planned
+            <span className="inline-block w-4 border-t-2 border-dashed border-blue-600" /> RMF Confirmed
+          </span>
+          <span className="flex items-center gap-1.5 font-medium text-slate-500">
+            <span className="inline-block w-4 border-t-2 border-dotted border-blue-400" /> Preview
           </span>
           <span className="flex items-center gap-1.5 font-medium">
             <span className="inline-block w-4 border-t-2 border-solid border-blue-600" /> Nav2 Path
@@ -912,6 +976,19 @@ export const LiveMapCanvas: React.FC<Props> = ({
               <div>Dest: {hoverInfo.robot.mission_destination || hoverInfo.robot.destination_station || '—'}</div>
               {hoverInfo.robot.mission_route_source && hoverInfo.robot.mission_route_source !== 'none' && (
                 <div className="text-blue-700">Route: {formatRouteSource(hoverInfo.robot.mission_route_source)}</div>
+              )}
+              {hoverInfo.robot.negotiation_state && hoverInfo.robot.negotiation_state !== 'NONE' && (
+                <div className="text-orange-700 font-semibold">Traffic: {hoverInfo.robot.negotiation_state}</div>
+              )}
+              {(hoverInfo.robot.blocking_resource || hoverInfo.robot.blocking_robot) && (
+                <div className="text-red-700">
+                  Blocker: {hoverInfo.robot.blocking_resource || ''}{hoverInfo.robot.blocking_robot ? ` (${hoverInfo.robot.blocking_robot})` : ''}
+                </div>
+              )}
+              {(hoverInfo.robot.replan_count ?? 0) > 0 && (
+                <div className="text-slate-500">
+                  Replans: {hoverInfo.robot.replan_count} {hoverInfo.robot.last_replan_reason ? `(${hoverInfo.robot.last_replan_reason})` : ''}
+                </div>
               )}
               {hoverInfo.robot.idle_reason && (
                 <div className="pt-1 text-amber-700 font-semibold">

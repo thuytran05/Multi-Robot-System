@@ -353,6 +353,11 @@ export default function App() {
                     <InfoRow label="Payload" value={selectedRobot.has_payload ? selectedRobot.payload_id : 'Empty'} />
                     <InfoRow label="Localization" value={selectedRobot.localization_ok ? 'AMCL + EKF OK' : 'Waiting TF'} />
                     <InfoRow label="Nav State" value={selectedRobot.nav_state} />
+                    <InfoRow label="Negotiation" value={selectedRobot.negotiation_state || 'NONE'} />
+                    <InfoRow label="Blocker" value={selectedRobot.blocking_resource || selectedRobot.blocking_robot ? `${selectedRobot.blocking_resource || ''} ${selectedRobot.blocking_robot ? `(${selectedRobot.blocking_robot})` : ''}`.trim() : 'None'} />
+                    <InfoRow label="Replans" value={`${selectedRobot.replan_count ?? 0}${selectedRobot.last_replan_reason ? ` · ${selectedRobot.last_replan_reason}` : ''}`} />
+                    <InfoRow label="Loaded / Empty" value={`${(selectedRobot.loaded_distance_m ?? 0).toFixed(1)}m / ${(selectedRobot.empty_distance_m ?? 0).toFixed(1)}m`} />
+                    <InfoRow label="Utilization" value={`${(selectedRobot.utilization_pct ?? 0).toFixed(1)}% · Wait ${selectedRobot.waiting_time_s.toFixed(1)}s`} />
                     <InfoRow label="Diagnostic Reason" value={selectedRobot.idle_reason || 'ACTIVE'} />
                     {selectedRobot.idle_reason_detail && (
                       <div className="p-2 rounded bg-amber-50 border border-amber-200 text-[11px] text-amber-900 font-mono">
@@ -637,19 +642,55 @@ export default function App() {
 
                 <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-sm space-y-4">
                   <div>
-                    <h3 className="font-semibold text-sm text-slate-900 mb-2">Narrow Aisle Mutex Owners</h3>
-                    <pre className="text-xs font-mono bg-slate-50 text-slate-800 p-3 rounded-lg border border-slate-200 overflow-auto">
+                    <h3 className="font-semibold text-sm text-slate-900 mb-2">Open-RMF Mutex Owners (Bays &amp; Aisles)</h3>
+                    <pre className="text-xs font-mono bg-slate-50 text-slate-800 p-3 rounded-lg border border-slate-200 overflow-auto max-h-44">
                       {JSON.stringify(snapshot?.traffic.mutex_owners || {}, null, 2)}
                     </pre>
                   </div>
                   <div>
-                    <h3 className="font-semibold text-sm text-slate-900 mb-2">Blocked / Held Safety Zones</h3>
-                    <pre className="text-xs font-mono bg-slate-50 text-slate-800 p-3 rounded-lg border border-slate-200 overflow-auto">
-                      {JSON.stringify(snapshot?.traffic.blocked_zones || {}, null, 2)}
+                    <h3 className="font-semibold text-sm text-slate-900 mb-2">Blocked Corridors &amp; Safety Zones</h3>
+                    <pre className="text-xs font-mono bg-slate-50 text-slate-800 p-3 rounded-lg border border-slate-200 overflow-auto max-h-44">
+                      {JSON.stringify(
+                        {
+                          blocked_edges: snapshot?.traffic.blocked_edges || [],
+                          blocked_zones: snapshot?.traffic.blocked_zones || {},
+                        },
+                        null,
+                        2,
+                      )}
                     </pre>
                   </div>
                 </div>
               </div>
+
+              {snapshot?.work_stations && Object.keys(snapshot.work_stations).length > 0 && (
+                <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-sm">
+                  <h3 className="font-semibold text-sm text-slate-900 mb-3">Inbound &amp; Sorting Bay Physical Occupancy (OBB Resource Manager)</h3>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 text-xs">
+                    {Object.entries(snapshot.work_stations).map(([sid, ws]) => (
+                      <div key={sid} className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="font-mono font-bold text-slate-800 text-[11px]">{sid}</span>
+                          <span
+                            className={`text-[10px] font-semibold ${
+                              ws.status === 'AVAILABLE'
+                                ? 'text-emerald-700'
+                                : ws.status === 'BLOCKED'
+                                  ? 'text-red-600'
+                                  : 'text-amber-700'
+                            }`}
+                          >
+                            {ws.status}
+                          </span>
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-500 truncate">
+                          {ws.occupied_by ? `Occ: ${ws.occupied_by}` : ws.reserved_by ? `Res: ${ws.reserved_by}` : 'Free'}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -774,11 +815,12 @@ export default function App() {
           {/* 7. ANALYTICS */}
           {page === 'analytics' && (
             <div className="space-y-6">
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <KpiCard label="Task Success Rate" value={`${snapshot?.task_metrics.success_rate_pct ?? 0}%`} sub={`${snapshot?.task_metrics.completed_tasks ?? 0} completed`} />
-                <KpiCard label="Avg Completion Time" value={`${snapshot?.task_metrics.avg_completion_time_s ?? 0}s`} sub="End-to-end pickup→dropoff" />
-                <KpiCard label="Total Fleet Distance" value={`${robots.reduce((s, r) => s + r.distance_traveled_m, 0).toFixed(1)} m`} sub="Localized odometry" />
-                <KpiCard label="Total Waiting Time" value={`${robots.reduce((s, r) => s + r.waiting_time_s, 0).toFixed(1)} s`} sub="Traffic yield time" />
+              <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+                <KpiCard label="Throughput" value={`${snapshot?.amr_metrics?.throughput_tasks_per_hr ?? 0} /hr`} sub={`${snapshot?.task_metrics.completed_tasks ?? 0} completed (${snapshot?.task_metrics.success_rate_pct ?? 0}%)`} />
+                <KpiCard label="Avg Completion" value={`${snapshot?.task_metrics.avg_completion_time_s ?? 0}s`} sub={`Mode: ${snapshot?.coordination_mode || 'amr_intelligent'}`} />
+                <KpiCard label="Loaded / Empty Dist" value={`${snapshot?.amr_metrics?.loaded_distance_m ?? 0} / ${snapshot?.amr_metrics?.empty_distance_m ?? 0} m`} sub={`Deadhead: ${snapshot?.amr_metrics?.deadhead_ratio_pct ?? 0}%`} />
+                <KpiCard label="Fleet Utilization" value={`${snapshot?.amr_metrics?.fleet_utilization_pct ?? 0}%`} sub={`Total replans: ${snapshot?.amr_metrics?.total_replans ?? 0}`} />
+                <KpiCard label="Total Waiting Time" value={`${snapshot?.amr_metrics?.total_waiting_time_s ?? robots.reduce((s, r) => s + r.waiting_time_s, 0).toFixed(1)} s`} sub={`Blocked aisles: ${snapshot?.amr_metrics?.blocked_aisle_count ?? 0}`} />
               </div>
 
               {/* Full 1 Hz System Resource Trend Chart (5m / 15m / 30m) */}
@@ -797,7 +839,7 @@ export default function App() {
                         {r.robot_id}
                       </span>
                       <span className="text-slate-700">
-                        {snapshot?.task_metrics.per_robot_completed?.[r.robot_id] ?? 0} tasks · {r.distance_traveled_m.toFixed(1)}m · wait {r.waiting_time_s.toFixed(1)}s
+                        {snapshot?.task_metrics.per_robot_completed?.[r.robot_id] ?? 0} tasks · L:{(r.loaded_distance_m ?? 0).toFixed(1)}m E:{(r.empty_distance_m ?? 0).toFixed(1)}m · util {(r.utilization_pct ?? 0).toFixed(0)}% · replans {r.replan_count ?? 0}
                       </span>
                     </div>
                   ))}

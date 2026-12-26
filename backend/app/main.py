@@ -129,6 +129,34 @@ def override_robot_battery(robot_id: str, body: BatteryOverrideRequest) -> Contr
     return ControlResponse(success=ok, message=msg, result=res)
 
 
+@app.post("/api/robots/{robot_id}/fault", response_model=ControlResponse)
+def inject_robot_fault(robot_id: str, reason: str = "Simulated drive fault") -> ControlResponse:
+    ok, msg, res = bridge.send_control("inject_fault", robot_id, {"reason": reason})
+    return ControlResponse(success=ok, message=msg, result=res)
+
+
+@app.post("/api/robots/{robot_id}/clear-fault", response_model=ControlResponse)
+def clear_robot_fault(robot_id: str) -> ControlResponse:
+    ok, msg, res = bridge.send_control("clear_fault", robot_id)
+    return ControlResponse(success=ok, message=msg, result=res)
+
+
+@app.post("/api/traffic/lane-block", response_model=ControlResponse)
+def set_lane_block(from_wp: str, to_wp: str, blocked: bool = True, reason: str = "Blocked aisle") -> ControlResponse:
+    ok, msg, res = bridge.send_control(
+        "set_lane_blocked",
+        "",
+        {"from_wp": from_wp, "to_wp": to_wp, "blocked": blocked, "reason": reason, "bidirectional": True},
+    )
+    return ControlResponse(success=ok, message=msg, result=res)
+
+
+@app.post("/api/fleet/coordination-mode", response_model=ControlResponse)
+def set_coordination_mode(mode: str = "amr_intelligent") -> ControlResponse:
+    ok, msg, res = bridge.send_control("set_coordination_mode", "", {"mode": mode})
+    return ControlResponse(success=ok, message=msg, result=res)
+
+
 @app.post("/api/fleet/stop", response_model=ControlResponse)
 def stop_fleet() -> ControlResponse:
     ok, msg, res = bridge.send_control("stop_fleet", "ALL", {"reason": "Dashboard Stop Fleet"})
