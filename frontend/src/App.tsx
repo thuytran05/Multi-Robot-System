@@ -21,6 +21,7 @@ import {
 import { api } from './api';
 import { LiveMapCanvas } from './components/LiveMapCanvas';
 import { SystemResourcesPanel } from './components/SystemResourcesPanel';
+import { TestingToolsPanel } from './components/TestingToolsPanel';
 import { useFleetStream } from './hooks/useFleetStream';
 import { getRobotColor, getStateVisual } from './utils/robotPalette';
 import { getChargerVisual } from './utils/themeTokens';
@@ -299,6 +300,9 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Collapsible Testing Tools Panel (collapsed by default — Phase 7.8.1 P1) */}
+              <TestingToolsPanel snapshot={snapshot} live={live} onNotify={notify} />
+
               {/* Decoupled 1 Hz System & Project Resource Trend Card */}
               <SystemResourcesPanel compact />
             </>
@@ -353,6 +357,19 @@ export default function App() {
                     <InfoRow label="Payload" value={selectedRobot.has_payload ? selectedRobot.payload_id : 'Empty'} />
                     <InfoRow label="Localization" value={selectedRobot.localization_ok ? 'AMCL + EKF OK' : 'Waiting TF'} />
                     <InfoRow label="Nav State" value={selectedRobot.nav_state} />
+                    <InfoRow label="Global Planner" value={selectedRobot.global_planner || 'CorridorGraphPlanner'} />
+                    <InfoRow
+                      label="Docking State"
+                      value={
+                        selectedRobot.docking_state && selectedRobot.docking_state !== 'IDLE'
+                          ? `${selectedRobot.docking_state}${
+                              selectedRobot.docking_pos_err_m != null && selectedRobot.docking_yaw_err_deg != null
+                                ? ` (Δp=${selectedRobot.docking_pos_err_m.toFixed(3)}m, Δψ=${selectedRobot.docking_yaw_err_deg.toFixed(1)}°)`
+                                : ''
+                            }`
+                          : 'IDLE'
+                      }
+                    />
                     <InfoRow label="Negotiation" value={selectedRobot.negotiation_state || 'NONE'} />
                     <InfoRow label="Blocker" value={selectedRobot.blocking_resource || selectedRobot.blocking_robot ? `${selectedRobot.blocking_resource || ''} ${selectedRobot.blocking_robot ? `(${selectedRobot.blocking_robot})` : ''}`.trim() : 'None'} />
                     <InfoRow label="Replans" value={`${selectedRobot.replan_count ?? 0}${selectedRobot.last_replan_reason ? ` · ${selectedRobot.last_replan_reason}` : ''}`} />

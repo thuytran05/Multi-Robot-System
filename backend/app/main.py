@@ -169,6 +169,80 @@ def resume_fleet() -> ControlResponse:
     return ControlResponse(success=ok, message=msg, result=res)
 
 
+@app.post("/api/testing/batch-orders", response_model=ControlResponse)
+def create_batch_orders(count: int = 3, seed: int = 42, scenario: str = "standard") -> ControlResponse:
+    """Quick-create 1, 3, 5, or 10 deterministic orders on the running simulation (capped at <=10)."""
+    import random as _rnd
+
+    if count not in (1, 3, 5, 10):
+        raise HTTPException(status_code=400, detail="Batch count must be 1, 3, 5, or 10 (max 10).")
+    snap = bridge.get_snapshot()
+    if not snap.get("simulation_live"):
+        return ControlResponse(success=False, message="Simulation offline. Start with `make run` first.", result=None)
+
+    stations = bridge.layout.get("stations", [])
+    inbounds = [s["id"] for s in stations if s.get("type") == "inbound"] or ["INBOUND_1", "INBOUND_2"]
+    sortings = [s["id"] for s in stations if s.get("type") == "sorting"] or ["SORTING_A", "SORTING_B"]
+
+    rng = _rnd.Random(seed)
+    presets: dict[str, list[tuple[str, str, int]]] = {
+        "wide_passing": [("INBOUND_2", "SORTING_G", 2), ("INBOUND_5", "SORTING_B", 2), ("INBOUND_3", "SORTING_E", 2)],
+        "narrow_aisle": [("INBOUND_1", "SORTING_G", 3), ("INBOUND_6", "SORTING_A", 2), ("INBOUND_4", "SORTING_H", 2)],
+        "intersection": [("INBOUND_2", "SORTING_F", 2), ("INBOUND_5", "SORTING_C", 2), ("INBOUND_1", "SORTING_H", 3)],
+    }
+
+    created_ids: list[str] = []
+    preset_list = presets.get(scenario, [])
+    for idx in range(count):
+        if idx < len(preset_list):
+            pu, do, prio = preset_list[idx]
+        else:
+            pu = inbounds[(idx + rng.randrange(len(inbounds))) % len(inbounds)]
+            do = sortings[(idx + rng.randrange(len(sortings))) % len(sortings)]
+            prio = rng.choice([1, 2, 2, 3])
+        parcel = f"MAN-S{seed}-{idx + 1:02d}"
+        ok, _m, res = bridge.send_control(
+            "create_task",
+            "",
+            {
+                "pickup_station": pu,
+                "dropoff_station": do,
+                "priority": prio,
+                "parcel_id": parcel,
+                "source": "manual_test",
+            },
+        )
+        if ok and isinstance(res, dict) and res.get("task_id"):
+            created_ids.append(str(res["task_id"]))
+    return ControlResponse(
+        success=len(created_ids) == count,
+        message=f"Created {len(created_ids)}/{count} orders (scenario={scenario}, seed={seed})",
+        result={"task_ids": created_ids, "count": len(created_ids), "seed": seed, "scenario": scenario},
+    )
+
+
+@app.post("/api/testing/reset-session", response_model=ControlResponse)
+def reset_testing_session(confirm: bool = False) -> ControlResponse:
+    """Confirmed safe session reset: cancels active/pending tasks and returns robots to IDLE/WAIT."""
+    if not confirm:
+        raise HTTPException(status_code=400, detail="Confirmation required (confirm=true).")
+    snap = bridge.get_snapshot()
+    if not snap.get("simulation_live"):
+        return ControlResponse(success=False, message="Simulation offline.", result=None)
+    bridge.send_control("set_auto_tasks", "", {"enabled": False, "interval_sec": 12.0, "seed": 42})
+    cancelled = 0
+    for t in snap.get("tasks", []):
+        if t.get("status") in ("PENDING", "DISPATCHED", "ASSIGNED", "PICKING_UP", "IN_TRANSIT", "DROPPING_OFF", "PAUSED"):
+            ok, _, _ = bridge.send_control("cancel_task", str(t["task_id"]))
+            if ok:
+                cancelled += 1
+    return ControlResponse(
+        success=True,
+        message=f"Session reset: disabled Auto WMS & cancelled {cancelled} active/pending task(s). For full Gazebo reset run `make reset-sim`.",
+        result={"cancelled_tasks": cancelled},
+    )
+
+
 @app.get("/api/tasks")
 def get_tasks() -> dict[str, Any]:
     snap = bridge.get_snapshot()

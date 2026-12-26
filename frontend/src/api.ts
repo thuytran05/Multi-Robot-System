@@ -49,4 +49,7 @@ export const api = {
     postJson(`/api/robots/${robotId}/battery`, { battery_pct }),
   stopFleet: () => postJson('/api/fleet/stop'),
   resumeFleet: () => postJson('/api/fleet/resume'),
+  createBatchOrders: (count: 1 | 3 | 5 | 10, seed: number, scenario: string) =>
+    postJson(`/api/testing/batch-orders?count=${count}&seed=${seed}&scenario=${encodeURIComponent(scenario)}`),
+  resetTestingSession: () => postJson('/api/testing/reset-session?confirm=true'),
 };

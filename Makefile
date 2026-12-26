@@ -18,14 +18,30 @@ TASK_SEED ?= 42
 ENABLE_PEDESTRIAN ?= true
 GUI_QUALITY ?= balanced
 CONTROLLER_TYPE ?= dwb
+PLANNER_TYPE ?= corridor_graph
 NAVIGATION_MODE ?= corridor_continuous
+FRESH ?= 0
+TEST_SCENARIO ?= standard
 
 .PHONY: help check-env check-gpu init build build-ros build-frontend up up-gpu up-gui down restart logs \
+        run gui gui-stop reset-sim stop status test-3 test-5 test-10 test-summary \
         demo-1 demo-5 demo-1-gpu demo-5-gpu demo-1-gui demo-5-gui gazebo-gui gazebo-gui-stop \
         start-sim stop-sim validate-tf test benchmark clean-project
 
 help:
 	@echo "warehouse_amr_system Makefile targets (Default Map: warehouse_large 36m x 24m):"
+	@echo "  --- Quick Manual Operations & Testing Toolkit (Phase 7.8.1) ---"
+	@echo "  make run             - Start 5-robot GPU headless (dwb + CorridorGraphPlanner, no forced ROS rebuild)"
+	@echo "  make gui             - Attach Gazebo 3D GUI to running simulation (no sim restart)"
+	@echo "  make gui-stop        - Close ONLY Gazebo GUI (simulation & tasks keep running)"
+	@echo "  make reset-sim       - Safely reset simulation (stop + clean restart 5-robot GPU headless)"
+	@echo "  make stop            - Stop ONLY simulation processes (containers remain up)"
+	@echo "  make status          - Show live system, robot, docking, task, safety & CPU/RAM/RTF status"
+	@echo "  make test-3          - Run 3 seeded orders on running sim (use FRESH=1 for clean reset)"
+	@echo "  make test-5          - Run 5 seeded orders on running sim (use FRESH=1 for clean reset)"
+	@echo "  make test-10         - Run 10 seeded orders on running sim (use FRESH=1 for clean reset)"
+	@echo "  make test-summary    - Print summary of recent manual test runs (benchmarks/manual_runs/)"
+	@echo "  --- Build, Stack & Legacy Targets ---"
 	@echo "  make check-env       - Read-only host environment & port check"
 	@echo "  make check-gpu       - Read-only NVIDIA GPU, Docker runtime, OpenGL & X11 check"
 	@echo "  make init            - Create .env from .env.example (if missing)"
@@ -43,8 +59,8 @@ help:
 	@echo "  make demo-5          - Run 5-robot Gazebo + RMF (CPU headless fallback, 36x24m)"
 	@echo "  make demo-5-gpu      - Run 5-robot Gazebo Server + RMF (NVIDIA GPU headless, GUI attachable)"
 	@echo "  make demo-5-gui      - Run 5-robot Gazebo Server + Familiar GUI (NVIDIA GPU, 36x24m)"
-	@echo "  make gazebo-gui      - Attach familiar Gazebo GUI to running simulation (GUI_QUALITY=balanced|high)"
-	@echo "  make gazebo-gui-stop - Close ONLY Gazebo GUI without stopping physics or active tasks"
+	@echo "  make gazebo-gui      - Alias for 'make gui'"
+	@echo "  make gazebo-gui-stop - Alias for 'make gui-stop'"
 	@echo "  make validate-tf     - Run TF consistency validator inside container"
 	@echo "  make test            - Run automated ROS 2, backend, and frontend test suites"
 	@echo "  make benchmark       - Run reproducible multi-robot benchmark suite"
@@ -110,13 +126,48 @@ restart:
 
 start-sim:
 	@GUI_CFG="/workspace/config/gazebo/gui_$(GUI_QUALITY).config"; \
-	$(COMPOSE) exec -d amr_ros bash -c "mkdir -p /workspace/benchmarks/logs && source /opt/ros/jazzy/setup.bash && source /workspace/ros2_ws/install/setup.bash && ros2 launch amr_bringup warehouse_system.launch.py fleet_profile:=$(FLEET_PROFILE) warehouse_layout:=$(WAREHOUSE_LAYOUT) sim_engine:=$(SIM_ENGINE) headless:=$(SIM_HEADLESS) task_seed:=$(TASK_SEED) enable_dynamic_pedestrian:=$(ENABLE_PEDESTRIAN) gui_config:=$$GUI_CFG controller_type:=$(CONTROLLER_TYPE) navigation_mode:=$(NAVIGATION_MODE) > /workspace/benchmarks/logs/sim_launch.log 2>&1"
-	@echo "Launched warehouse_system (profile=$(FLEET_PROFILE), layout=$(WAREHOUSE_LAYOUT), engine=$(SIM_ENGINE), headless=$(SIM_HEADLESS), ctrl=$(CONTROLLER_TYPE), nav=$(NAVIGATION_MODE), pedestrian=$(ENABLE_PEDESTRIAN), gui=$(GUI_QUALITY))."
+	$(COMPOSE) exec -d amr_ros bash -c "mkdir -p /workspace/benchmarks/logs && source /opt/ros/jazzy/setup.bash && source /workspace/ros2_ws/install/setup.bash && ros2 launch amr_bringup warehouse_system.launch.py fleet_profile:=$(FLEET_PROFILE) warehouse_layout:=$(WAREHOUSE_LAYOUT) sim_engine:=$(SIM_ENGINE) headless:=$(SIM_HEADLESS) task_seed:=$(TASK_SEED) enable_dynamic_pedestrian:=$(ENABLE_PEDESTRIAN) gui_config:=$$GUI_CFG controller_type:=$(CONTROLLER_TYPE) planner_type:=$(PLANNER_TYPE) navigation_mode:=$(NAVIGATION_MODE) > /workspace/benchmarks/logs/sim_launch.log 2>&1"
+	@echo "Launched warehouse_system (profile=$(FLEET_PROFILE), layout=$(WAREHOUSE_LAYOUT), engine=$(SIM_ENGINE), headless=$(SIM_HEADLESS), ctrl=$(CONTROLLER_TYPE), planner=$(PLANNER_TYPE), nav=$(NAVIGATION_MODE), pedestrian=$(ENABLE_PEDESTRIAN))."
 
 stop-sim:
 	@if docker ps --format '{{.Names}}' | grep -qx "$${AMR_RESOURCE_PREFIX:-warehouse_amr}_ros"; then \
 		$(COMPOSE) exec -T amr_ros python3 /workspace/scripts/stop_sim.py || true; \
 	fi
+
+# --- Phase 7.8.1 Short Manual Testing Toolkit (zero forced ROS rebuilds) ---
+run: init
+	@if ! docker ps --format '{{.Names}}' | grep -qx "$${AMR_RESOURCE_PREFIX:-warehouse_amr}_ros"; then \
+		$(MAKE) up-gpu; \
+	fi
+	@if ! docker exec "$${AMR_RESOURCE_PREFIX:-warehouse_amr}_ros" test -f /workspace/ros2_ws/install/setup.bash; then \
+		$(MAKE) build-ros; \
+	fi
+	$(MAKE) stop-sim
+	$(MAKE) start-sim FLEET_PROFILE=standard_5 WAREHOUSE_LAYOUT=warehouse_large SIM_ENGINE=gazebo SIM_HEADLESS=true
+
+gui: gazebo-gui
+
+gui-stop: gazebo-gui-stop
+
+stop: stop-sim
+
+reset-sim: stop-sim
+	$(MAKE) start-sim FLEET_PROFILE=standard_5 WAREHOUSE_LAYOUT=warehouse_large SIM_ENGINE=gazebo SIM_HEADLESS=true
+
+status:
+	@python3 scripts/manual_test.py status
+
+test-3:
+	@python3 scripts/manual_test.py run --count 3 --seed $(TASK_SEED) --scenario $(TEST_SCENARIO) --mode $$( [ "$(FRESH)" = "1" ] && echo fresh || echo inject )
+
+test-5:
+	@python3 scripts/manual_test.py run --count 5 --seed $(TASK_SEED) --scenario $(TEST_SCENARIO) --mode $$( [ "$(FRESH)" = "1" ] && echo fresh || echo inject )
+
+test-10:
+	@python3 scripts/manual_test.py run --count 10 --seed $(TASK_SEED) --scenario $(TEST_SCENARIO) --mode $$( [ "$(FRESH)" = "1" ] && echo fresh || echo inject )
+
+test-summary:
+	@python3 scripts/manual_test.py summary
 
 demo-1: up build-ros
 	$(MAKE) stop-sim

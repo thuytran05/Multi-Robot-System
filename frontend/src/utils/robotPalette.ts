@@ -64,6 +64,36 @@ export const STATE_VISUALS: Record<string, RobotStateVisual> = {
     ringColor: '#16A34A',
     badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-300',
   },
+  DOCKING: {
+    label: 'DOCKING',
+    shortIcon: '⌖',
+    ringColor: '#0284C7',
+    badgeClass: 'bg-sky-50 text-sky-700 border-sky-300',
+  },
+  ALIGNING: {
+    label: 'ALIGNING',
+    shortIcon: '↻',
+    ringColor: '#2563EB',
+    badgeClass: 'bg-blue-50 text-blue-700 border-blue-300',
+  },
+  DOCKED: {
+    label: 'DOCKED',
+    shortIcon: '✓',
+    ringColor: '#059669',
+    badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-400',
+  },
+  UNDOCKING: {
+    label: 'UNDOCKING',
+    shortIcon: '↗',
+    ringColor: '#0891B2',
+    badgeClass: 'bg-cyan-50 text-cyan-800 border-cyan-300',
+  },
+  DOCKING_FAILED: {
+    label: 'DOCK FAIL',
+    shortIcon: '✕',
+    ringColor: '#DC2626',
+    badgeClass: 'bg-red-100 text-red-800 border-red-400',
+  },
   PICKING_UP: {
     label: 'PICKING UP',
     shortIcon: '▲',

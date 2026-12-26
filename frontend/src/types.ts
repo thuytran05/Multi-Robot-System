@@ -54,9 +54,36 @@ export interface RobotTelemetry {
   unnecessary_stops_count?: number;
   operator_assist_required?: boolean;
   operator_assist_reason?: string;
+  docking_state?: string;
+  docking_station?: string;
+  docking_verified?: boolean;
+  docking_x_err_m?: number | null;
+  docking_y_err_m?: number | null;
+  docking_pos_err_m?: number | null;
+  docking_yaw_err_deg?: number | null;
+  docking_fail_reason?: string;
+  global_planner?: string;
+  autonomous_plan_wps?: string[];
   pose_wall_ts?: number;
   distance_traveled_m: number;
   waiting_time_s: number;
+}
+
+export interface DockingVerificationRecord {
+  sim_time_s: number;
+  robot_id: string;
+  station_id: string;
+  action: string;
+  task_id: string;
+  x_err_m: number;
+  y_err_m: number;
+  pos_err_m: number;
+  yaw_err_deg: number;
+  linear_vel_mps: number;
+  angular_vel_rps: number;
+  pos_tol_m: number;
+  ang_tol_deg: number;
+  verified: boolean;
 }
 
 export interface TaskInfo {
@@ -234,6 +261,7 @@ export interface FleetSnapshot {
     total_unnecessary_stops?: number;
   };
   corridor_network?: CorridorNetworkSnapshot;
+  docking_records?: DockingVerificationRecord[];
   work_stations?: Record<string, WaitBayInfo & { station_type?: string }>;
   ros_bridge_ready: boolean;
   simulation_live: boolean;

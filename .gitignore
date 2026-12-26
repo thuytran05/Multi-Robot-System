@@ -37,6 +37,7 @@ npm-debug.log*
 /tmp/
 benchmarks/raw/
 benchmarks/logs/
+benchmarks/manual_runs/
 .coverage
 
 # IDE & OS

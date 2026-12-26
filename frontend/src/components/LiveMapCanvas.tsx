@@ -419,6 +419,31 @@ export const LiveMapCanvas: React.FC<Props> = ({
           ctx.textAlign = 'center';
           ctx.fillText(`🔒 ${mName}:${owner}`, toX(mv.x), toY(mv.y) - 14);
         }
+
+        // Station target docking orientation arrows (Phase 7.8.1 P0 — visible strictly in debug overlay)
+        for (const st of layout.stations) {
+          const sx0 = toX(st.x);
+          const sy0 = toY(st.y);
+          const arrowLen = clamp(0.65 * scale, 10, 20);
+          const dxA = Math.cos(st.yaw) * arrowLen;
+          const dyA = -Math.sin(st.yaw) * arrowLen;
+          const sx1 = sx0 + dxA;
+          const sy1 = sy0 + dyA;
+          const angA = Math.atan2(dyA, dxA);
+          ctx.beginPath();
+          ctx.moveTo(sx0, sy0);
+          ctx.lineTo(sx1, sy1);
+          ctx.strokeStyle = '#0F172A';
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(sx1, sy1);
+          ctx.lineTo(sx1 - Math.cos(angA - 0.45) * 5, sy1 - Math.sin(angA - 0.45) * 5);
+          ctx.lineTo(sx1 - Math.cos(angA + 0.45) * 5, sy1 - Math.sin(angA + 0.45) * 5);
+          ctx.closePath();
+          ctx.fillStyle = '#0F172A';
+          ctx.fill();
+        }
         ctx.textAlign = 'left';
         ctx.restore();
       }
@@ -491,7 +516,12 @@ export const LiveMapCanvas: React.FC<Props> = ({
       }
 
       const isActivelyRouting = (rob: RobotTelemetry): boolean =>
-        rob.state === 'NAVIGATING' || rob.state === 'WAITING_TRAFFIC' || Boolean(rob.is_vacating);
+        rob.state === 'NAVIGATING' ||
+        rob.state === 'WAITING_TRAFFIC' ||
+        rob.state === 'DOCKING' ||
+        rob.state === 'ALIGNING' ||
+        rob.state === 'UNDOCKING' ||
+        Boolean(rob.is_vacating);
 
       // 4. Layer 1: Full Mission-Leg RMF Planned Route (dashed line -> exact mission destination!)
       for (const tr of tracks) {
@@ -1087,6 +1117,14 @@ export const LiveMapCanvas: React.FC<Props> = ({
               <div>Dest: {hoverInfo.robot.mission_destination || hoverInfo.robot.destination_station || '—'}</div>
               {hoverInfo.robot.mission_route_source && hoverInfo.robot.mission_route_source !== 'none' && (
                 <div className="text-blue-700">Route: {formatRouteSource(hoverInfo.robot.mission_route_source)}</div>
+              )}
+              {hoverInfo.robot.docking_state && hoverInfo.robot.docking_state !== 'IDLE' && (
+                <div className="text-sky-700 font-semibold">
+                  Dock: {hoverInfo.robot.docking_state}
+                  {hoverInfo.robot.docking_pos_err_m != null && hoverInfo.robot.docking_yaw_err_deg != null
+                    ? ` (Δp=${hoverInfo.robot.docking_pos_err_m.toFixed(3)}m, Δψ=${hoverInfo.robot.docking_yaw_err_deg.toFixed(1)}°)`
+                    : ''}
+                </div>
               )}
               {hoverInfo.robot.negotiation_state && hoverInfo.robot.negotiation_state !== 'NONE' && (
                 <div className="text-orange-700 font-semibold">Traffic: {hoverInfo.robot.negotiation_state}</div>
