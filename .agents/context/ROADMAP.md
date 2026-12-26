@@ -72,3 +72,12 @@
 
 ## Phase 9 — Real Robot Fleet (`DEFERRED`)
 - 3-robot physical fleet rollout roadmap documented in `docs/HARDWARE_MIGRATION.md` and `docs/HANDOVER.md`.
+
+
+---
+
+## Phase 7.2 — Real UAT, Bug Fixing, 60 FPS Visualization & NVIDIA GPU Acceleration (`PASS` — 2026-12-26)
+- [x] **P0 Continuous Multi-Task Execution:** Fixed invalid RMF `go_to_place` vacate request -> valid `compose`, fixed station-lock deadlock on idle robots, enabled native Open-RMF `Commission` charging exclusion, cancel ACK tracking, and clean post-vacate `IDLE` transition (`36/36` completed tasks in 30-min GPU soak, `0` sorting-bay stalls, `0` center/OBB collisions, `RTF = 1.000`).
+- [x] **P1 Gazebo GUI Black Screen & NVIDIA GPU Offloading:** Added portable `docker/10_nvidia.json`, `docker/compose.gpu.yaml` (EGL headless), fixed `docker/compose.gui.yaml` (X11 + `$XAUTHORITY` + `/dev/dri` + NVIDIA GLX/PRIME), added SDF `<scene>` + `<gui>` camera, verified visually (`benchmarks/results/gazebo_gui_5robots_live.png`), and benchmarked CPU vs GPU across 1/5/10/20 Gazebo robots (unlocked 10-robot Gazebo at `RTF = 0.848`, `35.6s` boot, `0` collisions).
+- [x] **P1/P2 60 FPS Dashboard, 3-Layer Paths & 20-Robot Identity Palette:** Upgraded `/ws` to 10 Hz, decoupled `useFleetStream` ref store, Dual-Layer 60 FPS `LiveMapCanvas` with bounded `±π` interpolation, separated RMF Planned / Nav2 Path / Actual Trail, 20-robot fixed color palette + state indicators, highlight/dim, hover tooltip, zoom/pan/fit (`60 FPS`, `0` console errors).
+- [x] **Code Hardening & Documentation:** Nav2 async goal race guard, 360° LiDAR safety guard, 2D OBB SAT collision check, `14/14` pytest PASS, and full Phase 7.2 + GPU documentation (`PHASE_7_2_REPORT.md`, `USER_ACCEPTANCE_TEST.md`, `GAZEBO_GUI_TROUBLESHOOTING.md`, `DASHBOARD_RENDERING_ARCHITECTURE.md`, `GPU_ACCELERATION.md`).

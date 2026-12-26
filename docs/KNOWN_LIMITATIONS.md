@@ -35,3 +35,16 @@ Tài liệu này liệt kê **trung thực và minh bạch** mọi giới hạn 
 - Các nút `Stop Robot` và `Stop Fleet` trên Dashboard và `/fleet/control` là **Software Stop** ở tầng ROS 2; tuyệt đối **không** thay thế mạch **Hardware E-Stop** chuẩn SIL/PL ngắt trực tiếp nguồn động lực motor khi triển khai robot thật ở Phase 8–9.
 - Backend FastAPI + WebSocket mặc định bind nội bộ `127.0.0.1:18080` / `127.0.0.1:15173` chưa bật xác thực JWT/RBAC và chưa bật SROS2/TLS (đã tài liệu hóa lộ trình SROS2/VLAN tại `docs/HARDWARE_MIGRATION.md` cho Phase 9).
 - Lưu trữ mặc định dùng `FileBackedMemoryStorage` (ring buffer giới hạn 500 event + file JSONL), chưa tích hợp cơ sở dữ liệu quan hệ SQLite/PostgreSQL cho truy vấn lịch sử nhiều tháng (interface `StorageBackend` đã sẵn sàng thay thế).
+
+
+---
+
+## Cập nhật Phase 7.2 (2026-12-26)
+- **Đã khắc phục hoàn toàn trong Phase 7.2:**
+  - Lỗi robot đứng IDLE kéo dài tại trạm `SORTING_*` sau đơn đầu tiên (đã sửa `compose` vacate, station lock, native Open-RMF `Commission` cho sạc, cancel ACK -> 36/36 đơn hoàn thành trong soak 30 phút).
+  - Lỗi Gazebo GUI màn hình đen và fallback `llvmpipe` (đã thêm `docker/10_nvidia.json`, `compose.gpu.yaml`, sửa `compose.gui.yaml`, thêm SDF `<scene>` + `<gui>` camera -> mở khóa 10 robot Gazebo ở `RTF=0.848` và xác minh ảnh chụp GUI 3D).
+  - Lỗi Dashboard giật 4 Hz, trùng màu theo trạng thái và đường điều hướng thô (đã nâng cấp Dual-Layer 60 FPS Canvas, 3 lớp quỹ đạo thực, bảng màu cố định 20 robot và điều khiển bản đồ thương mại).
+- **Giới hạn phần cứng vẫn còn & được ghi nhận trung thực:**
+  - **20 robot Gazebo full-physics trên laptop 8 nhân (`i7-11850H`):** GPU chỉ chiếm 5–11% ở 10 robot nhưng CPU đã chạm 96% do 10 stack Nav2 + AMCL + EKF + DDS trên CPU -> 20 robot Gazebo vượt ngưỡng CPU 8 nhân; sử dụng `SIM_ENGINE=lightweight` cho 20 robot trên laptop hoặc chuyển sang workstation 16–32 nhân CPU.
+  - **Sạc đầy 21% -> 95% ở tốc độ vật lý 1× (`120W / 240Wh`):** Cần ~85 phút mô phỏng thực để hoàn tất 1 chu kỳ sạc đầy (trong soak 30 phút đã xác minh docking, sạc tăng liên tục và cô lập bidding thành công).
+  - **Kiểm chứng máy vật lý thứ hai:** Vẫn giới hạn ở clean checkout cô lập trên cùng máy ThinkPad P15 Gen 2.

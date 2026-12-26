@@ -78,3 +78,31 @@ Tất cả các phép đo dưới đây dùng **cùng điều kiện công bằn
 - [docs/SCALABILITY_REPORT.md](./SCALABILITY_REPORT.md)
 - [docs/LONG_DURATION_TEST_REPORT.md](./LONG_DURATION_TEST_REPORT.md)
 - [docs/KNOWN_LIMITATIONS.md](./KNOWN_LIMITATIONS.md)
+
+
+---
+
+## 10. Kết quả Kiểm thử & Nghiệm thu Phase 7.2 + Tăng tốc GPU NVIDIA (2026-12-26)
+
+Chi tiết đầy đủ xem tại [docs/PHASE_7_2_REPORT.md](./PHASE_7_2_REPORT.md), [docs/USER_ACCEPTANCE_TEST.md](./USER_ACCEPTANCE_TEST.md) và [docs/GPU_ACCELERATION.md](./GPU_ACCELERATION.md).
+
+### 10.1. Bộ kiểm thử tự động & Hardening (`make test`)
+- **Kết quả:** **14 / 14 PASSED** (`1.04s`) — bổ sung `tests/test_rmf_hardening.py` (kiểm toán 2D OBB SAT cho khung `0.42m × 0.36m`, thống kê hoàn thành đơn theo từng robot, kiểm tra `<scene>` & `<gui>` camera trên SDF kho).
+
+### 10.2. Soak Test 30 phút + Burst 20 đơn (5 robot Gazebo + Native Open-RMF + NVIDIA GPU Headless)
+- **File bằng chứng:** `benchmarks/results/phase72_soak_30min.json`
+- **Thời gian thực đo:** `1800.9s` wall / `1800.8s` sim (**RTF = `1.000`** xuyên suốt 30 phút).
+- **Hoàn thành nhiệm vụ:** **36 / 36 đơn thành công (100.0%)**, `0` fail, `0` cancel (`robot_01: 13`, `robot_02: 6`, `robot_03: 12`, `robot_04: 5`; `robot_05` sạc tại `CHARGER_4` không tranh bid).
+- **An toàn & Giao thông:** `0` va chạm Center (`min 0.530 m`), `0` va chạm OBB (`min OBB clearance 0.065 m`), `0` deadlock, `0` no-progress, `0` livelock; **413** Open-RMF itinerary updates, **8 / 8** RMF negotiations thành công.
+- **Tài nguyên:** CPU `43.2%` avg (`65.0%` peak), GPU `3.6%` avg (`5.0%` peak), VRAM phẳng **`104 MiB`**, RAM `6.39 -> 6.88 GB` (`+0.49 GB` ổn định), Robot availability **`100.0%`**.
+
+### 10.3. Benchmark Công bằng CPU Headless vs NVIDIA GPU Headless (`seed=42`, `45s`)
+- **File bằng chứng:** `benchmarks/results/gpu_vs_cpu_benchmark.json`
+- **1 robot (`dev_1`):** CPU avg `10.7% -> 7.2%` (**-32.7%**), CPU peak `14.7% -> 7.5%` (**-49.0%**), `RTF = 0.998`, `100 MiB VRAM`, LiDAR `10.001 Hz` (`std dev 0.21 ms`).
+- **5 robots (`standard_5`):** CPU avg `37.4% -> 34.5%`, CPU peak `41.1% -> 35.4%` (**-13.9%**), `RTF = 0.999`, `104 MiB VRAM`, `0` va chạm.
+- **10 robots (`scale_10_large`, `36×24m`):** CPU software (`llvmpipe`) quá tải không boot kịp; **NVIDIA GPU Headless EGL boot đủ 10 robot trong `35.6s`, đạt `RTF = 0.848`, `108 MiB VRAM`, `0` va chạm (`min 1.491 m`)**.
+- **20 robots (`stress_20_large`, `36×24m`):** Cả CPU và GPU đều chạm trần CPU 8 nhân do 20 stack Nav2/AMCL/EKF/DDS (khuyến nghị giữ `SIM_ENGINE=lightweight` cho 20 robot trên laptop 8 nhân).
+
+### 10.4. Xác minh Thực tế Gazebo GUI 3D & Dashboard 60 FPS
+- **Gazebo GUI 3D (`make demo-5-gui`):** `glxinfo` xác nhận `NVIDIA RTX A3000 Laptop GPU` (OpenGL 4.6), `nvidia-smi` xác nhận `gz sim server` (79 MiB) + `gz sim gui` (300 MiB), ảnh chụp X11 thực tế `benchmarks/results/gazebo_gui_5robots_live.png` hiển thị rõ kho 3D, kệ, trạm và robot di chuyển ở `100.00% RTF`.
+- **Dashboard 60 FPS (`http://127.0.0.1:15173`):** Đo thực tế trên trình duyệt đạt **60 FPS** (`9.6–9.9 Hz` WebSocket), 5 màu định danh cố định nhất quán trên tất cả các trang, phân tách 3 lớp quỹ đạo (RMF Planned / Nav2 Path / Actual Trail), đầy đủ highlight/dim/zoom/pan/fit/clear trails, **0 lỗi console / HTTP**.

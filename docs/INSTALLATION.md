@@ -165,10 +165,19 @@ Mở trình duyệt web trên máy host tại địa chỉ nội bộ:
 
 ## 17. Chạy demo 1 robot
 
-Khởi chạy profile phát triển `dev_1` (1 robot Differential Drive trong Gazebo Harmonic + EKF + AMCL + Nav2 + Open-RMF + Dashboard):
-```bash
-make demo-1
-```
+- **CPU-compatible headless (mặc định, chạy trên mọi máy):**
+  ```bash
+  make demo-1
+  ```
+- **NVIDIA GPU headless (tận dụng RTX GPU qua EGL cho `gpu_lidar`, tự động fallback về CPU nếu không có GPU):**
+  ```bash
+  make demo-1-gpu
+  ```
+- **NVIDIA GPU + Gazebo 3D GUI (mở cửa sổ mô phỏng 3D trực quan, đã sửa triệt để màn hình đen):**
+  ```bash
+  make check-gpu
+  make demo-1-gui
+  ```
 
 Xác nhận cây TF chuẩn (1 publisher duy nhất mỗi transform):
 ```bash
@@ -177,40 +186,57 @@ make validate-tf FLEET_PROFILE=dev_1
 
 ## 18. Chạy demo 5 robot
 
-Khởi chạy profile tiêu chuẩn `standard_5` (5 robot `robot_01..robot_05` đồng thời trong Gazebo Harmonic + Open-RMF + Dashboard):
-```bash
-make demo-5
-```
+- **NVIDIA GPU headless (khuyến nghị trên máy có GPU NVIDIA — RTF 0.999, giảm tải CPU):**
+  ```bash
+  make demo-5-gpu
+  ```
+- **NVIDIA GPU + Gazebo 3D GUI (quan sát trực tiếp 5 robot 3D trong kho):**
+  ```bash
+  make demo-5-gui
+  ```
+- **CPU-compatible headless (fallback cho máy không có GPU NVIDIA):**
+  ```bash
+  make demo-5
+  ```
 
-Đợi ~30 giây để 5 stack Nav2 + AMCL khởi tạo, sau đó xác nhận TF toàn đội:
+Đợi ~20–30 giây để 5 stack Nav2 + AMCL khởi tạo, sau đó xác nhận TF toàn đội:
 ```bash
 make validate-tf FLEET_PROFILE=standard_5
 ```
 
 ## 19. Chạy scale test 10 robot
 
-- **Chế độ vật lý Gazebo Harmonic trong kho lớn `36 m × 24 m` (khuyến nghị cho 10 robot):**
+- **Chế độ vật lý Gazebo Harmonic trên NVIDIA GPU trong kho lớn `36 m × 24 m` (khuyến nghị — đo thực tế đạt RTF = 0.848, 0 va chạm):**
   ```bash
-  make start-sim FLEET_PROFILE=scale_10_large SIM_ENGINE=gazebo SIM_HEADLESS=true
+  make scale-10-gpu
   ```
-- **Chế độ Lightweight Kinematic trong kho lớn `36 m × 24 m` (tách biệt khỏi Gazebo physics):**
+- **Chế độ Lightweight Kinematic trong kho lớn `36 m × 24 m` (tách biệt khỏi Gazebo physics, phù hợp máy không có GPU):**
   ```bash
   make start-sim FLEET_PROFILE=scale_10_large SIM_ENGINE=lightweight SIM_HEADLESS=true
   ```
 
 ## 20. Chạy scale test 20 robot
 
-Profile `stress_20_large` (20 robot `robot_01..robot_20` trong kho lớn `36 m × 24 m` có đủ 20 ô đỗ/sạc ngoài trục chính, chạy ở chế độ `lightweight` tách biệt rõ khỏi Gazebo physics):
+Profile `stress_20_large` (20 robot `robot_01..robot_20` trong kho lớn `36 m × 24 m` có đủ 20 ô đỗ/sạc ngoài trục chính). Trên laptop 8 nhân CPU, 20 stack Nav2+AMCL+EKF vượt giới hạn CPU của Gazebo full-physics nên sử dụng chế độ `lightweight` (tách biệt rõ khỏi Gazebo physics):
 ```bash
 make start-sim FLEET_PROFILE=stress_20_large SIM_ENGINE=lightweight SIM_HEADLESS=true
 ```
 
-## 21. Chạy headless mode
+## 21. Chạy headless mode & Giám sát GPU
 
 Headless mode được bật **mặc định** (`SIM_HEADLESS=true`) để tối ưu CPU/RAM và không mở cửa sổ GUI/RViz thừa:
 ```bash
+# Headless CPU fallback
 make demo-5 SIM_HEADLESS=true
+
+# Headless tận dụng NVIDIA GPU (EGL)
+make demo-5-gpu
+
+# Kiểm tra GPU utilization & VRAM thực tế từ máy host
+make check-gpu
+nvidia-smi
 ```
+Chi tiết đầy đủ về kiến trúc GPU offloading và benchmark CPU vs GPU xem tại [docs/GPU_ACCELERATION.md](./GPU_ACCELERATION.md) và [docs/GAZEBO_GUI_TROUBLESHOOTING.md](./GAZEBO_GUI_TROUBLESHOOTING.md).
 
 ## 22. Tạo task thủ công
 
@@ -281,9 +307,10 @@ make down
 
 ## 28. Troubleshooting
 
-Xem chi tiết tại [docs/TROUBLESHOOTING.md](./TROUBLESHOOTING.md). Một số kiểm tra nhanh phổ biến:
+Xem chi tiết tại [docs/TROUBLESHOOTING.md](./TROUBLESHOOTING.md) và [docs/GAZEBO_GUI_TROUBLESHOOTING.md](./GAZEBO_GUI_TROUBLESHOOTING.md). Một số kiểm tra nhanh phổ biến:
+- **Gazebo GUI màn hình đen hoặc không mở cửa sổ:** Chạy `make check-gpu` -> đảm bảo chạy bằng `make demo-5-gui` (có `XAUTHORITY` và `docker/10_nvidia.json`). Nếu lỗi X11 auth, chạy `xhost +local:docker` trước khi chạy `make demo-5-gui`.
 - **Xung đột cổng `18080`/`15173`:** Sửa `BACKEND_PORT`/`FRONTEND_PORT` trong `.env` và chạy `make restart`.
-- **Dashboard báo `Simulation Offline`:** Chạy `make demo-5` và đợi ~30 giây.
+- **Dashboard báo `Simulation Offline`:** Chạy `make demo-5-gpu` (hoặc `make demo-5`) và đợi ~20–30 giây.
 - **Lỗi thiếu `amr_interfaces`:** Chạy `make build-ros && docker compose --env-file .env -f docker/compose.yaml restart amr_backend`.
 - **Kiểm tra nhanh toàn bộ test tự động:**
   ```bash

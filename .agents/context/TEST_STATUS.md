@@ -18,3 +18,13 @@
 | 30-Min Gazebo Soak + Post-Fix Regression | `standard_5` Gazebo (`1800s` + `360s` reg) | `PARTIAL -> PASS (reg)` | 30m soak: `RTF=0.997`, `100%` avail, AMCL RMSE `0.0604m`, `18` done, `robot_03` charged; minute-23 dock standoff fixed -> 6m reg: `0` GT collisions, `0` near-miss (`0.941m`), `RTF=1.000`, RSS `+2.2 MiB` |
 | 9-Page Browser Dashboard E2E | `http://127.0.0.1:15173` on live `standard_5` Gazebo | `PASS` | 9/9 pages PASS, `0` JS console errors, `UI-AUDIT-01` completed end-to-end in `84.0s`, Stop/Resume Fleet + WS reconnect PASS |
 | Clean-Checkout Installation Audit | `/tmp/warehouse_amr_clean_audit` (`ROS_DOMAIN_ID=88`, `18180/15273`) | `PASS` | `check-env`, `up`, `build-ros`, `11/11` pytest, `dev_1` TF PASS, `clean-project`; `airport_guide_*` & `warehouse_amr_*` untouched |
+
+
+## Phase 7.2 — Real UAT, Continuous Execution, 60 FPS Visualization & NVIDIA GPU Acceleration (2026-12-26)
+| Check | Scope | Result | Measured Evidence |
+| --- | --- | --- | --- |
+| Automated Unit & Hardening | `make test` (`pytest -v tests/`) | `PASS` | `14 passed in 1.04s` (adds 2D OBB SAT collision tests, per-robot task metrics, SDF GUI camera check) |
+| P0 Continuous Task Execution + 30-Min GPU Soak | `standard_5` GPU Gazebo (`1800.9s`, 20 burst + sustainable auto-WMS + charging) | `PASS` | **36/36 completed tasks** (`robot_01:13, robot_02:6, robot_03:12, robot_04:5`, `robot_05` charged at `CHARGER_4` without stealing bids), `0` failed, `0` sorting-bay stalls, `RTF=1.000`, `0` center/OBB collisions (`min 0.53m`, `OBB 0.065m`), `0` deadlocks/livelock/no-progress, RAM `+0.49 GB` (`6.39 -> 6.88 GB`), VRAM flat `104 MiB`, `413` RMF itineraries, `8/8` RMF negotiations |
+| Gazebo 3D GUI Black Screen Fix | `make demo-5-gui` (ThinkPad P15 Gen 2, RTX A3000) | `PASS` | `glxinfo`: NVIDIA RTX A3000 OpenGL 4.6; `nvidia-smi`: `gz sim server` 79 MiB + `gz sim gui` 300 MiB (GPU 30%); visual X11 proof `benchmarks/results/gazebo_gui_5robots_live.png` (3D warehouse, racks, stations, moving robots, `100.00% RTF`) |
+| CPU vs NVIDIA GPU Headless Benchmark | `scripts/run_gpu_benchmark.py` (`seed=42`, `45s`, 1/5/10/20 Gazebo robots) | `PASS` | 1 robot: `-32.7%` CPU avg (`7.2%`), `RTF=0.998`; 5 robots: `-13.9%` CPU peak (`35.4%`), `RTF=0.999`; **10 robots (`warehouse_large`): GPU unlocked `35.6s` boot, `RTF=0.848`, `108 MiB` VRAM, `0` collisions** (CPU failed boot); 20 Gazebo robots hit 8-core CPU limit |
+| Live 60 FPS Dashboard & Visual Audit | `http://127.0.0.1:15173` on live 5-robot Gazebo | `PASS` | Measured **60 FPS** (`9.6–9.9 Hz` WS), 5 distinct fixed identity colors across all pages, separated RMF Planned / Nav2 Path / Actual Trail, highlight/dim, Selected Only, Clear Trails, Zoom/Fit, `0` console/HTTP errors |
