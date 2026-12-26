@@ -1,14 +1,34 @@
-# Optional GUI & GPU acceleration overlay:
-# docker compose -f docker/compose.yaml -f docker/compose.gui.yaml up -d
+# ==============================================================================
+# NVIDIA GPU + X11 Interactive Gazebo GUI Overlay
+# Usage:
+#   docker compose --env-file .env -f docker/compose.yaml -f docker/compose.gui.yaml up -d
+#   make up-gui / make demo-1-gui / make demo-5-gui
+# Fixes Gazebo Harmonic black screen on NVIDIA Optimus / ThinkPad P15 Gen 2 by:
+#   - Forwarding host DISPLAY + XAUTHORITY + /tmp/.X11-unix + /dev/dri
+#   - Enabling NVIDIA GLX/EGL/PRIME render offload & disabling Mesa software fallback
+#   - Setting QT_X11_NO_MITSHM=1 & OGRE_RTT_MODE=Copy for reliable Qt5/OGRE2 rendering
+# ==============================================================================
 services:
   amr_ros:
     environment:
       - DISPLAY=${DISPLAY:-:1}
+      - XAUTHORITY=/tmp/.docker.xauth
+      - QT_X11_NO_MITSHM=1
       - LIBGL_ALWAYS_SOFTWARE=0
       - NVIDIA_VISIBLE_DEVICES=all
-      - NVIDIA_DRIVER_CAPABILITIES=graphics,utility,compute
+      - NVIDIA_DRIVER_CAPABILITIES=all
+      - __NV_PRIME_RENDER_OFFLOAD=1
+      - __GLX_VENDOR_LIBRARY_NAME=nvidia
+      - __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json
+      - OGRE_RTT_MODE=Copy
+      - GZ_SIM_RENDER_ENGINE_GUI=ogre2
+      - GZ_SIM_RENDER_ENGINE_SERVER=ogre2
     volumes:
-      - /tmp/.X11-unix:/tmp/.X11-unix:ro
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+      - ${XAUTHORITY:-/run/user/1000/gdm/Xauthority}:/tmp/.docker.xauth:ro
+      - ../docker/10_nvidia.json:/usr/share/glvnd/egl_vendor.d/10_nvidia.json:ro
+    devices:
+      - /dev/dri:/dev/dri
     deploy:
       resources:
         reservations:

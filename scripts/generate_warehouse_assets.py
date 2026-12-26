@@ -217,6 +217,12 @@ def generate_sdf_world(layout: dict[str, Any], out_path: Path) -> Path:
       </script>
     </actor>""")
 
+    cam_x = w / 2.0
+    cam_y = -max(5.5, h * 0.42)
+    cam_z = max(13.5, max(w, h) * 0.72)
+    # Pitch down from (cam_x, cam_y, cam_z) toward warehouse center (w/2, h/2, 0.3), yaw = +pi/2 (+Y)
+    cam_pitch = math.atan2(cam_z - 0.3, (h / 2.0) - cam_y)
+
     sdf = f"""<?xml version="1.0" ?>
 <!-- Auto-generated from config/warehouse/warehouse_layout.yaml. Do not hand-edit. -->
 <sdf version="1.9">
@@ -226,6 +232,75 @@ def generate_sdf_world(layout: dict[str, Any], out_path: Path) -> Path:
       <real_time_factor>1.0</real_time_factor>
       <real_time_update_rate>250</real_time_update_rate>
     </physics>
+
+    <scene>
+      <ambient>0.65 0.65 0.68 1.0</ambient>
+      <background>0.12 0.14 0.18 1.0</background>
+      <shadows>false</shadows>
+    </scene>
+
+    <gui fullscreen="0">
+      <plugin filename="MinimalScene" name="3D View">
+        <gz-gui>
+          <title>3D View</title>
+          <property type="bool" key="showTitleBar">false</property>
+          <property type="string" key="state">docked</property>
+        </gz-gui>
+        <engine>ogre2</engine>
+        <scene>scene</scene>
+        <ambient_light>0.65 0.65 0.68</ambient_light>
+        <background_color>0.12 0.14 0.18</background_color>
+        <camera_pose>{cam_x:.2f} {cam_y:.2f} {cam_z:.2f} 0 {cam_pitch:.3f} 1.5708</camera_pose>
+      </plugin>
+      <plugin filename="EntityContextMenuPlugin" name="Entity context menu">
+        <gz-gui><property key="state" type="string">floating</property><property key="width" type="double">5</property><property key="height" type="double">5</property><property key="showTitleBar" type="bool">false</property></gz-gui>
+      </plugin>
+      <plugin filename="GzSceneManager" name="Scene Manager">
+        <gz-gui><property key="resizable" type="bool">false</property><property key="width" type="double">5</property><property key="height" type="double">5</property><property key="state" type="string">floating</property><property key="showTitleBar" type="bool">false</property></gz-gui>
+      </plugin>
+      <plugin filename="InteractiveViewControl" name="Interactive view control">
+        <gz-gui><property key="resizable" type="bool">false</property><property key="width" type="double">5</property><property key="height" type="double">5</property><property key="state" type="string">floating</property><property key="showTitleBar" type="bool">false</property></gz-gui>
+      </plugin>
+      <plugin filename="CameraTracking" name="Camera Tracking">
+        <gz-gui><property key="resizable" type="bool">false</property><property key="width" type="double">5</property><property key="height" type="double">5</property><property key="state" type="string">floating</property><property key="showTitleBar" type="bool">false</property></gz-gui>
+      </plugin>
+      <plugin filename="WorldControl" name="World control">
+        <gz-gui>
+          <title>World control</title>
+          <property type="bool" key="showTitleBar">false</property>
+          <property type="bool" key="resizable">false</property>
+          <property type="double" key="height">72</property>
+          <property type="double" key="z">1</property>
+          <property type="string" key="state">floating</property>
+          <anchors target="3D View">
+            <line own="left" target="left"/>
+            <line own="bottom" target="bottom"/>
+          </anchors>
+        </gz-gui>
+        <play_pause>true</play_pause>
+        <step>true</step>
+        <start_paused>false</start_paused>
+      </plugin>
+      <plugin filename="WorldStats" name="World stats">
+        <gz-gui>
+          <title>World stats</title>
+          <property type="bool" key="showTitleBar">false</property>
+          <property type="bool" key="resizable">false</property>
+          <property type="double" key="height">110</property>
+          <property type="double" key="width">290</property>
+          <property type="double" key="z">1</property>
+          <property type="string" key="state">floating</property>
+          <anchors target="3D View">
+            <line own="right" target="right"/>
+            <line own="bottom" target="bottom"/>
+          </anchors>
+        </gz-gui>
+        <sim_time>true</sim_time>
+        <real_time>true</real_time>
+        <real_time_factor>true</real_time_factor>
+        <iterations>true</iterations>
+      </plugin>
+    </gui>
 
     <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
     <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
@@ -237,9 +312,9 @@ def generate_sdf_world(layout: dict[str, Any], out_path: Path) -> Path:
 
     <light type="directional" name="warehouse_sun">
       <cast_shadows>false</cast_shadows>
-      <pose>10 7.5 12 0 0 0</pose>
-      <diffuse>0.85 0.85 0.85 1</diffuse>
-      <specular>0.2 0.2 0.2 1</specular>
+      <pose>{w/2.0:.1f} {h/2.0:.1f} 14 0 0 0</pose>
+      <diffuse>0.92 0.92 0.92 1</diffuse>
+      <specular>0.25 0.25 0.25 1</specular>
       <direction>-0.3 -0.2 -0.9</direction>
     </light>
 
