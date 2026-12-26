@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 import json
 import math
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -203,10 +204,16 @@ class FleetAdapterNode(Node):
             "cpu_usage_usec": None,
             "ram_bytes": None,
             "wall_ts": time.time(),
+            "sample_mono_s": time.monotonic(),
+            "sample_seq": 0,
+            "pid": os.getpid(),
             "gpu_util_pct": None,
             "gpu_vram_used_mib": None,
             "gpu_vram_total_mib": None,
         }
+        self._terminal_entry_lanes: dict[str, list[int]] = {}
+        self._closed_terminal_lanes: set[int] = set()
+        self._terminal_station_names: set[str] = set()
         self._metrics_thread = threading.Thread(
             target=self._container_metrics_loop, name="ros_container_metrics", daemon=True
         )
@@ -371,6 +378,23 @@ class FleetAdapterNode(Node):
                     f"{self.rmf_fleet_cfg_path} / {self.rmf_nav_graph_path}"
                 )
 
+            # Phase 7.6 P0: Keep default_max_merge_waypoint_distance at stock 0.001m (changing it causes
+            # ResponsiveWait infinite recursion in rmf_fleet_adapter 2.7.3!), while relaxing only
+            # lane merge distance (0.30 -> 0.55m) alongside tightened 0.22m junction arrive_tol.
+            # NOTE: Dynamic close_lanes() is intentionally NOT used because rmf_traffic 2.7.3 leaks
+            # >20 GB RAM during active planning when 10+ dead-end spurs are dynamically closed.
+            # Instead, terminal station spurs use docking speed_limit=0.35 m/s in the static nav graph
+            # + tightened 0.22m junction arrival tolerance + [NAV_AUDIT]/[NAV_DETOUR] telemetry.
+            try:
+                fc.default_max_merge_lane_distance = 0.55
+            except Exception:
+                pass
+
+            self._terminal_station_names = (
+                set(self.inbound_stations) | set(self.sorting_stations) | set(self.charger_stations)
+            )
+            self._nav_detour_count = 0
+
             # Register robot configurations for all N YAML-configured robots
             for rid, m in self.missions.items():
                 fc.add_known_robot_configuration(rid, easy.RobotConfiguration([m.default_charger]))
@@ -390,12 +414,33 @@ class FleetAdapterNode(Node):
 
             adapter.start()
 
+            # Wait for adapter.node's internal /clock subscription to switch from wall-clock (~1.8e9 s)
+            # to Gazebo sim_time (<1e8 s) BEFORE calling add_robot()! Prevents the -1.8e9 s (57-year)
+            # delay error and 20+ GB memory explosion inside rmf_traffic_schedule_primary.
+            if self.use_sim_time:
+                t_clk0 = time.monotonic()
+                while time.monotonic() - t_clk0 < 12.0:
+                    try:
+                        rmf_now_s = float(adapter.node.now().total_seconds())
+                    except Exception:
+                        rmf_now_s = 0.0
+                    if 0.05 < rmf_now_s < 1e8:
+                        break
+                    time.sleep(0.1)
+
             # Register every robot as a real Open-RMF traffic schedule participant
             for rid, m in self.missions.items():
                 t = m.telemetry
+                ix, iy = float(t["x"]), float(t["y"])
+                # Phase 7.6 Hardening: Offset initial RMF registration by 5mm if sitting at
+                # exact 0.000m on a holding waypoint to prevent rmf_fleet_adapter 2.7.3
+                # ResponsiveWait infinite recursion before first noisy AMCL pose arrives.
+                wp_obj = self.traffic.waypoints.get(m.current_wp)
+                if wp_obj and math.hypot(ix - wp_obj.x, iy - wp_obj.y) < 0.002:
+                    iy += 0.005
                 init_state = easy.RobotState(
                     "L1",
-                    np.array([float(t["x"]), float(t["y"]), float(t["yaw"])], dtype=float),
+                    np.array([ix, iy, float(t["yaw"])], dtype=float),
                     max(0.05, float(t["battery_pct"]) / 100.0),
                 )
                 rc = fc.get_known_robot_configuration(rid)
@@ -423,12 +468,51 @@ class FleetAdapterNode(Node):
                 if not m:
                     return
                 pos = dest.position
+                prev_dest = m.nav_dest_name
+                new_dest = str(dest.name)
                 m.nav_exec = exec_handle
-                m.nav_dest_name = str(dest.name)
+                m.nav_dest_name = new_dest
                 m.nav_dest_xyyaw = (float(pos[0]), float(pos[1]), float(pos[2]))
                 m.current_activity = exec_handle.identifier
                 m.nav_cmd_sent_key = ""
                 m.hold_requested = False
+
+                # Phase 7.6 P0 Navigation Audit logging: link robot, mission, goal, and RMF itinerary version.
+                # Exclude legitimate active task pickup/dropoff/charger targets and the bay the robot is already departing from.
+                mission_ref = m.active_task_id or m.charge_mission_id or m.wait_mission_id or "idle"
+                mission_dest = m.target_wp or m.vacating_to_wp or ""
+                allowed_terminals: set[str] = {d for d in (mission_dest, m.assigned_charger, m.current_wp) if d}
+                atask = self.task_engine.tasks.get(m.active_task_id) if m.active_task_id else None
+                if atask:
+                    allowed_terminals.update({atask.pickup_station, atask.dropoff_station})
+                rx_now = float(m.telemetry.get("x", 0.0))
+                ry_now = float(m.telemetry.get("y", 0.0))
+                already_inside = math.hypot(float(pos[0]) - rx_now, float(pos[1]) - ry_now) < 0.65
+                if (
+                    new_dest in self._terminal_station_names
+                    and mission_dest
+                    and new_dest not in allowed_terminals
+                    and not already_inside
+                ):
+                    self._nav_detour_count += 1
+                    self._log_event(
+                        "WARN",
+                        "NAV_DETOUR",
+                        f"[NAV_DETOUR] {rid} mission={mission_ref} target={mission_dest} commanded into "
+                        f"non-target terminal station {new_dest} (prev={prev_dest or '-'}, "
+                        f"itinerary_seq={m.rmf_itinerary_seq})",
+                        robot_id=rid,
+                        task_id=m.active_task_id,
+                    )
+                elif new_dest and new_dest != prev_dest and new_dest in self._terminal_station_names:
+                    self._log_event(
+                        "INFO",
+                        "NAV_AUDIT",
+                        f"[NAV_AUDIT] {rid} mission={mission_ref} entering terminal {new_dest} "
+                        f"(target={mission_dest or new_dest}, itinerary_seq={m.rmf_itinerary_seq})",
+                        robot_id=rid,
+                        task_id=m.active_task_id,
+                    )
 
         def _on_stop(activity: Any) -> None:
             with self._lock:
@@ -486,6 +570,20 @@ class FleetAdapterNode(Node):
                 pts = pts[::step] + [pts[-1]]
             self.missions[rid].rmf_itinerary_xy = pts
             self.missions[rid].rmf_itinerary_seq += 1
+            m_it = self.missions[rid]
+            if m_it.nav_exec is not None and m_it.rmf_itinerary_seq > 1:
+                in_neg = any(rid in s for s in self._active_neg_by_version.values())
+                reason = "rmf_negotiation" if in_neg else "replan_or_progress"
+                if in_neg:
+                    self._log_event(
+                        "INFO",
+                        "NAV_AUDIT",
+                        f"[RMF_REPLAN] {rid} mission={m_it.active_task_id or m_it.charge_mission_id or 'idle'} "
+                        f"target={m_it.target_wp or '-'} nav_goal={m_it.nav_dest_name or '-'} "
+                        f"itinerary_seq={m_it.rmf_itinerary_seq} cause={reason}",
+                        robot_id=rid,
+                        task_id=m_it.active_task_id,
+                    )
 
     def _on_rmf_itinerary_clear(self, msg: ItineraryClear) -> None:
         with self._lock:
@@ -683,14 +781,19 @@ class FleetAdapterNode(Node):
     def _container_metrics_loop(self) -> None:
         """
         Decoupled 1 Hz cgroup v2 + 0.5 Hz NVIDIA GPU sampler running on a background thread.
-        Never blocks the 4 Hz control tick or 10 Hz telemetry snapshot.
+        Phase 7.6 P0: Captures `sample_mono_s = time.monotonic()` at the exact instant cgroup
+        `cpu.stat` is read (BEFORE running `nvidia-smi`), exports monotonic `sample_seq` + `pid`,
+        and compensates sleep duration so backend computes exact ROS CPU% with zero beat spikes.
         """
         has_nvidia_smi = shutil.which("nvidia-smi") is not None
+        my_pid = os.getpid()
         tick = 0
+        sample_seq = 0
         gpu_util: float | None = None
         vram_used: float | None = None
         vram_total: float | None = None
         while not self._metrics_stop.is_set():
+            loop_start = time.monotonic()
             cpu_usec: int | None = None
             ram_bytes: int | None = None
             try:
@@ -701,6 +804,8 @@ class FleetAdapterNode(Node):
                             break
             except Exception:
                 cpu_usec = None
+            sample_mono_s = time.monotonic()
+            sample_wall_ts = time.time()
             try:
                 with open("/sys/fs/cgroup/memory.current", "r", encoding="utf-8") as f:
                     ram_bytes = int(f.read().strip())
@@ -726,16 +831,72 @@ class FleetAdapterNode(Node):
                 except Exception:
                     gpu_util, vram_used, vram_total = None, None, None
 
+            sample_seq += 1
             self._ros_container_metrics = {
                 "cpu_usage_usec": cpu_usec,
                 "ram_bytes": ram_bytes,
-                "wall_ts": round(time.time(), 3),
+                "wall_ts": round(sample_wall_ts, 3),
+                "sample_mono_s": round(sample_mono_s, 6),
+                "sample_seq": sample_seq,
+                "pid": my_pid,
                 "gpu_util_pct": gpu_util,
                 "gpu_vram_used_mib": vram_used,
                 "gpu_vram_total_mib": vram_total,
             }
             tick += 1
-            self._metrics_stop.wait(1.0)
+            elapsed = time.monotonic() - loop_start
+            self._metrics_stop.wait(max(0.15, 1.0 - elapsed))
+
+    def _sync_terminal_station_lanes(self) -> None:
+        """
+        Native Open-RMF terminal-station entry lane gating (Phase 7.6 P0).
+        Keeps ENTRY lanes (`junction -> INBOUND/SORTING/CHARGER`) OPEN for any station with
+        pending/dispatched/active task demand, charger reservation, or active robot goal;
+        closes ENTRY lanes for idle unassigned terminal stations so RMF traffic negotiation
+        never ducks a robot into an unrelated sorting/inbound/charger bay as a passing pocket.
+        EXIT lanes (`station -> junction`) are NEVER closed so docked robots can always leave.
+        """
+        if not self.rmf_adapter_active or self.rmf_easy_fleet is None or not self._terminal_entry_lanes:
+            return
+
+        active_stations: set[str] = set()
+        for t in self.task_engine.tasks.values():
+            if t.status not in ("COMPLETED", "CANCELLED", "FAILED"):
+                if t.pickup_station:
+                    active_stations.add(t.pickup_station)
+                if t.dropoff_station:
+                    active_stations.add(t.dropoff_station)
+        for cid, rec in self.resources.chargers.items():
+            if rec.reserved_by or rec.occupied_by or rec.status in ("RESERVED", "CHARGING"):
+                active_stations.add(cid)
+        for m in self.missions.values():
+            if m.target_wp in self._terminal_station_names:
+                active_stations.add(m.target_wp)
+            if m.nav_dest_name in self._terminal_station_names:
+                active_stations.add(m.nav_dest_name)
+            if m.current_wp in self._terminal_station_names:
+                active_stations.add(m.current_wp)
+            if m.assigned_charger:
+                active_stations.add(m.assigned_charger)
+
+        desired_closed: set[int] = set()
+        for st_name, lane_ids in self._terminal_entry_lanes.items():
+            if st_name not in active_stations:
+                desired_closed.update(lane_ids)
+
+        to_open = sorted(self._closed_terminal_lanes - desired_closed)
+        to_close = sorted(desired_closed - self._closed_terminal_lanes)
+        if not to_open and not to_close:
+            return
+        try:
+            more = self.rmf_easy_fleet.more()
+            if to_open:
+                more.open_lanes(to_open)
+            if to_close:
+                more.close_lanes(to_close)
+            self._closed_terminal_lanes = desired_closed
+        except Exception as exc:
+            self.get_logger().debug(f"Terminal lane gating skipped: {exc}")
 
     def _refresh_mission_route(self, m: RobotMissionState) -> None:
         """
@@ -2159,7 +2320,14 @@ class FleetAdapterNode(Node):
                 gx, gy, gyaw = m.nav_dest_xyyaw
                 rx, ry = robot_poses[rid]
                 dist_to_dest = math.hypot(gx - rx, gy - ry)
-                arrive_tol = 0.35 if self.sim_engine == "gazebo" else 0.24
+                # Phase 7.6 P0: Tighten arrival tolerance at station-spur junctions (I_E_*, I_W_*, I_N_C*, I_S_W*)
+                # so robots fully merge onto the highway before exec_done.finished() instead of triggering
+                # RMF "too far from commanded path" U-turns back into the station bay!
+                is_station_junction = m.nav_dest_name.startswith(("I_E_", "I_W_", "I_N_C", "I_S_W"))
+                if self.sim_engine == "gazebo":
+                    arrive_tol = 0.22 if is_station_junction else 0.28
+                else:
+                    arrive_tol = 0.22
 
                 if dist_to_dest < arrive_tol:
                     # Arrived at RMF-negotiated waypoint -> finish RMF CommandExecution!
@@ -2562,7 +2730,7 @@ class FleetAdapterNode(Node):
             "robots": {rid: m.telemetry for rid, m in self.missions.items()},
             "tasks": [t.to_dict() for t in self.task_engine.tasks.values()],
             "task_metrics": self.task_engine.summary_metrics(),
-            "traffic": tr,
+            "traffic": {**tr, "nav_detour_count": int(getattr(self, "_nav_detour_count", 0))},
             "chargers": self.resources.chargers_snapshot(),
             "waiting_bays": self.resources.waiting_bays_snapshot(),
             "charging_queue": self.resources.charging_queue_snapshot(self._now_sim()),

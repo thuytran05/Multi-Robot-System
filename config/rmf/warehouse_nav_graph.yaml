@@ -116,7 +116,6 @@ levels:
     - - 8.85
       - 7.5
       - name: I_NARROW_MID
-        is_holding_point: true
     - - 13.7
       - 7.5
       - name: I_WIDE_MID
@@ -276,70 +275,70 @@ levels:
       - {}
     - - 17
       - 0
-      - {}
+      - speed_limit: 0.35
     - - 0
       - 17
-      - {}
+      - speed_limit: 0.35
     - - 18
       - 1
-      - {}
+      - speed_limit: 0.35
     - - 1
       - 18
-      - {}
+      - speed_limit: 0.35
     - - 19
       - 2
-      - {}
+      - speed_limit: 0.35
     - - 2
       - 19
-      - {}
+      - speed_limit: 0.35
     - - 38
       - 3
-      - {}
+      - speed_limit: 0.35
     - - 3
       - 38
-      - {}
+      - speed_limit: 0.35
     - - 39
       - 4
-      - {}
+      - speed_limit: 0.35
     - - 4
       - 39
-      - {}
+      - speed_limit: 0.35
     - - 41
       - 5
-      - {}
+      - speed_limit: 0.35
     - - 5
       - 41
-      - {}
+      - speed_limit: 0.35
     - - 42
       - 6
-      - {}
+      - speed_limit: 0.35
     - - 6
       - 42
-      - {}
+      - speed_limit: 0.35
     - - 31
       - 7
-      - {}
+      - speed_limit: 0.35
     - - 7
       - 31
-      - {}
+      - speed_limit: 0.35
     - - 32
       - 8
-      - {}
+      - speed_limit: 0.35
     - - 8
       - 32
-      - {}
+      - speed_limit: 0.35
     - - 34
       - 9
-      - {}
+      - speed_limit: 0.35
     - - 9
       - 34
-      - {}
+      - speed_limit: 0.35
     - - 36
       - 10
-      - {}
+      - speed_limit: 0.35
     - - 10
       - 36
-      - {}
+      - speed_limit: 0.35
     - - 21
       - 11
       - {}
