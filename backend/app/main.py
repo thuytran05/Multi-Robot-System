@@ -209,6 +209,8 @@ def get_charging() -> dict[str, Any]:
     snap = bridge.get_snapshot()
     return {
         "chargers": snap.get("chargers", {}),
+        "waiting_bays": snap.get("waiting_bays", {}),
+        "charging_queue": snap.get("charging_queue", []),
         "robots": [
             {
                 "robot_id": r["robot_id"],
@@ -216,6 +218,8 @@ def get_charging() -> dict[str, Any]:
                 "battery_voltage": r["battery_voltage"],
                 "is_charging": r["is_charging"],
                 "state": r["state"],
+                "idle_reason": r.get("idle_reason", ""),
+                "idle_reason_detail": r.get("idle_reason_detail", ""),
             }
             for r in sorted(snap.get("robots", {}).values(), key=lambda x: x["robot_id"])
         ],

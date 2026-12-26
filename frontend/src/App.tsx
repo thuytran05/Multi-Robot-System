@@ -642,25 +642,65 @@ export default function App() {
           {page === 'charging' && (
             <div className="space-y-6">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                {Object.entries(snapshot?.chargers || {}).map(([cid, ch]) => (
-                  <div key={cid} className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono font-bold text-white">{cid}</span>
-                      <span className={`text-xs px-2 py-0.5 rounded font-semibold ${ch.status === 'OCCUPIED' ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300'}`}>
-                        {ch.status}
-                      </span>
+                {Object.entries(snapshot?.chargers || {}).map(([cid, ch]) => {
+                  const badgeCls =
+                    ch.status === 'AVAILABLE'
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                      : ch.status === 'RESERVED'
+                        ? 'bg-sky-500/20 text-sky-300 border-sky-500/40'
+                        : ch.status === 'CHARGING'
+                          ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                          : ch.status === 'OCCUPIED'
+                            ? 'bg-orange-500/20 text-orange-300 border-orange-500/40'
+                            : ch.status === 'VACATING'
+                              ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
+                              : 'bg-red-500/20 text-red-300 border-red-500/40';
+                  return (
+                    <div key={cid} className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-mono font-bold text-white">{cid}</span>
+                        <span className={`text-[11px] px-2 py-0.5 rounded border font-semibold ${badgeCls}`}>
+                          {ch.status}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-400 font-mono">Coord: ({ch.x.toFixed(1)}, {ch.y.toFixed(1)})</p>
+                      <p className="text-xs text-slate-200">
+                        Reserved: <span className="font-mono text-sky-300">{ch.reserved_by || 'None'}</span>
+                      </p>
+                      <p className="text-xs text-slate-200">
+                        Physical Occupant: <span className="font-mono text-amber-300">{ch.occupied_by || 'Empty'}</span>
+                      </p>
+                      {ch.mission_id && (
+                        <p className="text-[11px] text-slate-400 font-mono">Mission: {ch.mission_id}</p>
+                      )}
+                      {ch.blocked_reason && (
+                        <p className="text-[11px] text-red-300">{ch.blocked_reason}</p>
+                      )}
                     </div>
-                    <p className="text-xs text-slate-400">Coord: ({ch.x.toFixed(1)}, {ch.y.toFixed(1)})</p>
-                    <p className="text-xs text-slate-200">Occupant: <span className="font-mono">{ch.occupied_by || 'Free'}</span></p>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
+              {(snapshot?.charging_queue || []).length > 0 && (
+                <div className="bg-slate-900 border border-amber-500/30 rounded-xl p-4">
+                  <h3 className="font-semibold text-sm text-amber-300 mb-2">
+                    Charging Queue ({snapshot?.charging_queue?.length} waiting)
+                  </h3>
+                  <div className="flex flex-wrap gap-2 text-xs font-mono">
+                    {snapshot?.charging_queue?.map((q) => (
+                      <span key={q.robot_id} className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-200">
+                        #{q.position} {q.robot_id} · {q.battery_pct.toFixed(1)}% · {q.is_manual ? 'manual' : 'auto'} · {q.waited_s.toFixed(0)}s
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-                <h3 className="font-semibold text-sm text-white mb-3">Fleet Battery Health</h3>
+                <h3 className="font-semibold text-sm text-white mb-3">Fleet Battery Health &amp; Charging Controls</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                   {robots.map((r) => (
-                    <div key={r.robot_id} className="p-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between">
+                    <div key={r.robot_id} className="p-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
                       <div>
                         <div className="font-mono font-bold text-sm flex items-center gap-2">
                           <span
@@ -672,10 +712,13 @@ export default function App() {
                         <div className="text-xs text-slate-400">
                           {r.battery_pct.toFixed(1)}% · {r.battery_voltage}V · {r.is_charging ? 'CHARGING' : r.state}
                         </div>
+                        {r.idle_reason && (
+                          <div className="text-[10px] font-mono text-amber-300 mt-0.5">{r.idle_reason}</div>
+                        )}
                       </div>
                       <button
                         onClick={async () => notify(await api.sendToCharger(r.robot_id))}
-                        disabled={!live || r.is_charging}
+                        disabled={!live}
                         className="px-3 py-1.5 rounded-lg bg-amber-600/80 hover:bg-amber-600 text-xs font-semibold text-white disabled:opacity-40"
                       >
                         Charge
@@ -684,6 +727,35 @@ export default function App() {
                   ))}
                 </div>
               </div>
+
+              {snapshot?.waiting_bays && Object.keys(snapshot.waiting_bays).length > 0 && (
+                <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+                  <h3 className="font-semibold text-sm text-white mb-3">Waiting Bays Resource Status</h3>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+                    {Object.entries(snapshot.waiting_bays).map(([wid, wb]) => (
+                      <div key={wid} className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="font-mono font-bold text-slate-100">{wid}</span>
+                          <span
+                            className={`text-[10px] font-semibold ${
+                              wb.status === 'AVAILABLE'
+                                ? 'text-emerald-400'
+                                : wb.status === 'BLOCKED'
+                                  ? 'text-red-400'
+                                  : 'text-amber-300'
+                            }`}
+                          >
+                            {wb.status}
+                          </span>
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-400 truncate">
+                          {wb.occupied_by ? `Occ: ${wb.occupied_by}` : wb.reserved_by ? `Res: ${wb.reserved_by}` : 'Free'}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

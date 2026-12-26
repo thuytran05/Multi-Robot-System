@@ -9,7 +9,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { LiveTelemetryStore } from '../hooks/useFleetStream';
-import type { RobotTelemetry, WarehouseLayout } from '../types';
+import type { ChargerInfo, RobotTelemetry, WarehouseLayout } from '../types';
 import { RouteProgressTracker, type Point2D } from '../utils/pathProjection';
 import { getRobotColor, getStateVisual } from '../utils/robotPalette';
 
@@ -33,6 +33,22 @@ interface HoverInfo {
   screenX: number;
   screenY: number;
 }
+
+interface ChargerHoverInfo {
+  chargerId: string;
+  info: ChargerInfo;
+  screenX: number;
+  screenY: number;
+}
+
+const CHARGER_STATUS_COLORS: Record<string, string> = {
+  AVAILABLE: '#10b981',
+  RESERVED: '#38bdf8',
+  CHARGING: '#eab308',
+  OCCUPIED: '#f97316',
+  VACATING: '#22d3ee',
+  BLOCKED: '#ef4444',
+};
 
 const STATION_COLORS: Record<string, string> = {
   inbound: '#0ea5e9',
@@ -92,6 +108,7 @@ export const LiveMapCanvas: React.FC<Props> = ({
   const [selectedOnly, setSelectedOnly] = useState(false);
   const [view, setView] = useState<ViewTransform>({ zoom: 1, panX: 0, panY: 0 });
   const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
+  const [chargerHover, setChargerHover] = useState<ChargerHoverInfo | null>(null);
   const [hudFps, setHudFps] = useState<number>(0);
   const [hudHz, setHudHz] = useState<number>(0);
 
@@ -128,6 +145,9 @@ export const LiveMapCanvas: React.FC<Props> = ({
 
   const renderedPosesRef = useRef<
     Record<string, { sx: number; sy: number; wx: number; wy: number; yaw: number; radiusPx: number }>
+  >({});
+  const renderedChargersRef = useRef<
+    Record<string, { sx: number; sy: number; halfSz: number }>
   >({});
 
   const widthPx = compact ? 680 : 1040;
@@ -303,7 +323,25 @@ export const LiveMapCanvas: React.FC<Props> = ({
         ctx.fillRect(0, 0, widthPx, heightPx);
       }
 
-      // 2. Safety-blocked zones (only shown if a robot is actually faulted/stopped)
+      // 2. Live Charger Status Overlay (keeps clean operational map — colors bay pads by physical/logical status)
+      const nextChargers: typeof renderedChargersRef.current = {};
+      if (snap && snap.chargers) {
+        const sz = clamp(0.85 * scale, 11, 28);
+        for (const [cid, ch] of Object.entries(snap.chargers)) {
+          const sx = toX(ch.x);
+          const sy = toY(ch.y);
+          nextChargers[cid] = { sx, sy, halfSz: sz / 2 };
+          const col = CHARGER_STATUS_COLORS[ch.status] || '#eab308';
+          ctx.fillStyle = hexToRgba(col, ch.status === 'AVAILABLE' ? 0.18 : 0.34);
+          ctx.strokeStyle = col;
+          ctx.lineWidth = ch.status === 'AVAILABLE' ? 1.5 : 2.2;
+          ctx.fillRect(sx - sz / 2, sy - sz / 2, sz, sz);
+          ctx.strokeRect(sx - sz / 2, sy - sz / 2, sz, sz);
+        }
+      }
+      renderedChargersRef.current = nextChargers;
+
+      // 2b. Safety-blocked zones (only shown if a robot is actually faulted/stopped)
       if (snap) {
         for (const wpId of Object.keys(snap.traffic.blocked_zones || {})) {
           const v = verts[wpId];
@@ -612,6 +650,16 @@ export const LiveMapCanvas: React.FC<Props> = ({
     return bestId;
   };
 
+  const hitTestCharger = (cx: number, cy: number): string | null => {
+    for (const [cid, p] of Object.entries(renderedChargersRef.current)) {
+      const padHit = Math.max(12, p.halfSz + 4);
+      if (Math.abs(cx - p.sx) <= padHit && Math.abs(cy - p.sy) <= padHit) {
+        return cid;
+      }
+    }
+    return null;
+  };
+
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return;
     dragRef.current = {
@@ -641,11 +689,21 @@ export const LiveMapCanvas: React.FC<Props> = ({
     if (hitId) {
       const tr = telemetryRef.current.tracks[hitId];
       if (tr) {
+        setChargerHover(null);
         setHoverInfo({ robot: tr.telemetry, screenX: pt.relX, screenY: pt.relY });
         return;
       }
     }
     setHoverInfo(null);
+    const hitCharger = hitTestCharger(pt.cx, pt.cy);
+    if (hitCharger) {
+      const info = telemetryRef.current.snapshot?.chargers?.[hitCharger];
+      if (info) {
+        setChargerHover({ chargerId: hitCharger, info, screenX: pt.relX, screenY: pt.relY });
+        return;
+      }
+    }
+    setChargerHover(null);
   };
 
   const handleMouseUp = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -756,6 +814,7 @@ export const LiveMapCanvas: React.FC<Props> = ({
             dragRef.current.active = false;
             optionsRef.current.hoveredRobotId = null;
             setHoverInfo(null);
+            setChargerHover(null);
           }}
           onWheel={handleWheel}
           className="w-full h-auto block rounded-lg border border-slate-800 bg-slate-950 cursor-grab active:cursor-grabbing"
@@ -805,6 +864,39 @@ export const LiveMapCanvas: React.FC<Props> = ({
                   Status: {hoverInfo.robot.idle_reason}
                   {hoverInfo.robot.idle_reason_detail ? ` (${hoverInfo.robot.idle_reason_detail})` : ''}
                 </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Charger Hover Tooltip */}
+        {!hoverInfo && chargerHover && (
+          <div
+            className="pointer-events-none absolute z-20 w-60 rounded-lg bg-slate-950/95 border border-slate-700 p-2.5 text-[11px] shadow-xl backdrop-blur-sm"
+            style={{
+              left: Math.min(chargerHover.screenX + 14, (containerRef.current?.clientWidth ?? 600) - 252),
+              top: Math.max(8, chargerHover.screenY - 12),
+            }}
+          >
+            <div className="flex items-center justify-between mb-1">
+              <span className="font-mono font-bold text-white">{chargerHover.chargerId}</span>
+              <span
+                className="px-1.5 py-0.5 rounded text-[9px] font-semibold border"
+                style={{
+                  color: CHARGER_STATUS_COLORS[chargerHover.info.status] || '#eab308',
+                  borderColor: CHARGER_STATUS_COLORS[chargerHover.info.status] || '#eab308',
+                  backgroundColor: hexToRgba(CHARGER_STATUS_COLORS[chargerHover.info.status] || '#eab308', 0.16),
+                }}
+              >
+                {chargerHover.info.status}
+              </span>
+            </div>
+            <div className="space-y-0.5 text-slate-300 font-mono text-[10px]">
+              <div>Reserved by: {chargerHover.info.reserved_by || 'None'}</div>
+              <div>Occupied by: {chargerHover.info.occupied_by || 'Empty'}</div>
+              {chargerHover.info.mission_id && <div>Mission: {chargerHover.info.mission_id}</div>}
+              {chargerHover.info.blocked_reason && (
+                <div className="text-red-300 pt-0.5">{chargerHover.info.blocked_reason}</div>
               )}
             </div>
           </div>

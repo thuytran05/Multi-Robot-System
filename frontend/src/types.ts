@@ -88,10 +88,37 @@ export interface RmfMetrics {
 }
 
 export interface ChargerInfo {
+  charger_id?: string;
   x: number;
   y: number;
+  reserved_by?: string;
   occupied_by: string;
-  status: string;
+  status: 'AVAILABLE' | 'RESERVED' | 'OCCUPIED' | 'CHARGING' | 'VACATING' | 'BLOCKED' | string;
+  mission_id?: string;
+  reservation_time?: number;
+  last_update?: number;
+  blocked_reason?: string;
+}
+
+export interface WaitBayInfo {
+  station_id: string;
+  x: number;
+  y: number;
+  reserved_by: string;
+  occupied_by: string;
+  status: 'AVAILABLE' | 'RESERVED' | 'OCCUPIED' | 'VACATING' | 'BLOCKED' | string;
+  mission_id: string;
+  reservation_time: number;
+  last_update: number;
+  blocked_reason: string;
+}
+
+export interface ChargingQueueItem {
+  position: number;
+  robot_id: string;
+  battery_pct: number;
+  is_manual: boolean;
+  waited_s: number;
 }
 
 export interface EventLog {
@@ -137,6 +164,8 @@ export interface FleetSnapshot {
   };
   traffic: TrafficSnapshot;
   chargers: Record<string, ChargerInfo>;
+  waiting_bays?: Record<string, WaitBayInfo>;
+  charging_queue?: ChargingQueueItem[];
   events: EventLog[];
   system_metrics: {
     cpu_pct: number;

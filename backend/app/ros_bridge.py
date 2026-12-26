@@ -94,6 +94,8 @@ class FleetRosBridge:
                 "active_conflict_count": 0,
             },
             "chargers": {},
+            "waiting_bays": {},
+            "charging_queue": [],
             "events": [],
         }
         self._throughput_history: list[dict[str, Any]] = []
