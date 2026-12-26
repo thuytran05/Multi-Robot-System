@@ -1,0 +1,59 @@
+{
+  "wall_duration_s": 627.1,
+  "target_tasks": 20,
+  "completed_tasks": 15,
+  "failed_tasks": 0,
+  "pending_tasks": 2,
+  "per_robot_completed": {
+    "robot_01": 3,
+    "robot_02": 4,
+    "robot_03": 3,
+    "robot_04": 4,
+    "robot_05": 1
+  },
+  "avg_completion_time_s": 121.72,
+  "abnormal_idle_events": [],
+  "charge_triggered": true,
+  "charge_observed_charging": true,
+  "charge_observed_completed": false,
+  "vacate_observed": false,
+  "vacate_robots": [
+    "robot_03",
+    "robot_04"
+  ],
+  "final_robot_waypoints": {
+    "robot_01": "I_N_C1",
+    "robot_02": "I_S_W4",
+    "robot_03": "WAIT_4",
+    "robot_04": "I_SE",
+    "robot_05": "CHARGER_4"
+  },
+  "robots_still_in_sorting_bay": [],
+  "traffic": {
+    "collision_count": 0,
+    "obb_collision_count": 0,
+    "near_miss_count": 1,
+    "deadlock_count": 0,
+    "no_progress_count": 0,
+    "livelock_count": 0,
+    "min_inter_robot_dist_m": 0.562,
+    "min_obb_clearance_m": 0.047
+  },
+  "rmf_metrics": {
+    "easy_full_control_active": true,
+    "participants_count": 5,
+    "participants": [
+      "robot_01",
+      "robot_02",
+      "robot_03",
+      "robot_04",
+      "robot_05"
+    ],
+    "itinerary_updates": 239,
+    "negotiations_triggered": 14,
+    "negotiations_concluded": 14,
+    "bids_received": 23,
+    "tasks_dispatched": 23
+  },
+  "verdict": "FAIL"
+}

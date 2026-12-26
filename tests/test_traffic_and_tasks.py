@@ -1,4 +1,14 @@
-"""Unit & integration tests for TrafficCoordinator and TaskEngine (including Phase 7.1 hardening)."""
+"""
+Legacy standalone unit tests for TrafficCoordinator graph/mutex utilities and TaskEngine WMS logic.
+
+NOTE (Phase 7.2 Section 9 separation):
+  - In production runtime, Open-RMF (`rmf_traffic_schedule`, `rmf_traffic_blockade`, `EasyFullControl`,
+    `rmf_task_dispatcher`) is the single authority for multi-robot routing, bidding, and traffic negotiation.
+  - These unit tests validate standalone `TrafficCoordinator` safety auditing (OBB/proximity collision,
+    no-progress, livelock, blocked-zone routing) and `TaskEngine` deterministic WMS state machine logic.
+  - Live native Open-RMF integration & continuous multi-task execution are validated separately by
+    `tests/test_rmf_hardening.py` and `scripts/run_p0_continuous_uat.py`.
+"""
 
 from pathlib import Path
 import sys

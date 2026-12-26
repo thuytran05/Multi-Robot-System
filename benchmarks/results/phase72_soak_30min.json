@@ -1,0 +1,430 @@
+{
+  "duration_wall_s": 1800.9,
+  "duration_sim_s": 1800.8,
+  "rtf_avg": 1.0,
+  "burst_20_completed_at_s": 1020.1,
+  "task_metrics": {
+    "total_tasks": 49,
+    "completed_tasks": 36,
+    "active_tasks": 3,
+    "paused_tasks": 0,
+    "pending_tasks": 10,
+    "failed_tasks": 0,
+    "cancelled_tasks": 0,
+    "starvation_count": 35,
+    "avg_completion_time_s": 127.33,
+    "per_robot_completed": {
+      "robot_01": 13,
+      "robot_02": 6,
+      "robot_03": 12,
+      "robot_04": 5
+    },
+    "success_rate_pct": 100.0
+  },
+  "throughput_tasks_per_min": 1.2,
+  "queue_depth_max": 17,
+  "queue_depth_end": 10,
+  "abnormal_idle_events": [
+    {
+      "wall_s": 47.0,
+      "sim_s": 56.5,
+      "robot_id": "robot_04",
+      "waypoint": "WAIT_4",
+      "idle_streak_s": 30.2,
+      "feasible_pending": 1
+    },
+    {
+      "wall_s": 47.0,
+      "sim_s": 56.5,
+      "robot_id": "robot_05",
+      "waypoint": "WAIT_5",
+      "idle_streak_s": 30.2,
+      "feasible_pending": 1
+    },
+    {
+      "wall_s": 1730.3,
+      "sim_s": 1739.8,
+      "robot_id": "robot_02",
+      "waypoint": "WAIT_5",
+      "idle_streak_s": 30.2,
+      "feasible_pending": 1
+    }
+  ],
+  "charge_triggered": true,
+  "charge_started": true,
+  "charge_completed": false,
+  "vacate_observed_robots": [
+    "robot_02",
+    "robot_03",
+    "robot_04",
+    "robot_05"
+  ],
+  "final_robot_states": {
+    "robot_01": "NAVIGATING@I_E_MID",
+    "robot_02": "IDLE@WAIT_5",
+    "robot_03": "NAVIGATING@I_S_W3",
+    "robot_04": "IDLE@SORTING_A",
+    "robot_05": "CHARGING@CHARGER_4"
+  },
+  "robot_availability_pct": 100.0,
+  "resources": {
+    "cpu_avg_pct": 43.2,
+    "cpu_peak_pct": 65.0,
+    "gpu_avg_pct": 3.6,
+    "gpu_peak_pct": 5.0,
+    "ram_start_gb": 6.39,
+    "ram_end_gb": 6.88,
+    "ram_growth_gb": 0.49,
+    "ram_peak_gb": 6.99,
+    "vram_avg_mib": 104.0,
+    "vram_peak_mib": 104.0
+  },
+  "traffic": {
+    "collision_count": 0,
+    "obb_collision_count": 0,
+    "near_miss_count": 7,
+    "deadlock_count": 0,
+    "no_progress_count": 0,
+    "livelock_count": 0,
+    "min_inter_robot_dist_m": 0.53,
+    "min_obb_clearance_m": 0.065
+  },
+  "rmf_metrics": {
+    "easy_full_control_active": true,
+    "participants_count": 5,
+    "participants": [
+      "robot_01",
+      "robot_02",
+      "robot_03",
+      "robot_04",
+      "robot_05"
+    ],
+    "itinerary_updates": 413,
+    "negotiations_triggered": 8,
+    "negotiations_concluded": 8,
+    "bids_received": 39,
+    "tasks_dispatched": 39
+  },
+  "timeline": [
+    {
+      "wall_s": 63.3,
+      "completed": 0,
+      "active": 4,
+      "pending": 16,
+      "cpu_pct": 42.6,
+      "ram_gb": 6.54,
+      "gpu_pct": 5.0,
+      "vram_mib": 104.0,
+      "rtf": 0.999
+    },
+    {
+      "wall_s": 123.7,
+      "completed": 2,
+      "active": 3,
+      "pending": 15,
+      "cpu_pct": 42.4,
+      "ram_gb": 6.67,
+      "gpu_pct": 4.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 184.1,
+      "completed": 3,
+      "active": 4,
+      "pending": 13,
+      "cpu_pct": 43.1,
+      "ram_gb": 6.66,
+      "gpu_pct": 4.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 244.6,
+      "completed": 4,
+      "active": 4,
+      "pending": 12,
+      "cpu_pct": 43.9,
+      "ram_gb": 6.71,
+      "gpu_pct": 0.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 360.4,
+      "completed": 7,
+      "active": 4,
+      "pending": 9,
+      "cpu_pct": 42.3,
+      "ram_gb": 6.72,
+      "gpu_pct": 4.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 420.8,
+      "completed": 8,
+      "active": 4,
+      "pending": 8,
+      "cpu_pct": 42.7,
+      "ram_gb": 6.78,
+      "gpu_pct": 4.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 481.3,
+      "completed": 10,
+      "active": 3,
+      "pending": 7,
+      "cpu_pct": 42.4,
+      "ram_gb": 6.73,
+      "gpu_pct": 0.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 541.7,
+      "completed": 11,
+      "active": 2,
+      "pending": 7,
+      "cpu_pct": 42.1,
+      "ram_gb": 6.75,
+      "gpu_pct": 4.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 602.1,
+      "completed": 11,
+      "active": 4,
+      "pending": 5,
+      "cpu_pct": 42.1,
+      "ram_gb": 6.75,
+      "gpu_pct": 5.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 662.5,
+      "completed": 13,
+      "active": 4,
+      "pending": 3,
+      "cpu_pct": 42.6,
+      "ram_gb": 6.76,
+      "gpu_pct": 4.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 723.0,
+      "completed": 14,
+      "active": 3,
+      "pending": 3,
+      "cpu_pct": 43.1,
+      "ram_gb": 6.79,
+      "gpu_pct": 0.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 783.4,
+      "completed": 16,
+      "active": 2,
+      "pending": 2,
+      "cpu_pct": 42.7,
+      "ram_gb": 6.78,
+      "gpu_pct": 5.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 843.9,
+      "completed": 16,
+      "active": 3,
+      "pending": 3,
+      "cpu_pct": 42.0,
+      "ram_gb": 6.78,
+      "gpu_pct": 4.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 904.3,
+      "completed": 18,
+      "active": 2,
+      "pending": 4,
+      "cpu_pct": 42.7,
+      "ram_gb": 6.77,
+      "gpu_pct": 4.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 964.7,
+      "completed": 19,
+      "active": 2,
+      "pending": 5,
+      "cpu_pct": 42.3,
+      "ram_gb": 6.78,
+      "gpu_pct": 0.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 1020.1,
+      "completed": 20,
+      "active": 2,
+      "pending": 5,
+      "cpu_pct": 42.2,
+      "ram_gb": 6.81,
+      "gpu_pct": 4.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 1080.6,
+      "completed": 20,
+      "active": 2,
+      "pending": 7,
+      "cpu_pct": 42.6,
+      "ram_gb": 6.76,
+      "gpu_pct": 5.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 1141.0,
+      "completed": 21,
+      "active": 4,
+      "pending": 6,
+      "cpu_pct": 43.1,
+      "ram_gb": 6.83,
+      "gpu_pct": 5.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 1201.4,
+      "completed": 23,
+      "active": 3,
+      "pending": 7,
+      "cpu_pct": 42.7,
+      "ram_gb": 6.82,
+      "gpu_pct": 4.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 1261.9,
+      "completed": 24,
+      "active": 3,
+      "pending": 8,
+      "cpu_pct": 43.2,
+      "ram_gb": 6.82,
+      "gpu_pct": 4.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 1322.3,
+      "completed": 26,
+      "active": 3,
+      "pending": 8,
+      "cpu_pct": 42.8,
+      "ram_gb": 6.89,
+      "gpu_pct": 5.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 1382.7,
+      "completed": 27,
+      "active": 3,
+      "pending": 9,
+      "cpu_pct": 43.2,
+      "ram_gb": 6.85,
+      "gpu_pct": 5.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 1443.2,
+      "completed": 29,
+      "active": 3,
+      "pending": 9,
+      "cpu_pct": 43.5,
+      "ram_gb": 6.87,
+      "gpu_pct": 4.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 1503.6,
+      "completed": 29,
+      "active": 3,
+      "pending": 12,
+      "cpu_pct": 43.4,
+      "ram_gb": 6.87,
+      "gpu_pct": 2.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 1564.1,
+      "completed": 31,
+      "active": 3,
+      "pending": 12,
+      "cpu_pct": 43.4,
+      "ram_gb": 6.87,
+      "gpu_pct": 4.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 1624.5,
+      "completed": 32,
+      "active": 4,
+      "pending": 12,
+      "cpu_pct": 43.1,
+      "ram_gb": 6.9,
+      "gpu_pct": 4.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 1685.0,
+      "completed": 33,
+      "active": 3,
+      "pending": 13,
+      "cpu_pct": 44.2,
+      "ram_gb": 6.94,
+      "gpu_pct": 4.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 1740.4,
+      "completed": 34,
+      "active": 4,
+      "pending": 11,
+      "cpu_pct": 44.8,
+      "ram_gb": 6.95,
+      "gpu_pct": 0.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    },
+    {
+      "wall_s": 1800.8,
+      "completed": 36,
+      "active": 3,
+      "pending": 10,
+      "cpu_pct": 44.1,
+      "ram_gb": 6.88,
+      "gpu_pct": 5.0,
+      "vram_mib": 104.0,
+      "rtf": 1.0
+    }
+  ],
+  "verdict": "PARTIAL"
+}
