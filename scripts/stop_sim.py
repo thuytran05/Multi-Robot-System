@@ -31,6 +31,7 @@ TARGET_PATTERNS = (
     "robot_agent_node",
     "wms_task_node",
     "lightweight_fleet_sim",
+    "pedestrian_controller_node",
 )
 
 

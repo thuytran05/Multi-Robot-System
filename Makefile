@@ -15,9 +15,11 @@ WAREHOUSE_LAYOUT ?= warehouse_large
 SIM_ENGINE ?= gazebo
 SIM_HEADLESS ?= true
 TASK_SEED ?= 42
+ENABLE_PEDESTRIAN ?= true
+GUI_QUALITY ?= balanced
 
 .PHONY: help check-env check-gpu init build build-ros build-frontend up up-gpu up-gui down restart logs \
-        demo-1 demo-5 demo-1-gpu demo-5-gpu demo-1-gui demo-5-gui \
+        demo-1 demo-5 demo-1-gpu demo-5-gpu demo-1-gui demo-5-gui gazebo-gui gazebo-gui-stop \
         start-sim stop-sim validate-tf test benchmark clean-project
 
 help:
@@ -37,8 +39,10 @@ help:
 	@echo "  make demo-1-gpu      - Run 1-robot debug Gazebo + RMF (NVIDIA GPU headless, 36x24m)"
 	@echo "  make demo-1-gui      - Run 1-robot debug Gazebo 3D GUI + RMF (NVIDIA GPU, 36x24m)"
 	@echo "  make demo-5          - Run 5-robot Gazebo + RMF (CPU headless fallback, 36x24m)"
-	@echo "  make demo-5-gpu      - Run 5-robot Gazebo + RMF (NVIDIA GPU headless, 36x24m)"
-	@echo "  make demo-5-gui      - Run 5-robot Gazebo 3D GUI + RMF (NVIDIA GPU, 36x24m)"
+	@echo "  make demo-5-gpu      - Run 5-robot Gazebo Server + RMF (NVIDIA GPU headless, GUI attachable)"
+	@echo "  make demo-5-gui      - Run 5-robot Gazebo Server + Familiar GUI (NVIDIA GPU, 36x24m)"
+	@echo "  make gazebo-gui      - Attach familiar Gazebo GUI to running simulation (GUI_QUALITY=balanced|high)"
+	@echo "  make gazebo-gui-stop - Close ONLY Gazebo GUI without stopping physics or active tasks"
 	@echo "  make validate-tf     - Run TF consistency validator inside container"
 	@echo "  make test            - Run automated ROS 2, backend, and frontend test suites"
 	@echo "  make benchmark       - Run reproducible multi-robot benchmark suite"
@@ -72,8 +76,10 @@ up: init
 up-gpu: init
 	-$(MAKE) stop-sim
 	@if command -v nvidia-smi >/dev/null 2>&1 && docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -qi nvidia; then \
-		$(COMPOSE_GPU) up -d; \
-		echo "Stack started (NVIDIA GPU headless EGL). Backend: http://127.0.0.1:$${BACKEND_PORT:-18080}/api/health | Dashboard: http://127.0.0.1:$${FRONTEND_PORT:-15173}"; \
+		XAUTH_PATH="$${XAUTHORITY:-/run/user/$$(id -u)/gdm/Xauthority}"; \
+		if [ ! -r "$$XAUTH_PATH" ]; then XAUTH_PATH="$$(ls /run/user/$$(id -u)/.mutter-Xwaylandauth.* 2>/dev/null | head -n1 || echo /tmp/.X11-unix)"; fi; \
+		XAUTHORITY="$$XAUTH_PATH" DISPLAY="$${DISPLAY:-:1}" $(COMPOSE_GPU) up -d; \
+		echo "Stack started (NVIDIA GPU headless server + runtime GUI attachable). Backend: http://127.0.0.1:$${BACKEND_PORT:-18080}/api/health | Dashboard: http://127.0.0.1:$${FRONTEND_PORT:-15173}"; \
 	else \
 		echo "[WARN] NVIDIA GPU / Docker runtime unavailable -> falling back cleanly to CPU headless ('make up')."; \
 		$(COMPOSE) up -d; \
@@ -101,8 +107,9 @@ restart:
 	$(COMPOSE) up -d
 
 start-sim:
-	$(COMPOSE) exec -d amr_ros bash -c "mkdir -p /workspace/benchmarks/logs && source /opt/ros/jazzy/setup.bash && source /workspace/ros2_ws/install/setup.bash && ros2 launch amr_bringup warehouse_system.launch.py fleet_profile:=$(FLEET_PROFILE) warehouse_layout:=$(WAREHOUSE_LAYOUT) sim_engine:=$(SIM_ENGINE) headless:=$(SIM_HEADLESS) task_seed:=$(TASK_SEED) > /workspace/benchmarks/logs/sim_launch.log 2>&1"
-	@echo "Launched warehouse_system (profile=$(FLEET_PROFILE), layout=$(WAREHOUSE_LAYOUT), engine=$(SIM_ENGINE), headless=$(SIM_HEADLESS))."
+	@GUI_CFG="/workspace/config/gazebo/gui_$(GUI_QUALITY).config"; \
+	$(COMPOSE) exec -d amr_ros bash -c "mkdir -p /workspace/benchmarks/logs && source /opt/ros/jazzy/setup.bash && source /workspace/ros2_ws/install/setup.bash && ros2 launch amr_bringup warehouse_system.launch.py fleet_profile:=$(FLEET_PROFILE) warehouse_layout:=$(WAREHOUSE_LAYOUT) sim_engine:=$(SIM_ENGINE) headless:=$(SIM_HEADLESS) task_seed:=$(TASK_SEED) enable_dynamic_pedestrian:=$(ENABLE_PEDESTRIAN) gui_config:=$$GUI_CFG > /workspace/benchmarks/logs/sim_launch.log 2>&1"
+	@echo "Launched warehouse_system (profile=$(FLEET_PROFILE), layout=$(WAREHOUSE_LAYOUT), engine=$(SIM_ENGINE), headless=$(SIM_HEADLESS), pedestrian=$(ENABLE_PEDESTRIAN), gui=$(GUI_QUALITY))."
 
 stop-sim:
 	@if docker ps --format '{{.Names}}' | grep -qx "$${AMR_RESOURCE_PREFIX:-warehouse_amr}_ros"; then \
@@ -132,6 +139,12 @@ demo-1-gui: up-gui build-ros
 demo-5-gui: up-gui build-ros
 	$(MAKE) stop-sim
 	$(MAKE) start-sim FLEET_PROFILE=standard_5 WAREHOUSE_LAYOUT=warehouse_large SIM_ENGINE=gazebo SIM_HEADLESS=false
+
+gazebo-gui:
+	@bash scripts/gazebo_gui.sh start $(GUI_QUALITY)
+
+gazebo-gui-stop:
+	@bash scripts/gazebo_gui.sh stop
 
 validate-tf:
 	$(COMPOSE) exec -T amr_ros bash -c "source /opt/ros/jazzy/setup.bash && source /workspace/ros2_ws/install/setup.bash && python3 /workspace/scripts/validate_tf.py --profile $(FLEET_PROFILE)"

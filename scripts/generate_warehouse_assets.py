@@ -184,44 +184,9 @@ def generate_sdf_world(layout: dict[str, Any], out_path: Path) -> Path:
         rgba = station_colors.get(st["type"], "0.5 0.5 0.5 0.8")
         models.append(_floor_marker(st["id"], float(st["x"]), float(st["y"]), 0.75, 0.75, rgba))
 
-    # Dynamic obstacle models (controllable via pose/velocity or trajectory plugin)
-    for dyn in layout.get("dynamic_obstacles", []):
-        r = float(dyn["radius"])
-        dz = float(dyn["height"])
-        x0, y0 = float(dyn["start_x"]), float(dyn["start_y"])
-        x1, y1 = float(dyn["end_x"]), float(dyn["end_y"])
-        dist = math.hypot(x1 - x0, y1 - y0)
-        t_leg = max(2.0, dist / max(0.1, float(dyn["speed_mps"])))
-        models.append(f"""    <actor name="{dyn['id']}">
-      <pose>{x0:.3f} {y0:.3f} {dz/2.0:.3f} 0 0 0</pose>
-      <link name="link">
-        <visual name="visual">
-          <geometry><cylinder><radius>{r:.3f}</radius><length>{dz:.3f}</length></cylinder></geometry>
-          <material>
-            <ambient>0.90 0.30 0.25 1</ambient>
-            <diffuse>0.90 0.30 0.25 1</diffuse>
-          </material>
-        </visual>
-      </link>
-      <script>
-        <loop>true</loop>
-        <delay_start>2.0</delay_start>
-        <auto_start>true</auto_start>
-        <trajectory id="0" type="walking">
-          <waypoint><time>0.0</time><pose>{x0:.3f} {y0:.3f} {dz/2.0:.3f} 0 0 1.57</pose></waypoint>
-          <waypoint><time>{t_leg:.2f}</time><pose>{x1:.3f} {y1:.3f} {dz/2.0:.3f} 0 0 1.57</pose></waypoint>
-          <waypoint><time>{t_leg + 1.5:.2f}</time><pose>{x1:.3f} {y1:.3f} {dz/2.0:.3f} 0 0 -1.57</pose></waypoint>
-          <waypoint><time>{2*t_leg + 1.5:.2f}</time><pose>{x0:.3f} {y0:.3f} {dz/2.0:.3f} 0 0 -1.57</pose></waypoint>
-          <waypoint><time>{2*t_leg + 3.0:.2f}</time><pose>{x0:.3f} {y0:.3f} {dz/2.0:.3f} 0 0 1.57</pose></waypoint>
-        </trajectory>
-      </script>
-    </actor>""")
-
-    cam_x = w / 2.0
-    cam_y = -max(5.5, h * 0.42)
-    cam_z = max(13.5, max(w, h) * 0.72)
-    # Pitch down from (cam_x, cam_y, cam_z) toward warehouse center (w/2, h/2, 0.3), yaw = +pi/2 (+Y)
-    cam_pitch = math.atan2(cam_z - 0.3, (h / 2.0) - cam_y)
+    # Dynamic obstacles are generated as standalone physical SDF models in models/<id>.sdf
+    # and spawned conditionally via `enable_dynamic_pedestrian` launch arg (Phase 7.6 P1).
+    # This fixes the Gazebo Harmonic <actor> pose-doubling bug and provides real collision + LiDAR visibility.
 
     sdf = f"""<?xml version="1.0" ?>
 <!-- Auto-generated from config/warehouse/warehouse_layout.yaml. Do not hand-edit. -->
@@ -239,72 +204,15 @@ def generate_sdf_world(layout: dict[str, Any], out_path: Path) -> Path:
       <shadows>false</shadows>
     </scene>
 
-    <gui fullscreen="0">
-      <plugin filename="MinimalScene" name="3D View">
-        <gz-gui>
-          <title>3D View</title>
-          <property type="bool" key="showTitleBar">false</property>
-          <property type="string" key="state">docked</property>
-        </gz-gui>
-        <engine>ogre2</engine>
-        <scene>scene</scene>
-        <ambient_light>0.65 0.65 0.68</ambient_light>
-        <background_color>0.12 0.14 0.18</background_color>
-        <camera_pose>{cam_x:.2f} {cam_y:.2f} {cam_z:.2f} 0 {cam_pitch:.3f} 1.5708</camera_pose>
-      </plugin>
-      <plugin filename="EntityContextMenuPlugin" name="Entity context menu">
-        <gz-gui><property key="state" type="string">floating</property><property key="width" type="double">5</property><property key="height" type="double">5</property><property key="showTitleBar" type="bool">false</property></gz-gui>
-      </plugin>
-      <plugin filename="GzSceneManager" name="Scene Manager">
-        <gz-gui><property key="resizable" type="bool">false</property><property key="width" type="double">5</property><property key="height" type="double">5</property><property key="state" type="string">floating</property><property key="showTitleBar" type="bool">false</property></gz-gui>
-      </plugin>
-      <plugin filename="InteractiveViewControl" name="Interactive view control">
-        <gz-gui><property key="resizable" type="bool">false</property><property key="width" type="double">5</property><property key="height" type="double">5</property><property key="state" type="string">floating</property><property key="showTitleBar" type="bool">false</property></gz-gui>
-      </plugin>
-      <plugin filename="CameraTracking" name="Camera Tracking">
-        <gz-gui><property key="resizable" type="bool">false</property><property key="width" type="double">5</property><property key="height" type="double">5</property><property key="state" type="string">floating</property><property key="showTitleBar" type="bool">false</property></gz-gui>
-      </plugin>
-      <plugin filename="WorldControl" name="World control">
-        <gz-gui>
-          <title>World control</title>
-          <property type="bool" key="showTitleBar">false</property>
-          <property type="bool" key="resizable">false</property>
-          <property type="double" key="height">72</property>
-          <property type="double" key="z">1</property>
-          <property type="string" key="state">floating</property>
-          <anchors target="3D View">
-            <line own="left" target="left"/>
-            <line own="bottom" target="bottom"/>
-          </anchors>
-        </gz-gui>
-        <play_pause>true</play_pause>
-        <step>true</step>
-        <start_paused>false</start_paused>
-      </plugin>
-      <plugin filename="WorldStats" name="World stats">
-        <gz-gui>
-          <title>World stats</title>
-          <property type="bool" key="showTitleBar">false</property>
-          <property type="bool" key="resizable">false</property>
-          <property type="double" key="height">110</property>
-          <property type="double" key="width">290</property>
-          <property type="double" key="z">1</property>
-          <property type="string" key="state">floating</property>
-          <anchors target="3D View">
-            <line own="right" target="right"/>
-            <line own="bottom" target="bottom"/>
-          </anchors>
-        </gz-gui>
-        <sim_time>true</sim_time>
-        <real_time>true</real_time>
-        <real_time_factor>true</real_time_factor>
-        <iterations>true</iterations>
-      </plugin>
-    </gui>
+    <!-- Familiar Gazebo Harmonic GUI layout loaded via gz sim -g + config/gazebo/gui_*.config
+         (keeps EntityTree, ComponentInspector, TransformControl, WorldControl, WorldStats) -->
 
     <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
     <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
-    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster">
+      <state_hertz>30</state_hertz>
+      <dynamic_pose_hertz>30</dynamic_pose_hertz>
+    </plugin>
     <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
       <render_engine>ogre2</render_engine>
     </plugin>
@@ -349,6 +257,89 @@ def generate_sdf_world(layout: dict[str, Any], out_path: Path) -> Path:
     return out_path
 
 
+def generate_dynamic_obstacle_models(layout: dict[str, Any], models_dir: Path) -> list[Path]:
+    """
+    Generate standalone physical Gazebo Harmonic SDF models for dynamic obstacles (Phase 7.6 P1).
+    Each model has real <collision> and <visual> geometry (detected by 2D gpu_lidar & Nav2)
+    plus VelocityControl & OdometryPublisher so it patrols smoothly without wall/rack overlap.
+    """
+    models_dir.mkdir(parents=True, exist_ok=True)
+    generated: list[Path] = []
+    for dyn in layout.get("dynamic_obstacles", []):
+        oid = str(dyn["id"])
+        r = float(dyn["radius"])
+        dz = float(dyn["height"])
+        # High roll/pitch inertia + zero friction keeps the upright cylinder gliding smoothly on the floor
+        model_sdf = f"""<?xml version="1.0" ?>
+<!-- Auto-generated from warehouse layout YAML (Phase 7.6 P1 dynamic physical obstacle). -->
+<sdf version="1.9">
+  <model name="{oid}">
+    <static>false</static>
+    <link name="base_link">
+      <pose>0 0 {dz / 2.0:.3f} 0 0 0</pose>
+      <inertial>
+        <mass>65.0</mass>
+        <inertia>
+          <ixx>100.0</ixx><ixy>0</ixy><ixz>0</ixz>
+          <iyy>100.0</iyy><iyz>0</iyz>
+          <izz>2.5</izz>
+        </inertia>
+      </inertial>
+      <collision name="collision">
+        <geometry>
+          <cylinder>
+            <radius>{r:.3f}</radius>
+            <length>{dz:.3f}</length>
+          </cylinder>
+        </geometry>
+        <surface>
+          <friction>
+            <ode><mu>0.0</mu><mu2>0.0</mu2></ode>
+          </friction>
+        </surface>
+      </collision>
+      <visual name="body_visual">
+        <geometry>
+          <cylinder>
+            <radius>{r:.3f}</radius>
+            <length>{dz * 0.78:.3f}</length>
+          </cylinder>
+        </geometry>
+        <pose>0 0 {-dz * 0.11:.3f} 0 0 0</pose>
+        <material>
+          <ambient>0.88 0.34 0.18 1</ambient>
+          <diffuse>0.88 0.34 0.18 1</diffuse>
+        </material>
+      </visual>
+      <visual name="head_visual">
+        <geometry>
+          <sphere><radius>{min(0.16, r * 0.68):.3f}</radius></sphere>
+        </geometry>
+        <pose>0 0 {dz * 0.38:.3f} 0 0 0</pose>
+        <material>
+          <ambient>0.94 0.80 0.66 1</ambient>
+          <diffuse>0.94 0.80 0.66 1</diffuse>
+        </material>
+      </visual>
+    </link>
+    <plugin filename="gz-sim-velocity-control-system" name="gz::sim::systems::VelocityControl">
+      <topic>/model/{oid}/cmd_vel</topic>
+    </plugin>
+    <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
+      <odom_frame>world</odom_frame>
+      <robot_base_frame>{oid}</robot_base_frame>
+      <odom_topic>/model/{oid}/odometry</odom_topic>
+      <odom_publish_frequency>10</odom_publish_frequency>
+    </plugin>
+  </model>
+</sdf>
+"""
+        p = models_dir / f"{oid}.sdf"
+        p.write_text(model_sdf, encoding="utf-8")
+        generated.append(p)
+    return generated
+
+
 def generate_stations_and_rmf(
     layout: dict[str, Any],
     stations_out: Path,
@@ -381,6 +372,11 @@ def generate_stations_and_rmf(
     for wp in layout["waypoints"]:
         idx = len(vertices)
         name_to_idx[wp["id"]] = idx
+        is_narrow = bool(wp.get("is_narrow_aisle", False))
+        # Keep is_holding_point strictly on non-narrow intersections (+ WAIT_* bays);
+        # putting is_holding_point on straight spur junctions adjacent to WAIT_* triggers
+        # a ResponsiveWait stack overflow in rmf_fleet_adapter 2.7.3.
+        is_hold = bool(wp.get("is_intersection", False)) and not is_narrow
         vertices.append({
             "index": idx,
             "name": wp["id"],
@@ -389,9 +385,9 @@ def generate_stations_and_rmf(
             "yaw": 0.0,
             "is_charger": False,
             "is_parking_spot": False,
-            "is_holding_point": bool(wp.get("is_intersection", False)),
+            "is_holding_point": is_hold,
             "is_intersection": bool(wp.get("is_intersection", False)),
-            "is_narrow_aisle": bool(wp.get("is_narrow_aisle", False)),
+            "is_narrow_aisle": is_narrow,
             "station_type": "waypoint",
         })
 
@@ -429,6 +425,9 @@ def generate_stations_and_rmf(
             props["is_holding_point"] = True
         rmf_vertices.append([v["x"], v["y"], props])
 
+    terminal_station_ids = {
+        st["id"] for st in layout["stations"] if st["type"] in ("inbound", "sorting", "charger")
+    }
     rmf_lanes = []
     for lane in layout["lanes"]:
         u = name_to_idx[lane["from"]]
@@ -438,6 +437,11 @@ def generate_stations_and_rmf(
             lane_props["mutex"] = lane["mutex_group"]
         if lane.get("narrow_aisle"):
             lane_props["speed_limit"] = 0.40
+        elif lane["from"] in terminal_station_ids or lane["to"] in terminal_station_ids:
+            # Realistic industrial docking speed (0.35 m/s) on terminal station spurs:
+            # strongly discourages RMF negotiation from ducking into unrelated SORTING/INBOUND/CHARGER bays
+            # while keeping highway/WAIT holding preferred and avoiding rmf_traffic 2.7.3 close_lanes OOM.
+            lane_props["speed_limit"] = 0.35
         rmf_lanes.append([u, v, lane_props])
         if lane.get("bidirectional", True):
             rmf_lanes.append([v, u, dict(lane_props)])
@@ -483,6 +487,31 @@ def validate_layout(layout: dict[str, Any]) -> None:
             if hit:
                 raise ValueError(f"{item['id']} ({x},{y}) overlaps rack {hit} (margin {margin}m)")
 
+    # Validate entire swept volume of every dynamic obstacle against walls & racks (Phase 7.6 P1)
+    for dyn in layout.get("dynamic_obstacles", []):
+        oid = str(dyn["id"])
+        rad = float(dyn.get("radius", 0.25))
+        dyn_margin = rad + 0.30
+        x0, y0 = float(dyn["start_x"]), float(dyn["start_y"])
+        x1, y1 = float(dyn["end_x"]), float(dyn["end_y"])
+        steps = max(20, int(math.ceil(math.hypot(x1 - x0, y1 - y0) / 0.25)))
+        for s in range(steps + 1):
+            t = s / steps
+            px = x0 + (x1 - x0) * t
+            py = y0 + (y1 - y0) * t
+            if not (wt + dyn_margin <= px <= wh["width"] - wt - dyn_margin):
+                raise ValueError(f"Dynamic obstacle {oid} at ({px:.2f},{py:.2f}) violates outer wall clearance")
+            if not (wt + dyn_margin <= py <= wh["height"] - wt - dyn_margin):
+                raise ValueError(f"Dynamic obstacle {oid} at ({px:.2f},{py:.2f}) violates outer wall clearance")
+            for r in layout.get("racks", []):
+                if (r["x_min"] - dyn_margin <= px <= r["x_max"] + dyn_margin) and (
+                    r["y_min"] - dyn_margin <= py <= r["y_max"] + dyn_margin
+                ):
+                    raise ValueError(
+                        f"Dynamic obstacle {oid} swept path ({px:.2f},{py:.2f}) overlaps rack {r['id']} "
+                        f"(required clearance {dyn_margin:.2f}m)"
+                    )
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate consistent warehouse assets.")
@@ -515,6 +544,7 @@ def main() -> None:
 
     pgm_path, yaml_path = generate_occupancy_map(layout, ROOT / "ros2_ws/src/amr_simulation/maps", prefix=prefix)
     sdf_path = generate_sdf_world(layout, ROOT / f"ros2_ws/src/amr_simulation/worlds/{prefix}.sdf")
+    dyn_models = generate_dynamic_obstacle_models(layout, ROOT / "ros2_ws/src/amr_simulation/models")
     stations_path, nav_graph_path = generate_stations_and_rmf(
         layout,
         stations_out,
@@ -523,7 +553,7 @@ def main() -> None:
     )
 
     print("Generated & validated coordinate-consistent warehouse assets:")
-    for p in (pgm_path, yaml_path, sdf_path, stations_path, nav_graph_path):
+    for p in (pgm_path, yaml_path, sdf_path, *dyn_models, stations_path, nav_graph_path):
         print(f"  - {p.relative_to(ROOT)}")
 
 

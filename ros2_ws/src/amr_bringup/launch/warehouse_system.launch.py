@@ -34,6 +34,8 @@ def _launch_setup(context, *args, **kwargs):
     auto_interval_s = float(LaunchConfiguration("auto_interval_s").perform(context))
     enable_rmf = LaunchConfiguration("enable_rmf").perform(context).lower() == "true"
     enable_nav2 = LaunchConfiguration("enable_nav2").perform(context).lower() == "true"
+    enable_dynamic_pedestrian = LaunchConfiguration("enable_dynamic_pedestrian").perform(context)
+    gui_config = LaunchConfiguration("gui_config").perform(context)
 
     fleet_yaml = config_root / "fleet" / f"{fleet_profile}.yaml"
     with fleet_yaml.open("r", encoding="utf-8") as f:
@@ -77,6 +79,9 @@ def _launch_setup(context, *args, **kwargs):
                     "headless": headless,
                     "world_file": world_file,
                     "map_file": map_file,
+                    "layout_config": str(layout_yaml),
+                    "gui_config": gui_config,
+                    "enable_dynamic_pedestrian": enable_dynamic_pedestrian,
                     "use_sim_time": "true",
                 }.items(),
             )
@@ -239,5 +244,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("auto_interval_s", default_value="12.0"),
         DeclareLaunchArgument("enable_rmf", default_value="true"),
         DeclareLaunchArgument("enable_nav2", default_value="true"),
+        DeclareLaunchArgument("enable_dynamic_pedestrian", default_value="true"),
+        DeclareLaunchArgument("gui_config", default_value="/workspace/config/gazebo/gui_balanced.config"),
         OpaqueFunction(function=_launch_setup),
     ])

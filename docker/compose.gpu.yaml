@@ -1,23 +1,29 @@
 # ==============================================================================
-# NVIDIA GPU Headless Acceleration Overlay (EGL + OGRE2 gpu_lidar)
+# NVIDIA GPU Headless-Server + On-Demand Attachable GUI Overlay (Phase 7.6)
 # Usage:
-#   docker compose --env-file .env -f docker/compose.yaml -f docker/compose.gpu.yaml up -d
-#   make up-gpu / make demo-5-gpu / make scale-10-gpu
-# Strictly isolated to warehouse_amr_system; does not modify host drivers or other projects.
+#   make demo-5-gpu       -> starts 5 robots + Gazebo Physics Server (`gz sim -r -s --headless-rendering`)
+#   make gazebo-gui       -> attaches `gz sim -g` to the running server WITHOUT restarting simulation!
+#   make gazebo-gui-stop  -> closes ONLY the Gazebo GUI process; physics, tasks & Dashboard keep running!
+# Strictly isolated to warehouse_amr_system via GZ_PARTITION & ROS_DOMAIN_ID=77.
 # ==============================================================================
 services:
   amr_ros:
     environment:
+      - DISPLAY=${DISPLAY:-:1}
+      - XAUTHORITY=/tmp/.docker.xauth
+      - QT_X11_NO_MITSHM=1
       - LIBGL_ALWAYS_SOFTWARE=0
       - NVIDIA_VISIBLE_DEVICES=all
       - NVIDIA_DRIVER_CAPABILITIES=all
       - __NV_PRIME_RENDER_OFFLOAD=1
       - __GLX_VENDOR_LIBRARY_NAME=nvidia
       - __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json
+      - OGRE_RTT_MODE=Copy
       - GZ_SIM_RENDER_ENGINE_GUI=ogre2
       - GZ_SIM_RENDER_ENGINE_SERVER=ogre2
-      - QT_QPA_PLATFORM=offscreen
     volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+      - ${XAUTHORITY:-/run/user/1000/gdm/Xauthority}:/tmp/.docker.xauth:ro
       - ../docker/10_nvidia.json:/usr/share/glvnd/egl_vendor.d/10_nvidia.json:ro
     devices:
       - /dev/dri:/dev/dri

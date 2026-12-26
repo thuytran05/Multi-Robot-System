@@ -22,6 +22,7 @@ services:
         required: false
     environment:
       - ROS_DOMAIN_ID=${AMR_ROS_DOMAIN_ID:-77}
+      - GZ_PARTITION=${AMR_GZ_PARTITION:-warehouse_amr_77}
       - RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-rmw_cyclonedds_cpp}
       - CYCLONEDDS_URI=file:///workspace/config/rmf/cyclonedds.xml
       - FLEET_PROFILE=${FLEET_PROFILE:-standard_5}
@@ -69,6 +70,7 @@ services:
         required: false
     environment:
       - ROS_DOMAIN_ID=${AMR_ROS_DOMAIN_ID:-77}
+      - GZ_PARTITION=${AMR_GZ_PARTITION:-warehouse_amr_77}
       - RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-rmw_cyclonedds_cpp}
       - CYCLONEDDS_URI=file:///workspace/config/rmf/cyclonedds.xml
       - AMR_CONFIG_DIR=/workspace/config
