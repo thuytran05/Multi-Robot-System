@@ -226,6 +226,12 @@ def get_charging() -> dict[str, Any]:
     }
 
 
+@app.get("/api/resources")
+def get_system_resources(window_min: int = 5) -> dict[str, Any]:
+    """Decoupled 1 Hz System & Docker Project Resource history (5m / 15m / 30m)."""
+    return bridge.resource_monitor.get_window_report(window_min=window_min)
+
+
 @app.get("/api/analytics")
 def get_analytics() -> dict[str, Any]:
     snap = bridge.get_snapshot()
@@ -273,13 +279,16 @@ async def websocket_fleet_stream(ws: WebSocket) -> None:
     tick = 0
     try:
         while True:
-            snap = bridge.get_snapshot()
+            # Send full events & throughput_history only at 1 Hz (every 10th frame) to minimize 10 Hz WS overhead!
+            sync_aux = (tick % 10 == 0)
+            snap = bridge.get_snapshot(include_events=sync_aux, include_history=sync_aux)
             snap["server_wall_ts"] = round(time.time(), 4)
-            # Keep 10 Hz WebSocket frames compact by capping inline events to 40 (full history via /api/logs)
-            if isinstance(snap.get("events"), list) and len(snap["events"]) > 40:
+            if sync_aux and isinstance(snap.get("events"), list) and len(snap["events"]) > 40:
                 snap["events"] = snap["events"][-40:]
-            if tick % 5 != 0 and isinstance(snap.get("throughput_history"), list) and len(snap["throughput_history"]) > 30:
-                snap["throughput_history"] = snap["throughput_history"][-30:]
+            if not sync_aux:
+                # Omit unchanged auxiliary arrays so client keeps its latest cached arrays without 10 Hz churn
+                snap.pop("events", None)
+                snap.pop("throughput_history", None)
             await ws.send_json(snap)
             tick += 1
             await asyncio.sleep(0.10)  # 10 Hz live telemetry stream for smooth 60 FPS canvas interpolation

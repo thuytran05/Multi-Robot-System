@@ -15,9 +15,9 @@ import threading
 import time
 from typing import Any
 
-import psutil
 import yaml
 
+from app.resource_monitor import SystemResourceMonitor
 from app.storage import StorageBackend
 
 
@@ -99,6 +99,17 @@ class FleetRosBridge:
             "events": [],
         }
         self._throughput_history: list[dict[str, Any]] = []
+        self._last_events_seq: int = -1
+        self.resource_monitor = SystemResourceMonitor(self._get_ros_resource_inputs, max_samples=1800, interval_s=1.0)
+
+    def _get_ros_resource_inputs(self) -> dict[str, Any]:
+        with self._lock:
+            live = self._last_rx_wall > 0.0 and (time.monotonic() - self._last_rx_wall) < 5.0
+            return {
+                "simulation_live": live,
+                "sim_time_s": self._live_state.get("sim_time_s"),
+                "ros_container_metrics": self._live_state.get("ros_container_metrics") or {},
+            }
 
     def _load_layout_by_name(self, name: str) -> dict[str, Any]:
         if name == "warehouse_sorting":
@@ -117,12 +128,14 @@ class FleetRosBridge:
             return yaml.safe_load(f) or {}
 
     def start(self) -> None:
+        self.resource_monitor.start()
         if not self.enable_ros:
             return
         self._thread = threading.Thread(target=self._ros_loop, name="ros2_bridge", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
+        self.resource_monitor.stop()
         self._stop_evt.set()
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=2.0)
@@ -154,19 +167,24 @@ class FleetRosBridge:
                     if new_layout != self._layout_name:
                         self._layout_name = new_layout
                         self.layout = self._load_layout_by_name(new_layout)
-                    for ev in data.get("events", [])[-20:]:
-                        self.storage.append_event(ev)
+                    ev_seq = data.get("events_seq")
+                    if ev_seq is None or ev_seq != self._last_events_seq:
+                        for ev in data.get("events", [])[-25:]:
+                            self.storage.append_event(ev)
+                        if ev_seq is not None:
+                            self._last_events_seq = int(ev_seq)
                     if not self._throughput_history or (
                         data.get("timestamp", 0) - self._throughput_history[-1]["timestamp"] >= 5.0
                     ):
                         tm = data.get("task_metrics", {})
+                        rsum = self.resource_monitor.get_summary()
                         self._throughput_history.append({
                             "timestamp": data.get("timestamp", time.time()),
                             "completed_tasks": tm.get("completed_tasks", 0),
                             "active_tasks": tm.get("active_tasks", 0),
                             "active_conflicts": data.get("traffic", {}).get("active_conflict_count", 0),
-                            "cpu_pct": psutil.cpu_percent(interval=None),
-                            "ram_pct": psutil.virtual_memory().percent,
+                            "cpu_pct": rsum.get("host_cpu_10s_pct") or rsum.get("cpu_pct", 0.0),
+                            "ram_pct": rsum.get("host_ram_10s_pct") or rsum.get("ram_pct", 0.0),
                         })
                         if len(self._throughput_history) > 120:
                             self._throughput_history = self._throughput_history[-120:]
@@ -186,7 +204,7 @@ class FleetRosBridge:
         with self._lock:
             return self._last_rx_wall > 0.0 and (time.monotonic() - self._last_rx_wall) < 5.0
 
-    def get_snapshot(self) -> dict[str, Any]:
+    def get_snapshot(self, include_events: bool = True, include_history: bool = True) -> dict[str, Any]:
         with self._lock:
             snap = dict(self._live_state)
             live = self._last_rx_wall > 0.0 and (time.monotonic() - self._last_rx_wall) < 5.0
@@ -196,14 +214,9 @@ class FleetRosBridge:
             snap["ros_domain_id"] = int(os.environ.get("ROS_DOMAIN_ID", "77"))
             snap["sim_engine"] = snap.get("sim_engine") or os.environ.get("SIM_ENGINE", "gazebo")
             snap["warehouse_layout"] = snap.get("warehouse_layout") or self._layout_name
-            snap["system_metrics"] = {
-                "cpu_pct": round(psutil.cpu_percent(interval=None), 1),
-                "ram_pct": round(psutil.virtual_memory().percent, 1),
-                "ram_used_gb": round(psutil.virtual_memory().used / (1024**3), 2),
-                "ram_total_gb": round(psutil.virtual_memory().total / (1024**3), 2),
-            }
-            snap["events"] = self.storage.get_events(limit=100)
-            snap["throughput_history"] = list(self._throughput_history)
+            snap["system_metrics"] = self.resource_monitor.get_summary()
+            snap["events"] = self.storage.get_events(limit=100) if include_events else []
+            snap["throughput_history"] = list(self._throughput_history) if include_history else []
             return snap
 
     def send_control(
