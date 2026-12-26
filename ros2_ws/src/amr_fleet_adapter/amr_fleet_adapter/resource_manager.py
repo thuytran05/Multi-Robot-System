@@ -161,10 +161,14 @@ class StationResourceManager:
         traffic: TrafficCoordinator,
         charger_stations: list[str],
         waiting_stations: list[str],
+        inbound_stations: list[str] | None = None,
+        sorting_stations: list[str] | None = None,
     ) -> None:
         self.traffic = traffic
         self.charger_ids = list(sorted(charger_stations))
         self.waiting_ids = list(sorted(waiting_stations))
+        self.inbound_ids = list(sorted(inbound_stations or []))
+        self.sorting_ids = list(sorted(sorting_stations or []))
         self._mission_seq = 0
 
         self.chargers: dict[str, StationResource] = {}
@@ -184,6 +188,26 @@ class StationResourceManager:
             self.waiting_bays[wid] = StationResource(
                 station_id=wid,
                 station_type="waiting",
+                x=wp.x,
+                y=wp.y,
+                yaw=wp.yaw,
+            )
+
+        self.work_stations: dict[str, StationResource] = {}
+        for sid in self.inbound_ids:
+            wp = self.traffic.waypoints[sid]
+            self.work_stations[sid] = StationResource(
+                station_id=sid,
+                station_type="inbound",
+                x=wp.x,
+                y=wp.y,
+                yaw=wp.yaw,
+            )
+        for sid in self.sorting_ids:
+            wp = self.traffic.waypoints[sid]
+            self.work_stations[sid] = StationResource(
+                station_id=sid,
+                station_type="sorting",
                 x=wp.x,
                 y=wp.y,
                 yaw=wp.yaw,
@@ -287,6 +311,10 @@ class StationResourceManager:
 
         # Reconcile waiting bays
         for wid, res in self.waiting_bays.items():
+            transitions.extend(self._reconcile_single(res, robots, now_sim, is_charger=False))
+
+        # Reconcile work stations (INBOUND_* & SORTING_*) with identical OBB physical footprint hysteresis!
+        for sid, res in self.work_stations.items():
             transitions.extend(self._reconcile_single(res, robots, now_sim, is_charger=False))
 
         # Update battery snapshots in charging queue & prune invalid/already-charging robots
@@ -777,7 +805,11 @@ class StationResourceManager:
         return ""
 
     def set_station_disabled(self, station_id: str, disabled: bool, reason: str = "", now_sim: float = 0.0) -> bool:
-        res = self.chargers.get(station_id) or self.waiting_bays.get(station_id)
+        res = (
+            self.chargers.get(station_id)
+            or self.waiting_bays.get(station_id)
+            or self.work_stations.get(station_id)
+        )
         if not res:
             return False
         res.manually_disabled = disabled
@@ -786,6 +818,35 @@ class StationResourceManager:
             res.status = STATUS_BLOCKED
         res.last_update = now_sim
         return True
+
+    def is_work_station_physically_busy(self, station_id: str) -> bool:
+        """
+        Return True if an INBOUND_* or SORTING_* bay is physically occupied, vacating, or blocked.
+        Ensures NO second robot is dispatched to a work bay before the previous robot's footprint
+        has fully cleared (`EXIT_OBB_GAP_M = 0.25m`)!
+        """
+        res = self.work_stations.get(station_id)
+        if not res:
+            return False
+        return bool(
+            res.occupied_by
+            or res.manually_disabled
+            or res.status in (STATUS_OCCUPIED, STATUS_VACATING, STATUS_BLOCKED)
+        )
+
+    def get_work_station_occupant(self, station_id: str) -> str:
+        res = self.work_stations.get(station_id)
+        return res.occupied_by if res else ""
+
+    def work_stations_snapshot(self) -> dict[str, dict[str, Any]]:
+        return {
+            sid: {
+                **self.work_stations[sid].to_wait_dict(),
+                "station_type": self.work_stations[sid].station_type,
+            }
+            for sid in (self.inbound_ids + self.sorting_ids)
+            if sid in self.work_stations
+        }
 
     # --------------------------------------------------------------------------
     # Prioritized Anti-Starvation Charging Queue

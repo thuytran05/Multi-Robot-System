@@ -235,15 +235,15 @@ lanes:
   - { from: I_X1_NAR, to: I_X2_NAR, bidirectional: true, width: 1.4, narrow_aisle: true, mutex_group: large_narrow_m }
   - { from: I_X2_NAR, to: I_N_NAR,  bidirectional: true, width: 1.4, narrow_aisle: true, mutex_group: large_narrow_n }
 
-  # Wide Aisle 1 (x=18.0, 2.60m clear width - BIDIRECTIONAL)
-  - { from: I_S_W1A, to: I_X1_W1, bidirectional: true, width: 2.6 }
-  - { from: I_X1_W1, to: I_X2_W1, bidirectional: true, width: 2.6 }
-  - { from: I_X2_W1, to: I_N_W1,  bidirectional: true, width: 2.6 }
+  # Wide Aisle 1 (x=18.0, 2.60m clear width - BIDIRECTIONAL + RMF SEGMENT MUTEX)
+  - { from: I_S_W1A, to: I_X1_W1, bidirectional: true, width: 2.6, mutex_group: large_wide1_s }
+  - { from: I_X1_W1, to: I_X2_W1, bidirectional: true, width: 2.6, mutex_group: large_wide1_m }
+  - { from: I_X2_W1, to: I_N_W1,  bidirectional: true, width: 2.6, mutex_group: large_wide1_n }
 
-  # Wide Aisle 2 (x=25.5, 2.60m clear width - BIDIRECTIONAL)
-  - { from: I_S_W2A, to: I_X1_W2, bidirectional: true, width: 2.6 }
-  - { from: I_X1_W2, to: I_X2_W2, bidirectional: true, width: 2.6 }
-  - { from: I_X2_W2, to: I_N_W2,  bidirectional: true, width: 2.6 }
+  # Wide Aisle 2 (x=25.5, 2.60m clear width - BIDIRECTIONAL + RMF SEGMENT MUTEX)
+  - { from: I_S_W2A, to: I_X1_W2, bidirectional: true, width: 2.6, mutex_group: large_wide2_s }
+  - { from: I_X1_W2, to: I_X2_W2, bidirectional: true, width: 2.6, mutex_group: large_wide2_m }
+  - { from: I_X2_W2, to: I_N_W2,  bidirectional: true, width: 2.6, mutex_group: large_wide2_n }
 
   # Inbound Station Spurs
   - { from: I_W_1, to: INBOUND_1, bidirectional: true, width: 1.8 }

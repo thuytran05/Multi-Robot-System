@@ -414,6 +414,9 @@ def generate_stations_and_rmf(
         yaml.safe_dump(station_registry, f, sort_keys=False)
 
     # Open-RMF standard nav_graph YAML format (compatible with rmf_fleet_adapter.parse_graph)
+    terminal_station_ids = {
+        st["id"] for st in layout["stations"] if st["type"] in ("inbound", "sorting", "charger")
+    }
     rmf_vertices = []
     for v in vertices:
         props: dict[str, Any] = {"name": v["name"]}
@@ -423,11 +426,13 @@ def generate_stations_and_rmf(
             props["is_parking_spot"] = True
         if v["is_holding_point"]:
             props["is_holding_point"] = True
+        # Phase 7.7 P0: Native Open-RMF mutex on every terminal work/charge bay vertex.
+        # Because each terminal bay connects to an un-mutexed highway junction, this enforces
+        # strict single-robot bay exclusivity inside rmf_mutex_group_supervisor with zero deadlock risk.
+        if v["name"] in terminal_station_ids:
+            props["mutex"] = f"station_{v['name']}"
         rmf_vertices.append([v["x"], v["y"], props])
 
-    terminal_station_ids = {
-        st["id"] for st in layout["stations"] if st["type"] in ("inbound", "sorting", "charger")
-    }
     rmf_lanes = []
     for lane in layout["lanes"]:
         u = name_to_idx[lane["from"]]

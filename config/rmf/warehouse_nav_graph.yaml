@@ -5,44 +5,55 @@ levels:
     - - 1.3
       - 4.0
       - name: INBOUND_1
+        mutex: station_INBOUND_1
     - - 1.3
       - 7.5
       - name: INBOUND_2
+        mutex: station_INBOUND_2
     - - 1.3
       - 11.0
       - name: INBOUND_3
+        mutex: station_INBOUND_3
     - - 18.7
       - 3.5
       - name: SORTING_A
+        mutex: station_SORTING_A
     - - 18.7
       - 6.2
       - name: SORTING_B
+        mutex: station_SORTING_B
     - - 18.7
       - 8.8
       - name: SORTING_C
+        mutex: station_SORTING_C
     - - 18.7
       - 11.5
       - name: SORTING_D
+        mutex: station_SORTING_D
     - - 4.5
       - 14.0
       - name: CHARGER_1
         is_charger: true
         is_parking_spot: true
+        mutex: station_CHARGER_1
     - - 7.0
       - 14.0
       - name: CHARGER_2
         is_charger: true
         is_parking_spot: true
+        mutex: station_CHARGER_2
     - - 11.5
       - 14.0
       - name: CHARGER_3
         is_charger: true
         is_parking_spot: true
+        mutex: station_CHARGER_3
     - - 15.5
       - 14.0
       - name: CHARGER_4
         is_charger: true
         is_parking_spot: true
+        mutex: station_CHARGER_4
     - - 4.5
       - 1.0
       - name: WAIT_1

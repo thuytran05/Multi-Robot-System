@@ -5,85 +5,107 @@ levels:
     - - 1.5
       - 4.5
       - name: INBOUND_1
+        mutex: station_INBOUND_1
     - - 1.5
       - 7.5
       - name: INBOUND_2
+        mutex: station_INBOUND_2
     - - 1.5
       - 10.5
       - name: INBOUND_3
+        mutex: station_INBOUND_3
     - - 1.5
       - 13.5
       - name: INBOUND_4
+        mutex: station_INBOUND_4
     - - 1.5
       - 16.5
       - name: INBOUND_5
+        mutex: station_INBOUND_5
     - - 1.5
       - 19.5
       - name: INBOUND_6
+        mutex: station_INBOUND_6
     - - 34.5
       - 3.6
       - name: SORTING_A
+        mutex: station_SORTING_A
     - - 34.5
       - 6.0
       - name: SORTING_B
+        mutex: station_SORTING_B
     - - 34.5
       - 8.4
       - name: SORTING_C
+        mutex: station_SORTING_C
     - - 34.5
       - 10.8
       - name: SORTING_D
+        mutex: station_SORTING_D
     - - 34.5
       - 13.2
       - name: SORTING_E
+        mutex: station_SORTING_E
     - - 34.5
       - 15.6
       - name: SORTING_F
+        mutex: station_SORTING_F
     - - 34.5
       - 18.0
       - name: SORTING_G
+        mutex: station_SORTING_G
     - - 34.5
       - 20.4
       - name: SORTING_H
+        mutex: station_SORTING_H
     - - 5.5
       - 22.8
       - name: CHARGER_1
         is_charger: true
         is_parking_spot: true
+        mutex: station_CHARGER_1
     - - 8.5
       - 22.8
       - name: CHARGER_2
         is_charger: true
         is_parking_spot: true
+        mutex: station_CHARGER_2
     - - 12.5
       - 22.8
       - name: CHARGER_3
         is_charger: true
         is_parking_spot: true
+        mutex: station_CHARGER_3
     - - 16.0
       - 22.8
       - name: CHARGER_4
         is_charger: true
         is_parking_spot: true
+        mutex: station_CHARGER_4
     - - 20.0
       - 22.8
       - name: CHARGER_5
         is_charger: true
         is_parking_spot: true
+        mutex: station_CHARGER_5
     - - 23.5
       - 22.8
       - name: CHARGER_6
         is_charger: true
         is_parking_spot: true
+        mutex: station_CHARGER_6
     - - 27.5
       - 22.8
       - name: CHARGER_7
         is_charger: true
         is_parking_spot: true
+        mutex: station_CHARGER_7
     - - 30.5
       - 22.8
       - name: CHARGER_8
         is_charger: true
         is_parking_spot: true
+        mutex: station_CHARGER_8
     - - 5.0
       - 1.2
       - name: WAIT_1
@@ -519,40 +541,40 @@ levels:
         speed_limit: 0.4
     - - 74
       - 83
-      - {}
+      - mutex: large_wide1_s
     - - 83
       - 74
-      - {}
+      - mutex: large_wide1_s
     - - 83
       - 86
-      - {}
+      - mutex: large_wide1_m
     - - 86
       - 83
-      - {}
+      - mutex: large_wide1_m
     - - 86
       - 49
-      - {}
+      - mutex: large_wide1_n
     - - 49
       - 86
-      - {}
+      - mutex: large_wide1_n
     - - 70
       - 84
-      - {}
+      - mutex: large_wide2_s
     - - 84
       - 70
-      - {}
+      - mutex: large_wide2_s
     - - 84
       - 87
-      - {}
+      - mutex: large_wide2_m
     - - 87
       - 84
-      - {}
+      - mutex: large_wide2_m
     - - 87
       - 52
-      - {}
+      - mutex: large_wide2_n
     - - 52
       - 87
-      - {}
+      - mutex: large_wide2_n
     - - 35
       - 0
       - speed_limit: 0.35

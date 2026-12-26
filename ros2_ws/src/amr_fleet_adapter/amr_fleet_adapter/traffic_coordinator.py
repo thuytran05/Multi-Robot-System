@@ -117,6 +117,7 @@ class TrafficCoordinator:
         self.vertex_locks: dict[str, str] = {}          # wp_id -> robot_id
         self.mutex_owners: dict[str, str] = {}          # mutex_group -> robot_id
         self.blocked_zones: dict[str, str] = {}         # wp_id -> reason (fault/disconnect/manual)
+        self.blocked_edges: dict[tuple[str, str], str] = {}  # (u, v) -> reason (lidar_block/fault/manual)
         self.wait_for: dict[str, str] = {}              # waiting_robot -> blocking_robot
         self.active_conflicts: list[TrafficConflict] = []
         self.deadlock_count: int = 0
@@ -194,6 +195,7 @@ class TrafficCoordinator:
         goal_wp: str,
         avoid_waypoints: set[str] | None = None,
         avoid_mutex_groups: set[str] | None = None,
+        blocked_edges: set[tuple[str, str]] | None = None,
     ) -> list[str]:
         if start_wp == goal_wp:
             return [start_wp]
@@ -201,8 +203,11 @@ class TrafficCoordinator:
         avoid_wps.discard(start_wp)
         avoid_wps.discard(goal_wp)
         avoid_mx = avoid_mutex_groups or set()
+        all_blocked_edges = set(self.blocked_edges.keys()) | set(blocked_edges or set())
 
         def edge_cost(u: str, v: str, attr: dict[str, Any]) -> float:
+            if (u, v) in all_blocked_edges:
+                return 1e6
             if v in avoid_wps:
                 return 1e6
             mx = attr.get("mutex", "")
@@ -215,6 +220,42 @@ class TrafficCoordinator:
             return list(path)
         except (nx.NetworkXNoPath, nx.NodeNotFound):
             return []
+
+    def set_edge_blocked(self, u: str, v: str, blocked: bool, reason: str = "", bidirectional: bool = True) -> None:
+        pairs = [(u, v)]
+        if bidirectional and self.graph.has_edge(v, u):
+            pairs.append((v, u))
+        for pair in pairs:
+            if not self.graph.has_edge(pair[0], pair[1]):
+                continue
+            if blocked:
+                self.blocked_edges[pair] = reason or "Blocked aisle"
+            else:
+                self.blocked_edges.pop(pair, None)
+
+    def find_lane_containing_point(
+        self, x: float, y: float, target_wp: str = "", max_dist_m: float = 1.6
+    ) -> tuple[str, str] | None:
+        """Identify the directed nav-graph lane `(u, v)` closest to `(x, y)` (optionally matching `target_wp`)."""
+        best_edge: tuple[str, str] | None = None
+        best_d = max_dist_m
+        for u, v in self.graph.edges():
+            if target_wp and v != target_wp and u != target_wp:
+                continue
+            wu = self.waypoints[u]
+            wv = self.waypoints[v]
+            dx, dy = wv.x - wu.x, wv.y - wu.y
+            lsq = dx * dx + dy * dy
+            if lsq < 1e-6:
+                continue
+            t = max(0.0, min(1.0, ((x - wu.x) * dx + (y - wu.y) * dy) / lsq))
+            d = math.hypot(x - (wu.x + t * dx), y - (wu.y + t * dy))
+            if d < best_d:
+                best_d = d
+                best_edge = (u, v)
+        if best_edge is None and target_wp:
+            return self.find_lane_containing_point(x, y, target_wp="", max_dist_m=max_dist_m)
+        return best_edge
 
     def route_distance(self, path: list[str]) -> float:
         total = 0.0
@@ -469,6 +510,17 @@ class TrafficCoordinator:
             "vertex_locks": dict(self.vertex_locks),
             "mutex_owners": dict(self.mutex_owners),
             "blocked_zones": dict(self.blocked_zones),
+            "blocked_edges": [
+                {
+                    "from": u,
+                    "to": v,
+                    "reason": reason,
+                    "from_xy": [self.waypoints[u].x, self.waypoints[u].y],
+                    "to_xy": [self.waypoints[v].x, self.waypoints[v].y],
+                }
+                for (u, v), reason in sorted(self.blocked_edges.items())
+                if u in self.waypoints and v in self.waypoints
+            ],
             "active_conflicts": [
                 {
                     "robot_a": c.robot_a,

@@ -146,6 +146,9 @@ class RobotAgentNode(Node):
         self.min_front_range: float = 10.0
         self.min_rear_range: float = 10.0
         self.min_all_range: float = 10.0
+        self.front_blocked_s: float = 0.0
+        self._last_obs_pub_s: float = -1e9
+        self._obs_was_blocked: bool = False
         self._scan_mask_key: tuple[int, float, float] | None = None
         self._front_mask: Any = None
         self._rear_mask: Any = None
@@ -165,6 +168,7 @@ class RobotAgentNode(Node):
         self.battery_pub = self.create_publisher(BatteryState, f"/{self.robot_id}/battery_state", 10)
         self.status_pub = self.create_publisher(RobotTelemetry, f"/{self.robot_id}/robot_status", 10)
         self.fleet_pub = self.create_publisher(RobotTelemetry, "/fleet/robot_telemetry", 20)
+        self.obstacle_pub = self.create_publisher(String, "/fleet/robot_obstacle_status", 10)
 
         # Subscriptions
         sensor_qos = QoSProfile(depth=5, reliability=ReliabilityPolicy.BEST_EFFORT)
@@ -505,6 +509,37 @@ class RobotAgentNode(Node):
         # Waiting time tracking (sim-clock consistent)
         if self.state == "WAITING_TRAFFIC":
             self.waiting_time_s += dt
+
+        # Sensor-driven LiDAR front blockage timer (ZERO ground-truth cheating!)
+        lidar_sees_front_block = (
+            self.state == "NAVIGATING"
+            and self.use_nav2
+            and self.last_scan_s > 0.0
+            and (now_s - self.last_scan_s) <= self.scan_timeout_s
+            and self.min_front_range < max(self.front_slow_dist_m + 0.30, 0.85)
+            and abs(self.linear_vel) < 0.06
+        )
+        if lidar_sees_front_block:
+            self.front_blocked_s += dt
+        elif self.state != "NAVIGATING" or self.min_front_range > 1.05 or abs(self.linear_vel) > 0.12:
+            self.front_blocked_s = 0.0
+
+        is_blocked_now = self.front_blocked_s >= 1.5
+        if (is_blocked_now and (now_s - self._last_obs_pub_s) >= 0.5) or (self._obs_was_blocked and not is_blocked_now):
+            self._last_obs_pub_s = now_s
+            self._obs_was_blocked = is_blocked_now
+            omsg = String()
+            omsg.data = json.dumps({
+                "robot_id": self.robot_id,
+                "blocked": is_blocked_now,
+                "front_blocked_s": round(self.front_blocked_s, 2),
+                "min_front_range_m": round(self.min_front_range, 3),
+                "x": round(self.x, 3),
+                "y": round(self.y, 3),
+                "yaw": round(self.yaw, 3),
+                "sim_time_s": round(now_s, 2),
+            })
+            self.obstacle_pub.publish(omsg)
 
         # Battery SOC update (sim-clock consistent)
         if self.is_charging:

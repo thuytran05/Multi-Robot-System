@@ -43,7 +43,7 @@ from amr_fleet_adapter.resource_manager import (
     STATUS_RESERVED,
     STATUS_VACATING,
 )
-from amr_fleet_adapter.route_planner import build_mission_leg_route
+from amr_fleet_adapter.route_planner import build_mission_leg_route_bundle
 from amr_fleet_adapter.traffic_coordinator import TrafficCoordinator
 from amr_interfaces.msg import RobotTelemetry, TrafficState
 from amr_interfaces.srv import FleetControl
@@ -53,9 +53,13 @@ import numpy as np
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
+from rmf_fleet_msgs.msg import MutexGroupStates
 from rmf_task_msgs.msg import ApiRequest, ApiResponse, BidNotice, DispatchCommand
 from rmf_traffic_msgs.msg import (
     ItineraryClear,
+    ItineraryDelay,
+    ItineraryExtend,
+    ItineraryReached,
     ItinerarySet,
     NegotiationConclusion,
     NegotiationNotice,
@@ -73,15 +77,35 @@ class RobotMissionState:
     target_wp: str = ""
     active_task_id: str = ""
     assigned_charger: str = ""
+    mission_leg_id: str = ""
     route_preview: list[str] = field(default_factory=list)
     rmf_itinerary_xy: list[list[float]] = field(default_factory=list)
     rmf_itinerary_seq: int = 0
+    rmf_plan_id: int = -1
+    rmf_itinerary_version: int = -1
+    rmf_confirmed_route_xy: list[list[float]] = field(default_factory=list)
+    graph_preview_route_xy: list[list[float]] = field(default_factory=list)
     mission_route_xy: list[list[float]] = field(default_factory=list)
     mission_route_seq: int = 0
     mission_route_source: str = "none"  # rmf_itinerary | rmf_itinerary_plus_graph | graph_preview | none
     mission_route_cache_key: tuple[Any, ...] = field(default_factory=tuple)
     nav2_path_xy: list[list[float]] = field(default_factory=list)
     nav2_path_seq: int = 0
+    # Phase 7.7 AMR operational diagnostics & distance/utilization tracking
+    replan_count: int = 0
+    last_replan_reason: str = ""
+    blocking_resource: str = ""
+    blocking_robot: str = ""
+    negotiation_state: str = "NONE"  # NONE | NEGOTIATING | WAITING_MUTEX | REROUTING
+    lidar_blocked_s: float = 0.0
+    lidar_min_front_m: float = 10.0
+    loaded_distance_m: float = 0.0
+    empty_distance_m: float = 0.0
+    active_mission_time_s: float = 0.0
+    completed_tasks_count: int = 0
+    _prev_pose_xy: tuple[float, float] | None = None
+    _last_util_sim_s: float = 0.0
+    _last_lidar_block_replan_s: float = -1e9
     # Post-delivery / post-charge waiting-bay vacate & real idle diagnostics
     vacating_to_wp: str = ""
     vacating_rmf_task_id: str = ""
@@ -178,6 +202,8 @@ class FleetAdapterNode(Node):
             traffic=self.traffic,
             charger_stations=self.charger_stations,
             waiting_stations=self.waiting_stations,
+            inbound_stations=self.inbound_stations,
+            sorting_stations=self.sorting_stations,
         )
 
         self.task_engine = TaskEngine(
@@ -214,6 +240,11 @@ class FleetAdapterNode(Node):
         self._terminal_entry_lanes: dict[str, list[int]] = {}
         self._closed_terminal_lanes: set[int] = set()
         self._terminal_station_names: set[str] = set()
+        self._rmf_edge_to_lanes: dict[tuple[str, str], list[int]] = {}
+        self._rmf_slowed_lanes: dict[tuple[str, str], tuple[list[int], str, float]] = {}  # (u,v) -> (lane_ids, reason, since_sim)
+        self._rmf_mutex_owners: dict[str, str] = {}
+        self._fault_blocked_edges: dict[str, set[tuple[str, str]]] = {}  # robot_id -> set((u,v))
+        self._sim_start_s: float = 0.0
         self._metrics_thread = threading.Thread(
             target=self._container_metrics_loop, name="ros_container_metrics", daemon=True
         )
@@ -266,16 +297,29 @@ class FleetAdapterNode(Node):
                     "current_nav_goal_xy": None,
                     "route_waypoints": [],
                     "mission_route": [],
+                    "rmf_confirmed_route": [],
+                    "graph_preview_route": [],
+                    "mission_leg_id": "",
                     "mission_route_seq": 0,
                     "mission_route_source": "none",
                     "rmf_itinerary": [],
                     "rmf_itinerary_seq": 0,
+                    "rmf_plan_id": -1,
+                    "rmf_itinerary_version": -1,
                     "nav2_path": [],
                     "nav2_path_seq": 0,
                     "target_xy": None,
                     "is_vacating": False,
                     "idle_reason": "NO_ELIGIBLE_TASK",
                     "idle_reason_detail": "Initialized at standby bay",
+                    "blocking_resource": "",
+                    "blocking_robot": "",
+                    "negotiation_state": "NONE",
+                    "replan_count": 0,
+                    "last_replan_reason": "",
+                    "loaded_distance_m": 0.0,
+                    "empty_distance_m": 0.0,
+                    "utilization_pct": 0.0,
                     "pose_wall_ts": round(time.time(), 4),
                     "distance_traveled_m": 0.0,
                     "waiting_time_s": 0.0,
@@ -311,7 +355,11 @@ class FleetAdapterNode(Node):
         self.create_subscription(ApiResponse, "/task_api_responses", self._on_rmf_api_response, rmf_tl_qos)
         self.create_subscription(Participants, "/rmf_traffic/participants", self._on_rmf_participants, rmf_tl_qos)
         self.create_subscription(ItinerarySet, "/rmf_traffic/itinerary_set", self._on_rmf_itinerary, 50)
+        self.create_subscription(ItineraryExtend, "/rmf_traffic/itinerary_extend", self._on_rmf_itinerary_extend, 50)
+        self.create_subscription(ItineraryReached, "/rmf_traffic/itinerary_reached", self._on_rmf_itinerary_reached, 50)
+        self.create_subscription(ItineraryDelay, "/rmf_traffic/itinerary_delay", self._on_rmf_itinerary_delay, 50)
         self.create_subscription(ItineraryClear, "/rmf_traffic/itinerary_clear", self._on_rmf_itinerary_clear, 50)
+        self.create_subscription(MutexGroupStates, "/mutex_group_states", self._on_rmf_mutex_states, rmf_tl_qos)
         self.create_subscription(NegotiationNotice, "/rmf_traffic/negotiation_notice", self._on_rmf_neg_notice, 50)
         self.create_subscription(NegotiationConclusion, "/rmf_traffic/negotiation_conclusion", self._on_rmf_neg_done, 50)
         self.create_subscription(BidNotice, "/rmf_task/bid_notice", self._on_rmf_bid_notice, 50)
@@ -329,6 +377,7 @@ class FleetAdapterNode(Node):
         self.wms_cfg_pub = self.create_publisher(String, "/wms/config", 10)
 
         self.create_subscription(RobotTelemetry, "/fleet/robot_telemetry", self._on_telemetry, 50)
+        self.create_subscription(String, "/fleet/robot_obstacle_status", self._on_robot_obstacle_status, 20)
         self.create_subscription(String, "/wms/orders", self._on_wms_order, 20)
         self.control_srv = self.create_service(FleetControl, "/fleet/control", self._on_control)
 
@@ -387,8 +436,24 @@ class FleetAdapterNode(Node):
             # + tightened 0.22m junction arrival tolerance + [NAV_AUDIT]/[NAV_DETOUR] telemetry.
             try:
                 fc.default_max_merge_lane_distance = 0.55
+                # Phase 7.7 P0: Tighter max_delay (8s) so native Open-RMF detects slowed/stalled
+                # robots early and triggers proactive space-time traffic replanning/negotiation.
+                fc.max_delay = timedelta(seconds=8.0)
             except Exception:
                 pass
+
+            # Build (u_name, v_name) -> RMF lane indices lookup for coordinated blocked-aisle speed limiting
+            try:
+                g = fc.graph
+                self._rmf_edge_to_lanes.clear()
+                for li in range(g.num_lanes):
+                    ln = g.get_lane(li)
+                    u_name = str(g.get_waypoint(ln.entry.waypoint_index).waypoint_name)
+                    v_name = str(g.get_waypoint(ln.exit.waypoint_index).waypoint_name)
+                    if u_name and v_name:
+                        self._rmf_edge_to_lanes.setdefault((u_name, v_name), []).append(int(li))
+            except Exception as exc:
+                self.get_logger().warning(f"Failed indexing RMF graph lanes: {exc}")
 
             self._terminal_station_names = (
                 set(self.inbound_stations) | set(self.sorting_stations) | set(self.charger_stations)
@@ -558,6 +623,12 @@ class FleetAdapterNode(Node):
             rid = self._rmf_participant_id_to_robot.get(int(msg.participant))
             if not rid or rid not in self.missions:
                 return
+            m_it = self.missions[rid]
+            plan_id = int(msg.plan)
+            it_ver = int(msg.itinerary_version)
+            # Enforce monotonic itinerary ordering per plan (ignore out-of-order older messages!)
+            if m_it.rmf_plan_id == plan_id and it_ver < m_it.rmf_itinerary_version:
+                return
             pts: list[list[float]] = []
             for route in msg.itinerary:
                 for wp in route.trajectory.waypoints:
@@ -568,29 +639,262 @@ class FleetAdapterNode(Node):
             if len(pts) > 120:
                 step = max(1, len(pts) // 120)
                 pts = pts[::step] + [pts[-1]]
-            self.missions[rid].rmf_itinerary_xy = pts
-            self.missions[rid].rmf_itinerary_seq += 1
-            m_it = self.missions[rid]
+            prev_plan = m_it.rmf_plan_id
+            m_it.rmf_plan_id = plan_id
+            m_it.rmf_itinerary_version = it_ver
+            m_it.rmf_itinerary_xy = pts
+            m_it.rmf_itinerary_seq += 1
             if m_it.nav_exec is not None and m_it.rmf_itinerary_seq > 1:
                 in_neg = any(rid in s for s in self._active_neg_by_version.values())
-                reason = "rmf_negotiation" if in_neg else "replan_or_progress"
                 if in_neg:
+                    m_it.replan_count += 1
+                    m_it.last_replan_reason = "RMF_NEGOTIATION"
                     self._log_event(
                         "INFO",
                         "NAV_AUDIT",
                         f"[RMF_REPLAN] {rid} mission={m_it.active_task_id or m_it.charge_mission_id or 'idle'} "
                         f"target={m_it.target_wp or '-'} nav_goal={m_it.nav_dest_name or '-'} "
-                        f"itinerary_seq={m_it.rmf_itinerary_seq} cause={reason}",
+                        f"plan={plan_id} ver={it_ver} cause=rmf_negotiation",
                         robot_id=rid,
                         task_id=m_it.active_task_id,
                     )
+                elif prev_plan >= 0 and plan_id != prev_plan:
+                    m_it.replan_count += 1
+                    if not m_it.last_replan_reason:
+                        m_it.last_replan_reason = "RMF_PLAN_UPDATE"
+
+    def _on_rmf_itinerary_extend(self, msg: ItineraryExtend) -> None:
+        with self._lock:
+            rid = self._rmf_participant_id_to_robot.get(int(msg.participant))
+            if not rid or rid not in self.missions:
+                return
+            m_it = self.missions[rid]
+            it_ver = int(msg.itinerary_version)
+            if it_ver <= m_it.rmf_itinerary_version:
+                return
+            pts = list(m_it.rmf_itinerary_xy)
+            for route in msg.routes:
+                for wp in route.trajectory.waypoints:
+                    px = round(float(wp.position[0]), 3)
+                    py = round(float(wp.position[1]), 3)
+                    if not pts or math.hypot(px - pts[-1][0], py - pts[-1][1]) >= 0.08:
+                        pts.append([px, py])
+            if len(pts) > 140:
+                step = max(1, len(pts) // 140)
+                pts = pts[::step] + [pts[-1]]
+            m_it.rmf_itinerary_version = it_ver
+            m_it.rmf_itinerary_xy = pts
+            m_it.rmf_itinerary_seq += 1
+
+    def _on_rmf_itinerary_reached(self, msg: ItineraryReached) -> None:
+        with self._lock:
+            rid = self._rmf_participant_id_to_robot.get(int(msg.participant))
+            if not rid or rid not in self.missions:
+                return
+            m_it = self.missions[rid]
+            if int(msg.plan) == m_it.rmf_plan_id:
+                # Trigger lightweight route re-trim on checkpoint progress
+                m_it.mission_route_cache_key = ()
+
+    def _on_rmf_itinerary_delay(self, msg: ItineraryDelay) -> None:
+        with self._lock:
+            rid = self._rmf_participant_id_to_robot.get(int(msg.participant))
+            if not rid or rid not in self.missions:
+                return
+            delay_s = float(msg.delay) * 1e-9
+            if delay_s >= 3.0:
+                m = self.missions[rid]
+                if m.negotiation_state == "NONE":
+                    m.negotiation_state = "DELAYED"
 
     def _on_rmf_itinerary_clear(self, msg: ItineraryClear) -> None:
         with self._lock:
             rid = self._rmf_participant_id_to_robot.get(int(msg.participant))
             if rid and rid in self.missions:
-                self.missions[rid].rmf_itinerary_xy = []
-                self.missions[rid].rmf_itinerary_seq += 1
+                m = self.missions[rid]
+                m.rmf_itinerary_xy = []
+                m.rmf_plan_id = -1
+                m.rmf_itinerary_version = -1
+                m.rmf_itinerary_seq += 1
+
+    def _on_rmf_mutex_states(self, msg: MutexGroupStates) -> None:
+        """Synchronize live native Open-RMF mutex_group_supervisor locks into TrafficCoordinator."""
+        with self._lock:
+            owners: dict[str, str] = {}
+            for asgn in msg.assignments:
+                group = str(asgn.group)
+                owner = self._rmf_participant_id_to_robot.get(int(asgn.claimant), f"rmf_p{asgn.claimant}")
+                if group:
+                    owners[group] = owner
+            self._rmf_mutex_owners = owners
+            self.traffic.mutex_owners = dict(owners)
+
+    def _on_robot_obstacle_status(self, msg: String) -> None:
+        """
+        Sensor-driven LiDAR blockage feedback from `amr_robot_agent` (ZERO ground-truth obstacle input!).
+        Distinguishes temporary dynamic avoidance (pedestrian/AMR yield) from a persistent blocked aisle
+        and coordinates global Open-RMF rerouting via `limit_lane_speeds()`.
+        """
+        try:
+            data = json.loads(msg.data)
+        except Exception:
+            return
+        rid = str(data.get("robot_id", ""))
+        if not rid or rid not in self.missions:
+            return
+        with self._lock:
+            m = self.missions[rid]
+            blocked = bool(data.get("blocked", False))
+            dur_s = float(data.get("front_blocked_s", 0.0))
+            min_front = float(data.get("min_front_range_m", 10.0))
+            m.lidar_blocked_s = dur_s if blocked else 0.0
+            m.lidar_min_front_m = min_front
+            if not blocked or dur_s < 5.0:
+                return
+            # In AGV baseline mode, do NOT perform intelligent global aisle rerouting (demonstrates AMR advantage!)
+            if self.task_engine.coordination_mode == "agv_baseline":
+                return
+            now_sim = self._now_sim()
+            if (now_sim - m._last_lidar_block_replan_s) < 12.0:
+                return
+            if not m.nav_dest_name or m.nav_exec is None:
+                return
+            rx, ry = float(m.telemetry.get("x", 0.0)), float(m.telemetry.get("y", 0.0))
+            ryaw = float(m.telemetry.get("yaw", 0.0))
+            # Check if another AMR is directly ahead (< 2.0m in front cone) — if so, it's AMR traffic, not a static barricade!
+            for other_id, om in self.missions.items():
+                if other_id == rid:
+                    continue
+                ox, oy = float(om.telemetry.get("x", 0.0)), float(om.telemetry.get("y", 0.0))
+                d_other = math.hypot(ox - rx, oy - ry)
+                if d_other < 2.1:
+                    ang = math.atan2(oy - ry, ox - rx)
+                    rel = abs(math.atan2(math.sin(ang - ryaw), math.cos(ang - ryaw)))
+                    if rel < 0.9:
+                        return
+            # Identify the physically blocked corridor lane ahead (never block terminal station spurs!)
+            lane = self.traffic.find_lane_containing_point(rx, ry, target_wp=m.nav_dest_name, max_dist_m=1.8)
+            if not lane:
+                return
+            u, v = lane
+            if u in self._terminal_station_names or v in self._terminal_station_names:
+                return
+            if (u, v) in self.traffic.blocked_edges:
+                return
+            # Coordinate global aisle avoidance with native Open-RMF + trigger replan!
+            m._last_lidar_block_replan_s = now_sim
+            if self._set_corridor_blocked(u, v, True, reason=f"LIDAR_OBSTRUCTION({rid},d={min_front:.2f}m)", bidirectional=True):
+                m.replan_count += 1
+                m.last_replan_reason = f"BLOCKED_AISLE_LIDAR({u}<->{v})"
+                m.negotiation_state = "REROUTING"
+                self._log_event(
+                    "WARN",
+                    "AMR_REPLAN",
+                    f"[AMR_REPLAN] {rid} LiDAR detected sustained blockage ({dur_s:.1f}s, {min_front:.2f}m) "
+                    f"on corridor {u}<->{v} -> applied Open-RMF lane avoidance & global reroute",
+                    robot_id=rid,
+                    task_id=m.active_task_id,
+                )
+                self._trigger_replan_affected(reason=f"BLOCKED_AISLE({u}<->{v})", blocked_edge=(u, v), force_robot=rid)
+
+    def _set_corridor_blocked(
+        self, u: str, v: str, blocked: bool, reason: str = "", bidirectional: bool = True
+    ) -> bool:
+        """
+        Coordinate corridor blockage globally across Open-RMF (`limit_lane_speeds` -> 0.02 m/s,
+        avoiding rmf_traffic 2.7.3 `close_lanes` RAM leak) AND TrafficCoordinator route previews.
+        """
+        if u not in self.traffic.waypoints or v not in self.traffic.waypoints:
+            return False
+        if not self.traffic.graph.has_edge(u, v) and not self.traffic.graph.has_edge(v, u):
+            return False
+        self.traffic.set_edge_blocked(u, v, blocked, reason=reason, bidirectional=bidirectional)
+        pairs = [(u, v)]
+        if bidirectional and self.traffic.graph.has_edge(v, u):
+            pairs.append((v, u))
+
+        lane_indices: list[int] = []
+        for pu, pv in pairs:
+            lane_indices.extend(self._rmf_edge_to_lanes.get((pu, pv), []))
+        lane_indices = sorted(set(lane_indices))
+
+        if self.rmf_adapter_active and self.rmf_easy_fleet is not None and lane_indices:
+            try:
+                import rmf_adapter as adpt
+
+                more = self.rmf_easy_fleet.more()
+                if blocked:
+                    reqs = [adpt.fleet_update_handle.SpeedLimitRequest(li, 0.02) for li in lane_indices]
+                    more.limit_lane_speeds(reqs)
+                    self._rmf_slowed_lanes[(u, v)] = (lane_indices, reason, self._now_sim())
+                else:
+                    more.remove_speed_limits(lane_indices)
+                    self._rmf_slowed_lanes.pop((u, v), None)
+                    self._rmf_slowed_lanes.pop((v, u), None)
+            except Exception as exc:
+                self.get_logger().warning(f"RMF lane speed-limit update failed for {u}<->{v}: {exc}")
+        elif not blocked:
+            self._rmf_slowed_lanes.pop((u, v), None)
+            self._rmf_slowed_lanes.pop((v, u), None)
+
+        # Invalidate route caches so Dashboard RMF Planned Route updates immediately!
+        for om in self.missions.values():
+            om.mission_route_cache_key = ()
+        return True
+
+    def _trigger_replan_affected(
+        self, reason: str, blocked_edge: tuple[str, str] | None = None, force_robot: str = ""
+    ) -> None:
+        """
+        Surgically replan ONLY robots whose active route/goal uses `blocked_edge` (or `force_robot`),
+        preventing unnecessary global pause/negotiation storms on unaffected highways!
+        """
+        bu, bv = blocked_edge if blocked_edge else ("", "")
+        for rid, om in self.missions.items():
+            if om.easy_handle is None or not (om.nav_exec is not None or om.active_task_id):
+                continue
+            affected = (rid == force_robot) or (blocked_edge is None)
+            if not affected and blocked_edge is not None:
+                if om.nav_dest_name in (bu, bv):
+                    affected = True
+                elif bu in om.route_preview and bv in om.route_preview:
+                    affected = True
+            if not affected:
+                continue
+            try:
+                om.nav_cmd_sent_key = ""
+                om.easy_handle.more().replan()
+                om.replan_count += 1
+                om.last_replan_reason = reason
+            except Exception:
+                pass
+
+    def _set_mission_leg(self, m: RobotMissionState, leg_id: str, target_wp: str) -> None:
+        """
+        Phase 7.7 P0 Atomic Mission-Leg Switch:
+        Whenever a robot starts a new task, transitions pickup -> dropoff, starts charging,
+        starts vacating, or goes idle, atomically clear stale RMF itinerary & Nav2 path so
+        ZERO segments from an older task/leg can ever contaminate the new RMF Planned Route!
+        """
+        if m.mission_leg_id == leg_id and m.target_wp == target_wp:
+            return
+        m.mission_leg_id = leg_id
+        m.target_wp = target_wp
+        m.rmf_itinerary_xy = []
+        m.rmf_plan_id = -1
+        m.rmf_itinerary_version = -1
+        m.rmf_itinerary_seq += 1
+        m.rmf_confirmed_route_xy = []
+        m.graph_preview_route_xy = []
+        m.mission_route_xy = []
+        m.mission_route_source = "none"
+        m.mission_route_cache_key = ()
+        m.mission_route_seq += 1
+        m.route_preview = []
+        m.nav2_path_xy = []
+        m.nav2_path_seq += 1
+        if target_wp:
+            self._refresh_mission_route(m)
 
     def _on_nav2_plan(self, robot_id: str, msg: NavPath) -> None:
         pts: list[list[float]] = []
@@ -612,6 +916,54 @@ class FleetAdapterNode(Node):
             if m is not None:
                 m.nav2_path_xy = pts
                 m.nav2_path_seq += 1
+                # Phase 7.7 P1: Distinguish local avoidance vs full corridor blockage (ZERO rogue Nav2 aisle detours!).
+                # If Nav2's own LiDAR-updated costmap forces a detour > max(2.2 * direct, direct + 6.0m) around a
+                # rack block to reach an adjacent RMF waypoint, intercept and coordinate global rerouting via Open-RMF!
+                if (
+                    len(pts) >= 4
+                    and m.nav_exec is not None
+                    and m.nav_dest_xyyaw is not None
+                    and m.nav_dest_name
+                    and self.task_engine.coordination_mode != "agv_baseline"
+                ):
+                    rx = float(m.telemetry.get("x", 0.0))
+                    ry = float(m.telemetry.get("y", 0.0))
+                    gx, gy, _ = m.nav_dest_xyyaw
+                    direct_d = math.hypot(gx - rx, gy - ry)
+                    plan_len = sum(
+                        math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1])
+                        for i in range(len(pts) - 1)
+                    )
+                    now_sim = self._now_sim()
+                    if (
+                        1.2 <= direct_d <= 8.5
+                        and plan_len > max(direct_d * 2.2, direct_d + 6.0)
+                        and (now_sim - m._last_lidar_block_replan_s) >= 10.0
+                    ):
+                        lane = self.traffic.find_lane_containing_point(rx, ry, target_wp=m.nav_dest_name, max_dist_m=1.8)
+                        if (
+                            lane
+                            and lane[0] not in self._terminal_station_names
+                            and lane[1] not in self._terminal_station_names
+                            and lane not in self.traffic.blocked_edges
+                        ):
+                            m._last_lidar_block_replan_s = now_sim
+                            u, v = lane
+                            if self._set_corridor_blocked(
+                                u, v, True, reason=f"NAV2_LIDAR_BLOCKED({robot_id},plan={plan_len:.1f}m/direct={direct_d:.1f}m)", bidirectional=True
+                            ):
+                                m.replan_count += 1
+                                m.last_replan_reason = f"BLOCKED_AISLE_COSTMAP({u}<->{v})"
+                                m.negotiation_state = "REROUTING"
+                                self._log_event(
+                                    "WARN",
+                                    "AMR_REPLAN",
+                                    f"[AMR_REPLAN] {robot_id} Nav2 costmap detected blocked corridor {u}<->{v} "
+                                    f"(plan={plan_len:.1f}m vs direct={direct_d:.1f}m) -> coordinated Open-RMF global reroute",
+                                    robot_id=robot_id,
+                                    task_id=m.active_task_id,
+                                )
+                                self._trigger_replan_affected(reason=f"BLOCKED_AISLE({u}<->{v})", blocked_edge=(u, v), force_robot=robot_id)
 
     def _on_rmf_neg_notice(self, msg: NegotiationNotice) -> None:
         with self._lock:
@@ -748,11 +1100,11 @@ class FleetAdapterNode(Node):
                                     robots=self._build_robot_resource_views(),
                                 )
                             am.active_task_id = wms_tid
-                            am.target_wp = task.pickup_station
                             am.vacating_to_wp = ""
                             am.vacating_rmf_task_id = ""
                             am.wait_mission_id = ""
                             am.waiting_for_free_wait_bay = False
+                            self._set_mission_leg(am, f"{wms_tid}:TO_PICKUP:{task.pickup_station}", task.pickup_station)
                         self._log_event(
                             "INFO",
                             "TASK",
@@ -900,41 +1252,55 @@ class FleetAdapterNode(Node):
 
     def _refresh_mission_route(self, m: RobotMissionState) -> None:
         """
-        Build & cache the full remaining mission-leg route to `m.target_wp` (Phase 7.5 P0).
-        Only recomputes when current_wp, mission destination, RMF itinerary version, or blocked zones change.
+        Build & cache the atomic, loop-free remaining mission-leg route to `m.target_wp` (Phase 7.7 P0).
+        Separates confirmed Open-RMF itinerary from unconfirmed directed-graph preview and trims
+        passed segments continuously without leaking stale routes across legs or tasks.
         """
         dest_wp = m.target_wp
         if not dest_wp or dest_wp not in self.traffic.waypoints:
-            if m.mission_route_xy:
+            if m.mission_route_xy or m.rmf_confirmed_route_xy or m.graph_preview_route_xy:
                 m.mission_route_xy = []
+                m.rmf_confirmed_route_xy = []
+                m.graph_preview_route_xy = []
                 m.mission_route_source = "none"
                 m.mission_route_seq += 1
                 m.route_preview = []
                 m.mission_route_cache_key = ()
             return
 
-        blocked_key = tuple(sorted(self.traffic.blocked_zones.keys()))
-        cache_key = (m.current_wp, dest_wp, m.rmf_itinerary_seq, blocked_key)
+        blocked_key = (
+            tuple(sorted(self.traffic.blocked_zones.keys())),
+            tuple(sorted(self.traffic.blocked_edges.keys())),
+        )
+        nav_goal_key = m.nav_dest_name
+        rx = float(m.telemetry.get("x", 0.0))
+        ry = float(m.telemetry.get("y", 0.0))
+        # Quantize pose cell (0.35m) so passed itinerary prefix trims cleanly as robot advances
+        pose_cell = (int(round(rx / 0.35)), int(round(ry / 0.35)))
+        cache_key = (m.mission_leg_id, m.current_wp, dest_wp, nav_goal_key, m.rmf_itinerary_seq, blocked_key, pose_cell)
         if cache_key == m.mission_route_cache_key and m.mission_route_xy:
             return
 
-        rx = float(m.telemetry.get("x", 0.0))
-        ry = float(m.telemetry.get("y", 0.0))
-        pts, src, wps = build_mission_leg_route(
-            self.traffic,
-            (rx, ry),
-            m.current_wp,
-            dest_wp,
-            m.rmf_itinerary_xy,
+        nav_xy = (m.nav_dest_xyyaw[0], m.nav_dest_xyyaw[1]) if m.nav_dest_xyyaw is not None else None
+        bundle = build_mission_leg_route_bundle(
+            traffic=self.traffic,
+            robot_xy=(rx, ry),
+            current_wp=m.current_wp,
+            mission_dest_wp=dest_wp,
+            rmf_itinerary_xy=m.rmf_itinerary_xy,
+            nav_dest_xy=nav_xy,
+            blocked_edges=set(self.traffic.blocked_edges.keys()),
         )
         m.mission_route_cache_key = cache_key
-        m.mission_route_source = src
-        if wps:
-            m.route_preview = wps
+        m.mission_route_source = bundle.route_source
+        m.rmf_confirmed_route_xy = bundle.rmf_confirmed_xy
+        m.graph_preview_route_xy = bundle.graph_preview_xy
+        if bundle.route_waypoints:
+            m.route_preview = bundle.route_waypoints
         elif m.current_wp in self.traffic.waypoints:
             m.route_preview = [m.current_wp, dest_wp]
-        if pts != m.mission_route_xy:
-            m.mission_route_xy = pts
+        if bundle.full_route_xy != m.mission_route_xy:
+            m.mission_route_xy = bundle.full_route_xy
             m.mission_route_seq += 1
 
     def _log_event(
@@ -968,9 +1334,29 @@ class FleetAdapterNode(Node):
             if not m:
                 return
             now_wall = time.time()
-            m.last_telemetry_sim_s = self._now_sim()
+            now_sim = self._now_sim()
+            if self._sim_start_s <= 0.0 and now_sim > 0.05:
+                self._sim_start_s = now_sim
+            m.last_telemetry_sim_s = now_sim
             m.last_telemetry_wall_s = now_wall
-            near_wp = self.traffic.nearest_waypoint(float(msg.x), float(msg.y))
+            rx_f, ry_f = float(msg.x), float(msg.y)
+            # Track exact loaded vs empty (deadhead) distance & active mission utilization
+            if m._prev_pose_xy is not None:
+                step = math.hypot(rx_f - m._prev_pose_xy[0], ry_f - m._prev_pose_xy[1])
+                if 0.002 <= step < 1.5:
+                    if msg.has_payload:
+                        m.loaded_distance_m += step
+                    else:
+                        m.empty_distance_m += step
+            m._prev_pose_xy = (rx_f, ry_f)
+            if m._last_util_sim_s > 0.0 and now_sim > m._last_util_sim_s:
+                dt_u = min(1.0, now_sim - m._last_util_sim_s)
+                if m.active_task_id or msg.state in ("NAVIGATING", "PICKING_UP", "DROPPING_OFF", "WAITING_TRAFFIC"):
+                    m.active_mission_time_s += dt_u
+            m._last_util_sim_s = now_sim
+            elapsed_total = max(1.0, now_sim - self._sim_start_s) if self._sim_start_s > 0.0 else 1.0
+            util_pct = round(min(100.0, (m.active_mission_time_s / elapsed_total) * 100.0), 1)
+            near_wp = self.traffic.nearest_waypoint(rx_f, ry_f)
             m.current_wp = near_wp
             # Clear stale Nav2 path when robot is stationary/idle/charging
             if msg.state in ("IDLE", "CHARGING", "PICKING_UP", "DROPPING_OFF", "SAFE_STOP", "FAULT"):
@@ -1012,17 +1398,30 @@ class FleetAdapterNode(Node):
                 "mission_destination_xy": mission_dest_xy,
                 "current_nav_goal_xy": current_nav_goal_xy,
                 "route_waypoints": list(m.route_preview),
+                "mission_leg_id": m.mission_leg_id,
                 "mission_route": list(m.mission_route_xy),
+                "rmf_confirmed_route": list(m.rmf_confirmed_route_xy),
+                "graph_preview_route": list(m.graph_preview_route_xy),
                 "mission_route_seq": m.mission_route_seq,
                 "mission_route_source": m.mission_route_source,
                 "rmf_itinerary": list(m.rmf_itinerary_xy),
                 "rmf_itinerary_seq": m.rmf_itinerary_seq,
+                "rmf_plan_id": m.rmf_plan_id,
+                "rmf_itinerary_version": m.rmf_itinerary_version,
                 "nav2_path": list(m.nav2_path_xy),
                 "nav2_path_seq": m.nav2_path_seq,
                 "target_xy": target_xy,
                 "is_vacating": bool(m.vacating_to_wp),
                 "idle_reason": m.idle_reason,
                 "idle_reason_detail": m.idle_reason_detail,
+                "blocking_resource": m.blocking_resource,
+                "blocking_robot": m.blocking_robot,
+                "negotiation_state": m.negotiation_state,
+                "replan_count": m.replan_count,
+                "last_replan_reason": m.last_replan_reason,
+                "loaded_distance_m": round(m.loaded_distance_m, 2),
+                "empty_distance_m": round(m.empty_distance_m, 2),
+                "utilization_pct": util_pct,
                 "pose_wall_ts": round(now_wall, 4),
                 "distance_traveled_m": round(msg.distance_traveled_m, 2),
                 "waiting_time_s": round(msg.waiting_time_s, 2),
@@ -1272,11 +1671,11 @@ class FleetAdapterNode(Node):
 
         try:
             m.easy_handle.more().submit_direct_request(req_json, req_id, _on_direct_resp)
-            m.target_wp = target_wp
             if is_vacate:
                 m.vacating_to_wp = target_wp
                 m.wait_mission_id = wait_mission_id
                 m.waiting_for_free_wait_bay = False
+            self._set_mission_leg(m, f"{category_tag}:{wait_mission_id or req_id}:{target_wp}", target_wp)
             return True
         except Exception as exc:
             if is_vacate and target_wp in self.resources.waiting_bays:
@@ -1381,10 +1780,10 @@ class FleetAdapterNode(Node):
         m.active_task_id = ctask.task_id
         m.assigned_charger = charger
         m.charge_mission_id = mission_token
-        m.target_wp = charger
         m.charge_complete_pending_vacate = False
         m.charge_nav_failed_flag = False
         m.waiting_for_free_wait_bay = False
+        self._set_mission_leg(m, f"{ctask.task_id}:TO_CHARGER:{charger}", charger)
         return True
 
     def _complete_charge_preempt(self, m: RobotMissionState, cancel_confirmed: bool) -> None:
@@ -1462,12 +1861,7 @@ class FleetAdapterNode(Node):
         m.active_task_id = ""
         m.assigned_charger = ""
         m.charge_mission_id = ""
-        m.target_wp = ""
-        m.route_preview = []
-        m.rmf_itinerary_xy = []
-        m.rmf_itinerary_seq += 1
-        m.nav2_path_xy = []
-        m.nav2_path_seq += 1
+        self._set_mission_leg(m, "", "")
         m.charge_complete_pending_vacate = True
         m.vacating_from_charger = actual_charger if actual_charger in self.resources.chargers else ""
         m.charge_completed_sim_s = now_sim
@@ -1657,11 +2051,12 @@ class FleetAdapterNode(Node):
                 task_id=starved.task_id,
             )
 
-        # Count available eligible robots (idle or vacating, healthy, battery >= low, commissioned)
+        # Count available eligible robots (idle or vacating, healthy, battery >= low, commissioned, not on direct waypoint)
         eligible_robots = [
             rid
             for rid, m in self.missions.items()
             if not m.active_task_id
+            and not (m.target_wp and not m.vacating_to_wp)
             and not m.decommissioned
             and m.commission_accept_dispatched
             and not m.telemetry.get("software_stopped")
@@ -1739,31 +2134,15 @@ class FleetAdapterNode(Node):
         if open_slots <= 0:
             return
 
-        # Station capacity=1 guard on BOTH pickup AND dropoff bays.
-        # IMPORTANT (Phase 7.2 P0 fix): Only treat physically occupied bays as blocked when occupied
-        # by an IMMOVABLE / BUSY robot (active task, carrying payload, stopped, faulted, charging,
-        # or decommissioned). An IDLE available robot sitting at SORTING_* can immediately leave
-        # when awarded its next task OR will auto-vacate to a waiting bay in <= 3s!
-        immovable_occupied_stations: set[str] = set()
-        for m in self.missions.values():
-            if m.current_wp not in self.inbound_stations and m.current_wp not in self.sorting_stations:
-                continue
-            wp = self.traffic.waypoints.get(m.current_wp)
-            if wp is None:
-                continue
-            dist_wp = math.hypot(float(m.telemetry["x"]) - wp.x, float(m.telemetry["y"]) - wp.y)
-            if dist_wp > 0.85:
-                continue
-            is_immovable_or_busy = bool(
-                m.active_task_id
-                or m.decommissioned
-                or m.telemetry.get("software_stopped")
-                or not m.telemetry.get("connected", True)
-                or m.telemetry.get("has_payload")
-                or m.telemetry.get("state") in ("FAULT", "SAFE_STOP", "CHARGING", "PICKING_UP", "DROPPING_OFF")
-            )
-            if is_immovable_or_busy:
-                immovable_occupied_stations.add(m.current_wp)
+        # Station capacity=1 guard on BOTH pickup AND dropoff bays backed by unified OBB physical
+        # occupancy in StationResourceManager (Phase 7.7 P0: NEVER dispatch a second robot into an
+        # INBOUND/SORTING bay until the departing robot's footprint has cleared >= 0.25m!).
+        phys_busy_inbounds = {
+            sid for sid in self.inbound_stations if self.resources.is_work_station_physically_busy(sid)
+        }
+        phys_busy_sortings = {
+            sid for sid in self.sorting_stations if self.resources.is_work_station_physically_busy(sid)
+        }
 
         busy_pickups = {
             t.pickup_station
@@ -1771,17 +2150,70 @@ class FleetAdapterNode(Node):
             if t.source != "charging"
             and t.status in ("DISPATCHED", "ASSIGNED", "PICKING_UP")
             and t.phase in ("TO_PICKUP", "PICKING_UP")
-        } | (immovable_occupied_stations & set(self.inbound_stations))
+        } | phys_busy_inbounds
         busy_dropoffs = {
             t.dropoff_station
             for t in self.task_engine.tasks.values()
             if t.source != "charging"
             and t.status in ("DISPATCHED", "ASSIGNED", "PICKING_UP", "IN_TRANSIT", "DROPPING_OFF")
-        } | (immovable_occupied_stations & set(self.sorting_stations))
+        } | phys_busy_sortings
         self._last_busy_pickups = set(busy_pickups)
         self._last_busy_dropoffs = set(busy_dropoffs)
 
-        for task in self.task_engine.pending_tasks_sorted():
+        # Build directed-graph route distance helper & live corridor congestion counts
+        eligible_robot_views: dict[str, dict[str, Any]] = {}
+        for rid in eligible_robots:
+            m = self.missions[rid]
+            eligible_robot_views[rid] = {
+                "battery_pct": float(m.telemetry.get("battery_pct", 100.0)),
+                "current_waypoint": m.current_wp,
+                "completed_count": m.completed_tasks_count,
+            }
+
+        corridor_congestion: dict[str, int] = {}
+        for om in self.missions.values():
+            if om.active_task_id and om.target_wp:
+                corridor_congestion[om.target_wp] = corridor_congestion.get(om.target_wp, 0) + 1
+
+        _dist_cache: dict[tuple[str, str], float] = {}
+
+        def _graph_dist(u: str, v: str) -> float:
+            key = (u, v)
+            if key in _dist_cache:
+                return _dist_cache[key]
+            if not u or not v or u not in self.traffic.waypoints or v not in self.traffic.waypoints:
+                _dist_cache[key] = -1.0
+                return -1.0
+            if u == v:
+                _dist_cache[key] = 0.0
+                return 0.0
+            avoid = (set(self.inbound_stations) | set(self.sorting_stations) | set(self.charger_stations) | set(self.waiting_stations)) - {u, v}
+            path = self.traffic.plan_route(u, v, avoid_waypoints=avoid)
+            if not path or path[-1] != v:
+                _dist_cache[key] = -1.0
+                return -1.0
+            d = self.traffic.route_distance(path)
+            _dist_cache[key] = d
+            return d
+
+        feasible_pending = [
+            t
+            for t in self.task_engine.pending_tasks_sorted()
+            if t.pickup_station not in busy_pickups and t.dropoff_station not in busy_dropoffs
+        ]
+        batch = self.task_engine.select_dispatch_batch(
+            feasible_tasks=feasible_pending,
+            eligible_robots=eligible_robot_views,
+            route_distance_fn=_graph_dist,
+            charger_stations=self.charger_stations,
+            busy_pickups=busy_pickups,
+            busy_dropoffs=busy_dropoffs,
+            max_dispatch=open_slots,
+            now_s=now_sim,
+            corridor_congestion=corridor_congestion,
+        )
+
+        for task, rec_rid, alloc_info in batch:
             if open_slots <= 0:
                 break
             if task.pickup_station in busy_pickups or task.dropoff_station in busy_dropoffs:
@@ -1793,59 +2225,126 @@ class FleetAdapterNode(Node):
             task.started_time = now_sim
             self._req_to_wms_task[req_id] = task.task_id
 
-            rmf_req = ApiRequest()
-            rmf_req.request_id = req_id
-            rmf_req.json_msg = json.dumps({
-                "type": "dispatch_task_request",
-                "request": {
-                    "category": "compose",
-                    "description": {
-                        "category": "warehouse_sorting",
-                        "phases": [
-                            {"activity": {"category": "go_to_place", "description": task.pickup_station}},
-                            {
-                                "activity": {
-                                    "category": "perform_action",
-                                    "description": {
-                                        "unix_millis_action_duration_estimate": 2000,
-                                        "category": "pickup",
-                                        "description": {
-                                            "wms_task_id": task.task_id,
-                                            "parcel_id": task.parcel_id,
-                                            "station": task.pickup_station,
-                                        },
-                                    },
-                                }
+            compose_desc = {
+                "category": "warehouse_sorting",
+                "phases": [
+                    {"activity": {"category": "go_to_place", "description": task.pickup_station}},
+                    {
+                        "activity": {
+                            "category": "perform_action",
+                            "description": {
+                                "unix_millis_action_duration_estimate": 2000,
+                                "category": "pickup",
+                                "description": {
+                                    "wms_task_id": task.task_id,
+                                    "parcel_id": task.parcel_id,
+                                    "station": task.pickup_station,
+                                },
                             },
-                            {"activity": {"category": "go_to_place", "description": task.dropoff_station}},
-                            {
-                                "activity": {
-                                    "category": "perform_action",
-                                    "description": {
-                                        "unix_millis_action_duration_estimate": 1500,
-                                        "category": "dropoff",
-                                        "description": {
-                                            "wms_task_id": task.task_id,
-                                            "parcel_id": task.parcel_id,
-                                            "station": task.dropoff_station,
-                                        },
-                                    },
-                                }
-                            },
-                        ],
+                        }
                     },
+                    {"activity": {"category": "go_to_place", "description": task.dropoff_station}},
+                    {
+                        "activity": {
+                            "category": "perform_action",
+                            "description": {
+                                "unix_millis_action_duration_estimate": 1500,
+                                "category": "dropoff",
+                                "description": {
+                                    "wms_task_id": task.task_id,
+                                    "parcel_id": task.parcel_id,
+                                    "station": task.dropoff_station,
+                                },
+                            },
+                        }
+                    },
+                ],
+            }
+
+            # In `agv_baseline` mode, dispatch directly to the static round-robin robot via Open-RMF
+            # direct request (still using full Open-RMF traffic schedule & Nav2 safety!).
+            # In `amr_intelligent` mode, use Open-RMF `rmf_task_dispatcher` bidding whenever all
+            # commissioned idle robots are battery-feasible for this task; if any commissioned idle
+            # robot would fail the conservative battery safety margin for this long trip (e.g. 26% SOC
+            # on a cross-warehouse order), award directly to our multi-factor winner `rec_rid` so a
+            # borderline-battery robot NEVER steals an infeasible task!
+            loaded_d = _graph_dist(task.pickup_station, task.dropoff_station)
+            chg_ds = [_graph_dist(task.dropoff_station, cid) for cid in self.charger_stations]
+            valid_chg_d = min([d for d in chg_ds if d > 0.0], default=15.0)
+            has_infeasible_bidder = False
+            if self.task_engine.coordination_mode == "amr_intelligent" and loaded_d > 0.0:
+                for cand_rid, cand_view in eligible_robot_views.items():
+                    if cand_rid == rec_rid:
+                        continue
+                    cd = _graph_dist(str(cand_view.get("current_waypoint", "")), task.pickup_station)
+                    if cd >= 0.0:
+                        req_b = (cd + loaded_d + valid_chg_d) * 0.25 + 5.0
+                        if (float(cand_view.get("battery_pct", 100.0)) - req_b) < self.crit_bat_pct:
+                            has_infeasible_bidder = True
+                            break
+
+            use_direct_for_mode = (
+                (self.task_engine.coordination_mode == "agv_baseline" or has_infeasible_bidder)
+                and rec_rid in self.missions
+                and self.missions[rec_rid].easy_handle is not None
+            )
+            if use_direct_for_mode:
+                rec_m = self.missions[rec_rid]
+                direct_json = {
+                    "category": "compose",
+                    "description": compose_desc,
                     "unix_millis_earliest_start_time": 0,
-                },
-            })
-            self.rmf_api_req_pub.publish(rmf_req)
+                }
+
+                def _on_agv_direct(resp_d: Any, tid_ref: str = task.task_id, r_ref: str = rec_rid) -> None:
+                    with self._lock:
+                        t_obj = self.task_engine.tasks.get(tid_ref)
+                        if not t_obj:
+                            return
+                        if isinstance(resp_d, dict) and resp_d.get("success"):
+                            rmf_tid = str(resp_d.get("state", {}).get("booking", {}).get("id", ""))
+                            if rmf_tid:
+                                t_obj.rmf_task_id = rmf_tid
+                                self._rmf_to_wms_task[rmf_tid] = tid_ref
+                            t_obj.assigned_robot = r_ref
+                            t_obj.status = "ASSIGNED"
+                            t_obj.phase = "TO_PICKUP"
+                            rm = self.missions.get(r_ref)
+                            if rm and not rm.active_task_id:
+                                rm.active_task_id = tid_ref
+                                rm.vacating_to_wp = ""
+                                rm.vacating_rmf_task_id = ""
+                                rm.wait_mission_id = ""
+                                self._set_mission_leg(rm, f"{tid_ref}:TO_PICKUP:{t_obj.pickup_station}", t_obj.pickup_station)
+                        elif t_obj.status == "DISPATCHED":
+                            t_obj.status = "PENDING"
+                            t_obj.started_time = 0.0
+                            t_obj.rmf_request_id = ""
+
+                rec_m.easy_handle.more().submit_direct_request(direct_json, req_id, _on_agv_direct)
+            else:
+                rmf_req = ApiRequest()
+                rmf_req.request_id = req_id
+                rmf_req.json_msg = json.dumps({
+                    "type": "dispatch_task_request",
+                    "request": {
+                        "category": "compose",
+                        "description": compose_desc,
+                        "unix_millis_earliest_start_time": 0,
+                    },
+                })
+                self.rmf_api_req_pub.publish(rmf_req)
+
             busy_pickups.add(task.pickup_station)
             busy_dropoffs.add(task.dropoff_station)
             open_slots -= 1
             self._log_event(
                 "INFO",
                 "RMF",
-                f"Submitted {task.task_id} ({task.parcel_id}) to rmf_task_dispatcher: "
-                f"{task.pickup_station} -> {task.dropoff_station} (P{task.priority})",
+                f"[ALLOC_AUDIT] Submitted {task.task_id} ({task.parcel_id}) {task.pickup_station}->{task.dropoff_station} "
+                f"(P{task.priority}, mode={alloc_info.get('mode')}, rec={rec_rid}, "
+                f"deadhead={alloc_info.get('deadhead_m', '-')}m, bat_margin={alloc_info.get('battery_margin_pct', '-')}%)",
+                robot_id=rec_rid,
                 task_id=task.task_id,
             )
 
@@ -1870,12 +2369,12 @@ class FleetAdapterNode(Node):
         targeted_bays = {
             t.pickup_station
             for t in self.task_engine.tasks.values()
-            if t.source != "charging" and t.status in ("DISPATCHED", "ASSIGNED", "PICKING_UP")
+            if t.source != "charging" and t.status in ("PENDING", "DISPATCHED", "ASSIGNED", "PICKING_UP")
         } | {
             t.dropoff_station
             for t in self.task_engine.tasks.values()
             if t.source != "charging"
-            and t.status in ("DISPATCHED", "ASSIGNED", "PICKING_UP", "IN_TRANSIT", "DROPPING_OFF")
+            and t.status in ("PENDING", "DISPATCHED", "ASSIGNED", "PICKING_UP", "IN_TRANSIT", "DROPPING_OFF")
         }
 
         for rid, m in self.missions.items():
@@ -2064,9 +2563,29 @@ class FleetAdapterNode(Node):
                                     task_id=task.task_id,
                                 )
                         m.active_task_id = ""
-                        m.target_wp = ""
-                        m.route_preview = []
+                        self._set_mission_leg(m, "", "")
+                # Protect faulted/stopped robot's occupied corridor lane in Open-RMF so other AMRs route around it!
+                if (
+                    rid not in self._fault_blocked_edges
+                    and self.task_engine.coordination_mode != "agv_baseline"
+                    and not self.fleet_stopped
+                ):
+                    fx, fy = robot_poses[rid]
+                    flane = self.traffic.find_lane_containing_point(fx, fy, max_dist_m=1.2)
+                    if flane and flane[0] not in self._terminal_station_names and flane[1] not in self._terminal_station_names:
+                        if self._set_corridor_blocked(flane[0], flane[1], True, reason=f"FAULTED_ROBOT({rid})", bidirectional=True):
+                            self._fault_blocked_edges[rid] = {flane}
+                            self._log_event(
+                                "WARN",
+                                "SAFETY",
+                                f"[AMR_REPLAN] Protected corridor {flane[0]}<->{flane[1]} around faulted {rid} -> rerouting active AMRs",
+                                robot_id=rid,
+                            )
+                            self._trigger_replan_affected(reason=f"FAULTED_ROBOT({rid})", blocked_edge=flane)
             else:
+                if rid in self._fault_blocked_edges:
+                    for fu, fv in self._fault_blocked_edges.pop(rid):
+                        self._set_corridor_blocked(fu, fv, False, bidirectional=True)
                 if m.decommissioned and not self.fleet_stopped and m.easy_handle is not None:
                     bat_ok = float(m.telemetry.get("battery_pct", 100.0)) >= self.low_bat_pct
                     self._set_robot_commission_full(m, accept_dispatched=bat_ok, accept_direct=True)
@@ -2108,8 +2627,9 @@ class FleetAdapterNode(Node):
                         m.active_task_id = wms_tid
                         m.vacating_to_wp = ""
                         m.vacating_rmf_task_id = ""
-                        if not m.target_wp:
-                            m.target_wp = task.pickup_station
+                        if not m.target_wp or not m.mission_leg_id.startswith(f"{wms_tid}:"):
+                            leg_phase = "TO_CHARGER" if task.source == "charging" else "TO_PICKUP"
+                            self._set_mission_leg(m, f"{wms_tid}:{leg_phase}:{task.pickup_station}", task.pickup_station)
                         if was_unassigned:
                             self._log_event(
                                 "INFO",
@@ -2144,8 +2664,7 @@ class FleetAdapterNode(Node):
                 m.active_task_id = ""
                 m.assigned_charger = ""
                 m.charge_mission_id = ""
-                m.target_wp = ""
-                m.route_preview = []
+                self._set_mission_leg(m, "", "")
                 m.nav_exec = None
                 m.nav_dest_xyyaw = None
                 m.action_exec = None
@@ -2205,7 +2724,9 @@ class FleetAdapterNode(Node):
                                 atask.phase = "TO_DROPOFF"
                                 atask.status = "IN_TRANSIT"
                                 atask.progress = 0.50
-                                m.target_wp = atask.dropoff_station
+                                self._set_mission_leg(
+                                    m, f"{atask.task_id}:TO_DROPOFF:{atask.dropoff_station}", atask.dropoff_station
+                                )
                             m.action_exec.finished()
                             m.action_exec = None
                             m.action_cmd_sent = False
@@ -2251,13 +2772,9 @@ class FleetAdapterNode(Node):
                                 atask.status = "COMPLETED"
                                 atask.progress = 1.0
                                 atask.completed_time = now_sim
+                                m.completed_tasks_count += 1
                             m.active_task_id = ""
-                            m.target_wp = ""
-                            m.route_preview = []
-                            m.rmf_itinerary_xy = []
-                            m.rmf_itinerary_seq += 1
-                            m.nav2_path_xy = []
-                            m.nav2_path_seq += 1
+                            self._set_mission_leg(m, "", "")
                             m.vacating_to_wp = ""
                             m.vacating_rmf_task_id = ""
                             m.idle_since_sim_s = now_sim
@@ -2358,12 +2875,7 @@ class FleetAdapterNode(Node):
                         m.vacating_to_wp = ""
                         m.vacating_rmf_task_id = ""
                         m.wait_mission_id = ""
-                        m.target_wp = ""
-                        m.route_preview = []
-                        m.rmf_itinerary_xy = []
-                        m.rmf_itinerary_seq += 1
-                        m.nav2_path_xy = []
-                        m.nav2_path_seq += 1
+                        self._set_mission_leg(m, "", "")
                         self._send_agent_cmd(rid, {"action": "idle"})
                     continue
 
@@ -2488,6 +3000,8 @@ class FleetAdapterNode(Node):
             )
             m.nav_cmd_sent_key = ""
             m.last_stalled_sim_s = now_sim
+            m.replan_count += 1
+            m.last_replan_reason = reason
             if m.easy_handle is not None:
                 try:
                     m.easy_handle.more().replan()
@@ -2656,8 +3170,48 @@ class FleetAdapterNode(Node):
 
             m.idle_reason = reason
             m.idle_reason_detail = detail
+            # Populate traffic blocker & negotiation state for Dashboard operational visibility (Phase 7.7)
+            blocker_res = ""
+            blocker_rob = ""
+            neg_st = "NONE"
+            if rid in neg_robots:
+                neg_st = "NEGOTIATING"
+                for rset in self._active_neg_by_version.values():
+                    if rid in rset:
+                        others = sorted(o for o in rset if o != rid)
+                        if others:
+                            blocker_rob = others[0]
+                        break
+            elif m.hold_requested or st == "WAITING_TRAFFIC":
+                neg_st = "WAITING_MUTEX"
+                # Check if next target station/lane mutex is held by another robot
+                if m.nav_dest_name:
+                    mx_cand = f"station_{m.nav_dest_name}"
+                    owner = self._rmf_mutex_owners.get(mx_cand, "")
+                    if owner and owner != rid:
+                        blocker_res = mx_cand
+                        blocker_rob = owner
+                if not blocker_res:
+                    for mx_name, owner in self._rmf_mutex_owners.items():
+                        if owner and owner != rid:
+                            blocker_res = mx_name
+                            blocker_rob = owner
+                            break
+            elif reason in ("PICKUP_STATION_OCCUPIED", "DROPOFF_STATION_OCCUPIED"):
+                blocker_res = detail
+            elif m.lidar_blocked_s >= 1.5:
+                blocker_res = f"LIDAR_OBSTACLE({m.lidar_min_front_m:.2f}m)"
+
+            m.blocking_resource = blocker_res
+            m.blocking_robot = blocker_rob
+            m.negotiation_state = neg_st
             m.telemetry["idle_reason"] = reason
             m.telemetry["idle_reason_detail"] = detail
+            m.telemetry["blocking_resource"] = blocker_res
+            m.telemetry["blocking_robot"] = blocker_rob
+            m.telemetry["negotiation_state"] = neg_st
+            m.telemetry["replan_count"] = m.replan_count
+            m.telemetry["last_replan_reason"] = m.last_replan_reason
 
     def _fleet_tick(self) -> None:
         with self._lock:
@@ -2705,13 +3259,30 @@ class FleetAdapterNode(Node):
         else:
             events_payload = []
 
+        now_sim_snap = self._now_sim()
+        elapsed_sim = max(1.0, now_sim_snap - self._sim_start_s) if self._sim_start_s > 0.0 else 1.0
+        tm_sum = self.task_engine.summary_metrics()
+        tot_loaded = round(sum(m.loaded_distance_m for m in self.missions.values()), 2)
+        tot_empty = round(sum(m.empty_distance_m for m in self.missions.values()), 2)
+        tot_dist = round(tot_loaded + tot_empty, 2)
+        deadhead_pct = round((tot_empty / tot_dist) * 100.0, 1) if tot_dist > 0.1 else 0.0
+        avg_util = round(
+            sum(float(m.telemetry.get("utilization_pct", 0.0)) for m in self.missions.values())
+            / max(1, len(self.missions)),
+            1,
+        )
+        tot_replans = sum(m.replan_count for m in self.missions.values())
+        tot_wait = round(sum(float(m.telemetry.get("waiting_time_s", 0.0)) for m in self.missions.values()), 2)
+        throughput_hr = round((float(tm_sum.get("completed_tasks", 0)) / elapsed_sim) * 3600.0, 1)
+
         snapshot = {
             "timestamp": round(time.time(), 3),
-            "sim_time_s": round(self._now_sim(), 3),
+            "sim_time_s": round(now_sim_snap, 3),
             "fleet_name": self.fleet_name,
             "profile_name": self.profile_name,
             "sim_engine": self.sim_engine,
             "warehouse_layout": self.warehouse_layout_name,
+            "coordination_mode": self.task_engine.coordination_mode,
             "fleet_stopped": self.fleet_stopped,
             "rmf_adapter_active": self.rmf_adapter_active,
             "rmf_metrics": {
@@ -2723,17 +3294,31 @@ class FleetAdapterNode(Node):
                 "negotiations_concluded": self.rmf_negotiations_concluded,
                 "bids_received": self.rmf_bids_received,
                 "tasks_dispatched": self.rmf_tasks_dispatched,
+                "active_mutex_locks": len(self._rmf_mutex_owners),
+            },
+            "amr_metrics": {
+                "coordination_mode": self.task_engine.coordination_mode,
+                "throughput_tasks_per_hr": throughput_hr,
+                "total_distance_m": tot_dist,
+                "loaded_distance_m": tot_loaded,
+                "empty_distance_m": tot_empty,
+                "deadhead_ratio_pct": deadhead_pct,
+                "fleet_utilization_pct": avg_util,
+                "total_waiting_time_s": tot_wait,
+                "total_replans": tot_replans,
+                "blocked_aisle_count": len(self.traffic.blocked_edges),
             },
             "auto_tasks_enabled": self.task_engine.auto_enabled,
             "auto_interval_s": self.task_engine.auto_interval_s,
             "task_seed": self.task_engine.seed,
             "robots": {rid: m.telemetry for rid, m in self.missions.items()},
             "tasks": [t.to_dict() for t in self.task_engine.tasks.values()],
-            "task_metrics": self.task_engine.summary_metrics(),
+            "task_metrics": tm_sum,
             "traffic": {**tr, "nav_detour_count": int(getattr(self, "_nav_detour_count", 0))},
             "chargers": self.resources.chargers_snapshot(),
             "waiting_bays": self.resources.waiting_bays_snapshot(),
-            "charging_queue": self.resources.charging_queue_snapshot(self._now_sim()),
+            "work_stations": self.resources.work_stations_snapshot(),
+            "charging_queue": self.resources.charging_queue_snapshot(now_sim_snap),
             "ros_container_metrics": dict(self._ros_container_metrics),
             "events_seq": self._events_seq,
             "events": events_payload,
@@ -3011,6 +3596,62 @@ class FleetAdapterNode(Node):
                             resp.success, resp.message = True, f"Directing {target} to {wp} via Open-RMF"
                         else:
                             resp.success, resp.message = False, f"Failed to submit Open-RMF direct waypoint {wp} for {target}"
+
+                elif cmd == "set_coordination_mode":
+                    mode = str(payload.get("mode", "amr_intelligent")).strip().lower()
+                    if mode not in ("amr_intelligent", "agv_baseline"):
+                        resp.success, resp.message = False, f"Invalid coordination mode: {mode}"
+                    else:
+                        self.task_engine.coordination_mode = mode
+                        self._log_event("INFO", "SYSTEM", f"Coordination mode set to {mode}")
+                        resp.success, resp.message = True, f"Coordination mode={mode}"
+
+                elif cmd == "set_lane_blocked":
+                    u = str(payload.get("from_wp", "")).strip()
+                    v = str(payload.get("to_wp", "")).strip()
+                    blocked = bool(payload.get("blocked", True))
+                    reason = str(payload.get("reason", "Operator blocked corridor" if blocked else ""))
+                    bidir = bool(payload.get("bidirectional", True))
+                    if self._set_corridor_blocked(u, v, blocked, reason=reason, bidirectional=bidir):
+                        if blocked:
+                            self._trigger_replan_affected(reason=f"BLOCKED_AISLE({u}<->{v})", blocked_edge=(u, v))
+                        self._log_event(
+                            "WARN" if blocked else "INFO",
+                            "AMR_REPLAN",
+                            f"Corridor {u}<->{v} {'BLOCKED' if blocked else 'UNBLOCKED'} ({reason or 'cleared'})",
+                        )
+                        resp.success, resp.message = True, f"Corridor {u}<->{v} blocked={blocked}"
+                    else:
+                        resp.success, resp.message = False, f"Invalid corridor lane {u}->{v}"
+
+                elif cmd == "clear_blocked_lanes":
+                    for (u, v) in list(self.traffic.blocked_edges.keys()):
+                        self._set_corridor_blocked(u, v, False, bidirectional=True)
+                    self._fault_blocked_edges.clear()
+                    resp.success, resp.message = True, "Cleared all blocked corridor lanes"
+
+                elif cmd == "inject_fault":
+                    if target not in self.missions:
+                        resp.success, resp.message = False, f"Unknown robot {target}"
+                    else:
+                        reason = str(payload.get("reason", f"Simulated drive fault on {target}"))
+                        self._send_agent_cmd(target, {"action": "set_fault", "reason": reason})
+                        self.missions[target].nav_cmd_sent_key = ""
+                        self._log_event("ERROR", "SAFETY", f"FAULT injected on {target}: {reason}", robot_id=target)
+                        resp.success, resp.message = True, f"Injected FAULT on {target}"
+
+                elif cmd == "clear_fault":
+                    if target not in self.missions:
+                        resp.success, resp.message = False, f"Unknown robot {target}"
+                    else:
+                        self._send_agent_cmd(target, {"action": "resume_robot"})
+                        m = self.missions[target]
+                        m.nav_cmd_sent_key = ""
+                        m.resume_grace_until_sim_s = self._now_sim() + 2.5
+                        m.telemetry["software_stopped"] = False
+                        m.telemetry["state"] = "IDLE"
+                        self._log_event("INFO", "SAFETY", f"Cleared FAULT on {target}", robot_id=target)
+                        resp.success, resp.message = True, f"Cleared FAULT on {target}"
 
                 else:
                     resp.success, resp.message = False, f"Unsupported command: {cmd}"
