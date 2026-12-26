@@ -230,6 +230,7 @@ class TrafficCoordinator:
         faulted_robots: set[str],
     ) -> None:
         """Keep occupied zones updated, preserve faulted zones, and audit physical OBB + proximity collisions."""
+        prev_blocked_wps = set(self.blocked_zones.keys())
         self.blocked_zones.clear()
         for rid, pose in robot_poses.items():
             rx, ry = float(pose[0]), float(pose[1])
@@ -237,6 +238,11 @@ class TrafficCoordinator:
             if rid in faulted_robots:
                 self.blocked_zones[near] = f"Robot {rid} stopped/faulted - zone held"
                 self.vertex_locks[near] = rid
+        # Release vertex_locks held solely because of a previously faulted robot that has now resumed
+        for wp in prev_blocked_wps:
+            if wp not in self.blocked_zones and wp in self.vertex_locks:
+                if self.vertex_locks[wp] not in faulted_robots:
+                    del self.vertex_locks[wp]
 
         # Check exact OBB footprint overlap (when yaw provided) + center-to-center proximity
         rids = sorted(robot_poses.keys())

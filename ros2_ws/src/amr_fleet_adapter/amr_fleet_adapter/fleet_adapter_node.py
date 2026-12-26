@@ -30,6 +30,16 @@ import threading
 import time
 from typing import Any
 
+from amr_fleet_adapter.resource_manager import (
+    RobotResourceView,
+    StationResourceManager,
+    STATUS_AVAILABLE,
+    STATUS_BLOCKED,
+    STATUS_CHARGING,
+    STATUS_OCCUPIED,
+    STATUS_RESERVED,
+    STATUS_VACATING,
+)
 from amr_fleet_adapter.traffic_coordinator import TrafficCoordinator
 from amr_interfaces.msg import RobotTelemetry, TrafficState
 from amr_interfaces.srv import FleetControl
@@ -64,9 +74,20 @@ class RobotMissionState:
     rmf_itinerary_seq: int = 0
     nav2_path_xy: list[list[float]] = field(default_factory=list)
     nav2_path_seq: int = 0
-    # Post-delivery waiting-bay vacate & real idle diagnostics
+    # Post-delivery / post-charge waiting-bay vacate & real idle diagnostics
     vacating_to_wp: str = ""
     vacating_rmf_task_id: str = ""
+    wait_mission_id: str = ""
+    waiting_for_free_wait_bay: bool = False
+    # Unified charging lifecycle & reservation token tracking (Phase 7.4)
+    charge_mission_id: str = ""
+    charge_complete_pending_vacate: bool = False
+    charge_completed_sim_s: float = 0.0
+    vacating_from_charger: str = ""
+    charge_nav_failures: int = 0
+    charge_failed_chargers: set[str] = field(default_factory=set)
+    charge_nav_failed_flag: bool = False
+    pending_charge_preempt: tuple[str, str, str, float] | None = None  # (old_wms_tid, charger, token, sent_sim_s)
     idle_since_sim_s: float = 0.0
     idle_reason: str = ""
     idle_reason_detail: str = ""
@@ -145,7 +166,11 @@ class FleetAdapterNode(Node):
         self.charger_stations = sorted(stations_by_type["charger"])
         self.waiting_stations = sorted(stations_by_type["waiting"])
         self.charger_coords = [station_coords[c] for c in self.charger_stations]
-        self.charger_occupants: dict[str, str] = {}  # charger_id -> robot_id
+        self.resources = StationResourceManager(
+            traffic=self.traffic,
+            charger_stations=self.charger_stations,
+            waiting_stations=self.waiting_stations,
+        )
 
         self.task_engine = TaskEngine(
             inbound_stations=self.inbound_stations,
@@ -505,6 +530,12 @@ class FleetAdapterNode(Node):
             cancel_wms_tid = self._cancel_req_to_wms_task.pop(msg.request_id, None)
             if cancel_wms_tid:
                 ctask = self.task_engine.tasks.get(cancel_wms_tid)
+                # Check if any robot was waiting for this cancel ACK to start a preempted charge mission
+                preempt_robot: RobotMissionState | None = None
+                for om in self.missions.values():
+                    if om.pending_charge_preempt and om.pending_charge_preempt[0] == cancel_wms_tid:
+                        preempt_robot = om
+                        break
                 if resp.get("success"):
                     self._log_event(
                         "INFO",
@@ -512,7 +543,9 @@ class FleetAdapterNode(Node):
                         f"Open-RMF confirmed cancellation for {cancel_wms_tid}",
                         task_id=cancel_wms_tid,
                     )
-                    if ctask and ctask.rmf_cancel_pending and ctask.status == "DISPATCHED":
+                    if preempt_robot is not None:
+                        self._complete_charge_preempt(preempt_robot, cancel_confirmed=True)
+                    elif ctask and ctask.rmf_cancel_pending and ctask.status == "DISPATCHED":
                         ctask.rmf_cancel_pending = False
                         ctask.status = "PENDING"
                         ctask.started_time = 0.0
@@ -526,7 +559,9 @@ class FleetAdapterNode(Node):
                         f"Open-RMF cancellation response for {cancel_wms_tid}: {resp.get('errors', resp)}",
                         task_id=cancel_wms_tid,
                     )
-                    if ctask:
+                    if preempt_robot is not None:
+                        self._complete_charge_preempt(preempt_robot, cancel_confirmed=False)
+                    elif ctask:
                         ctask.rmf_cancel_pending = False
                 return
 
@@ -575,17 +610,22 @@ class FleetAdapterNode(Node):
                         task.phase = "TO_PICKUP" if task.source != "charging" else "TO_CHARGER"
                         task.started_time = self._now_sim()
                         if not am.active_task_id:
-                            if am.vacating_rmf_task_id and am.easy_handle is not None:
-                                try:
-                                    am.easy_handle.more().cancel_task(
-                                        am.vacating_rmf_task_id, ["preempt_for_wms_task"], lambda _ok: None
-                                    )
-                                except Exception:
-                                    pass
+                            if am.vacating_rmf_task_id:
+                                self._publish_rmf_cancel_task(am.vacating_rmf_task_id, ["preempt_for_wms_task"])
+                            if am.vacating_to_wp:
+                                self.resources.release_wait_reservation(
+                                    am.vacating_to_wp,
+                                    assigned_name,
+                                    self._now_sim(),
+                                    mission_id=am.wait_mission_id,
+                                    robots=self._build_robot_resource_views(),
+                                )
                             am.active_task_id = wms_tid
                             am.target_wp = task.pickup_station
                             am.vacating_to_wp = ""
                             am.vacating_rmf_task_id = ""
+                            am.wait_mission_id = ""
+                            am.waiting_for_free_wait_bay = False
                         self._log_event(
                             "INFO",
                             "TASK",
@@ -716,28 +756,135 @@ class FleetAdapterNode(Node):
             self._log_event("ERROR", "TASK", f"Invalid WMS order: {exc}")
 
     # ==========================================================================
-    # Charger Allocation & Direct Open-RMF Charging Requests
+    # Unified Charger & Waiting Bay Resource Management (Phase 7.4)
     # ==========================================================================
-    def _allocate_free_charger(self, robot_id: str, rx: float, ry: float) -> str | None:
-        for cid, owner in self.charger_occupants.items():
-            if owner == robot_id:
-                return cid
-        free = [c for c in self.charger_stations if c not in self.charger_occupants]
-        if not free:
-            return None
-        chosen = min(
-            free,
-            key=lambda c: math.hypot(
-                self.traffic.waypoints[c].x - rx, self.traffic.waypoints[c].y - ry
-            ),
-        )
-        self.charger_occupants[chosen] = robot_id
-        return chosen
+    def _build_robot_resource_views(self) -> dict[str, RobotResourceView]:
+        views: dict[str, RobotResourceView] = {}
+        for rid, m in self.missions.items():
+            t = m.telemetry
+            active_task = self.task_engine.tasks.get(m.active_task_id) if m.active_task_id else None
+            views[rid] = RobotResourceView(
+                robot_id=rid,
+                x=float(t.get("x", 0.0)),
+                y=float(t.get("y", 0.0)),
+                yaw=float(t.get("yaw", 0.0)),
+                battery_pct=float(t.get("battery_pct", 100.0)),
+                is_charging=bool(t.get("is_charging", False)),
+                state=str(t.get("state", "IDLE")),
+                connected=bool(t.get("connected", True)),
+                software_stopped=bool(t.get("software_stopped", False)),
+                decommissioned=m.decommissioned,
+                has_payload=bool(t.get("has_payload", False)),
+                active_task_id=m.active_task_id,
+                active_task_is_charging=bool(active_task and active_task.source == "charging"),
+                assigned_charger=m.assigned_charger,
+                charge_mission_id=m.charge_mission_id,
+                charge_complete_pending_vacate=m.charge_complete_pending_vacate,
+                vacating_from_charger=m.vacating_from_charger,
+                vacating_to_wp=m.vacating_to_wp,
+                wait_mission_id=m.wait_mission_id,
+                target_wp=m.target_wp,
+                nav_dest_name=m.nav_dest_name,
+                current_wp=m.current_wp,
+            )
+        return views
 
-    def _release_charger(self, robot_id: str) -> None:
-        for cid in list(self.charger_occupants.keys()):
-            if self.charger_occupants[cid] == robot_id:
-                del self.charger_occupants[cid]
+    def _reconcile_resources(self) -> dict[str, RobotResourceView]:
+        now_sim = self._now_sim()
+        views = self._build_robot_resource_views()
+        transitions = self.resources.reconcile(views, now_sim)
+        for st_id, ev_type, msg in transitions:
+            lvl = "WARN" if ev_type == "BLOCKED" else "INFO"
+            cat = "CHARGING" if st_id in self.resources.chargers else "TRAFFIC"
+            self._log_event(lvl, cat, msg)
+        # Clear post-charge vacate marker once robot footprint physically exited its charger bay
+        for rid, m in self.missions.items():
+            if m.vacating_from_charger:
+                phys_chg = self.resources.get_physically_occupied_charger(rid)
+                if phys_chg != m.vacating_from_charger:
+                    m.vacating_from_charger = ""
+                    m.charge_complete_pending_vacate = False
+        return views
+
+    def _allocate_free_charger(
+        self,
+        robot_id: str,
+        avoid_chargers: set[str] | None = None,
+    ) -> tuple[str | None, str]:
+        m = self.missions.get(robot_id)
+        if not m:
+            return None, ""
+        now_sim = self._now_sim()
+        views = self._reconcile_resources()
+        return self.resources.allocate_charger(
+            robot_id=robot_id,
+            start_wp=m.current_wp,
+            robots=views,
+            now_sim=now_sim,
+            preferred_charger=m.default_charger,
+            avoid_chargers=avoid_chargers,
+        )
+
+    def _release_charger_reservation(
+        self, robot_id: str, charger_id: str = "", mission_id: str = ""
+    ) -> None:
+        now_sim = self._now_sim()
+        views = self._build_robot_resource_views()
+        if charger_id:
+            self.resources.release_charger_reservation(
+                charger_id, robot_id, now_sim, mission_id=mission_id, robots=views
+            )
+            return
+        for cid, res in self.resources.chargers.items():
+            if res.reserved_by == robot_id:
+                self.resources.release_charger_reservation(
+                    cid, robot_id, now_sim, mission_id=mission_id, robots=views
+                )
+
+    def _publish_rmf_cancel_task(
+        self, rmf_task_id: str, labels: list[str], wms_task_id: str = ""
+    ) -> str:
+        """
+        Safely cancel any Open-RMF task (dispatched or direct) via `/task_api_requests`.
+        Avoids C++ pybind11 `RobotUpdateHandle.kill_task/cancel_task` callback segfaults
+        observed in `rmf_fleet_adapter_python 2.7.3` when cancelling active `EasyFullControl` actions.
+        """
+        if not rmf_task_id:
+            return ""
+        creq_id = f"cancel-{wms_task_id or rmf_task_id}-{int(time.time() * 1000)}"
+        if wms_task_id:
+            self._cancel_req_to_wms_task[creq_id] = wms_task_id
+        creq = ApiRequest()
+        creq.request_id = creq_id
+        creq.json_msg = json.dumps({
+            "type": "cancel_task_request",
+            "task_id": rmf_task_id,
+            "labels": list(labels),
+        })
+        self.rmf_api_req_pub.publish(creq)
+        return creq_id
+
+    def _set_robot_commission_full(
+        self, m: RobotMissionState, accept_dispatched: bool, accept_direct: bool
+    ) -> None:
+        """Stable Open-RMF Commission update (replaces unstable_decommission/unstable_declare_holding)."""
+        if not self.rmf_adapter_active or m.easy_handle is None:
+            return
+        try:
+            more = m.easy_handle.more()
+            comm = more.commission()
+            comm.accept_dispatched_tasks = accept_dispatched
+            comm.accept_direct_tasks = accept_direct
+            comm.perform_idle_behavior = accept_direct
+            more.set_commission(comm)
+            m.commission_accept_dispatched = accept_dispatched
+            if not accept_dispatched:
+                try:
+                    more.reassign_dispatched_tasks()
+                except Exception:
+                    pass
+        except Exception as exc:
+            self.get_logger().warning(f"Failed to update RMF commission for {m.robot_id}: {exc}")
 
     def _set_robot_dispatch_commission(self, m: RobotMissionState, accept_dispatched: bool) -> None:
         """Use native Open-RMF RobotUpdateHandle Commission to include/exclude robot from task bidding."""
@@ -773,6 +920,7 @@ class FleetAdapterNode(Node):
         target_wp: str,
         category_tag: str = "park_waiting_bay",
         is_vacate: bool = False,
+        wait_mission_id: str = "",
     ) -> bool:
         """
         Submit a valid Open-RMF `compose` direct task containing a single `go_to_place` activity.
@@ -798,7 +946,7 @@ class FleetAdapterNode(Node):
                 ok = isinstance(resp, dict) and bool(resp.get("success"))
                 if ok:
                     rmf_tid = str(resp.get("state", {}).get("booking", {}).get("id", ""))
-                    if is_vacate:
+                    if is_vacate and (not wait_mission_id or m.wait_mission_id == wait_mission_id):
                         m.vacating_rmf_task_id = rmf_tid
                     self._log_event(
                         "INFO",
@@ -807,9 +955,17 @@ class FleetAdapterNode(Node):
                         robot_id=m.robot_id,
                     )
                 else:
-                    if is_vacate:
+                    if is_vacate and (not wait_mission_id or m.wait_mission_id == wait_mission_id):
+                        self.resources.release_wait_reservation(
+                            target_wp,
+                            m.robot_id,
+                            self._now_sim(),
+                            mission_id=wait_mission_id,
+                            robots=self._build_robot_resource_views(),
+                        )
                         m.vacating_to_wp = ""
                         m.vacating_rmf_task_id = ""
+                        m.wait_mission_id = ""
                         if not m.active_task_id:
                             m.target_wp = ""
                     self._log_event(
@@ -824,16 +980,45 @@ class FleetAdapterNode(Node):
             m.target_wp = target_wp
             if is_vacate:
                 m.vacating_to_wp = target_wp
+                m.wait_mission_id = wait_mission_id
+                m.waiting_for_free_wait_bay = False
             return True
         except Exception as exc:
+            if is_vacate and target_wp in self.resources.waiting_bays:
+                self.resources.release_wait_reservation(
+                    target_wp,
+                    m.robot_id,
+                    self._now_sim(),
+                    mission_id=wait_mission_id,
+                    robots=self._build_robot_resource_views(),
+                )
             self.get_logger().warning(f"Failed direct {category_tag} for {m.robot_id} -> {target_wp}: {exc}")
             return False
 
-    def _dispatch_direct_rmf_charge(self, m: RobotMissionState, charger: str, ctask: SortingTask) -> bool:
+    def _dispatch_direct_rmf_charge(
+        self, m: RobotMissionState, charger: str, ctask: SortingTask, mission_token: str
+    ) -> bool:
         if not self.rmf_adapter_active or m.easy_handle is None:
             return False
+        # Cancel any pending waiting-bay vacate before heading to charger
+        if m.vacating_rmf_task_id:
+            self._publish_rmf_cancel_task(m.vacating_rmf_task_id, ["preempt_for_charge"])
+        if m.vacating_to_wp:
+            self.resources.release_wait_reservation(
+                m.vacating_to_wp,
+                m.robot_id,
+                self._now_sim(),
+                mission_id=m.wait_mission_id,
+                robots=self._build_robot_resource_views(),
+            )
+            m.vacating_to_wp = ""
+            m.vacating_rmf_task_id = ""
+            m.wait_mission_id = ""
+
         # Exclude charging robot from Open-RMF sorting task bids until charged!
         self._set_robot_dispatch_commission(m, False)
+        self.resources.dequeue_for_charging(m.robot_id)
+
         bat = float(m.telemetry.get("battery_pct", 25.0))
         est_charge_ms = max(45000, int(max(10.0, self.full_bat_pct - bat) * 2000))
         req_id = f"chg-{ctask.task_id}-{int(time.time()*1000)}"
@@ -855,6 +1040,7 @@ class FleetAdapterNode(Node):
                                     "wms_task_id": ctask.task_id,
                                     "charger": charger,
                                     "robot_id": m.robot_id,
+                                    "mission_token": mission_token,
                                 },
                             },
                         }
@@ -866,6 +1052,13 @@ class FleetAdapterNode(Node):
 
         def _on_direct_resp(resp: Any) -> None:
             with self._lock:
+                # Stale callback protection: ignore if robot has moved on to a newer charge mission!
+                if m.charge_mission_id != mission_token:
+                    if isinstance(resp, dict) and resp.get("success"):
+                        late_tid = str(resp.get("state", {}).get("booking", {}).get("id", ""))
+                        if late_tid:
+                            self._publish_rmf_cancel_task(late_tid, ["stale_charge_callback"])
+                    return
                 if isinstance(resp, dict) and resp.get("success"):
                     rmf_tid = str(resp.get("state", {}).get("booking", {}).get("id", ""))
                     if rmf_tid:
@@ -878,8 +1071,9 @@ class FleetAdapterNode(Node):
                     if m.active_task_id == ctask.task_id:
                         m.active_task_id = ""
                         m.assigned_charger = ""
+                        m.charge_mission_id = ""
                         m.target_wp = ""
-                    self._release_charger(m.robot_id)
+                    self._release_charger_reservation(m.robot_id, charger_id=charger, mission_id=mission_token)
                     self._log_event(
                         "WARN",
                         "CHARGING",
@@ -891,13 +1085,133 @@ class FleetAdapterNode(Node):
         m.easy_handle.more().submit_direct_request(req_json, req_id, _on_direct_resp)
         m.active_task_id = ctask.task_id
         m.assigned_charger = charger
+        m.charge_mission_id = mission_token
         m.target_wp = charger
-        m.vacating_to_wp = ""
-        m.vacating_rmf_task_id = ""
+        m.charge_complete_pending_vacate = False
+        m.charge_nav_failed_flag = False
+        m.waiting_for_free_wait_bay = False
         return True
+
+    def _complete_charge_preempt(self, m: RobotMissionState, cancel_confirmed: bool) -> None:
+        """Finish preempting an old pre-pickup task for charging once RMF cancel ACK arrives (or verified inactive)."""
+        if m.pending_charge_preempt is None:
+            return
+        old_tid, charger, mission_token, _sent_s = m.pending_charge_preempt
+        m.pending_charge_preempt = None
+        old_task = self.task_engine.tasks.get(old_tid)
+        now_sim = self._now_sim()
+
+        if not cancel_confirmed:
+            # Verify whether RMF already dropped old_task before deciding
+            still_running = False
+            if old_task and old_task.rmf_task_id and m.easy_handle is not None:
+                try:
+                    still_running = str(m.easy_handle.more().current_task_id()) == old_task.rmf_task_id
+                except Exception:
+                    still_running = False
+            if still_running or m.telemetry.get("has_payload"):
+                if old_task:
+                    old_task.rmf_cancel_pending = False
+                self._release_charger_reservation(m.robot_id, charger_id=charger, mission_id=mission_token)
+                self._log_event(
+                    "WARN",
+                    "CHARGING",
+                    f"Aborted charge preemption for {m.robot_id}: {old_tid} could not be safely cancelled",
+                    robot_id=m.robot_id,
+                    task_id=old_tid,
+                )
+                return
+
+        if old_task:
+            old_task.rmf_cancel_pending = False
+            if old_task.status not in ("COMPLETED", "CANCELLED", "FAILED"):
+                self.task_engine.reassign_task(old_tid, reason=f"{m.robot_id} redirected to charger")
+        if m.active_task_id == old_tid:
+            m.active_task_id = ""
+            m.target_wp = ""
+
+        ctask = self.task_engine.create_charging_task(m.robot_id, charger, now_s=now_sim)
+        if self._dispatch_direct_rmf_charge(m, charger, ctask, mission_token):
+            self._log_event(
+                "INFO",
+                "CHARGING",
+                f"Preempted {old_tid} -> dispatched {ctask.task_id} for {m.robot_id} to {charger}",
+                robot_id=m.robot_id,
+                task_id=ctask.task_id,
+            )
+        else:
+            ctask.status = "FAILED"
+            self._release_charger_reservation(m.robot_id, charger_id=charger, mission_id=mission_token)
+
+    def _finish_charging_cycle(
+        self, m: RobotMissionState, charger_id: str, atask: SortingTask | None, now_sim: float
+    ) -> None:
+        """
+        Unified post-charge completion (used by both direct `charge` action AND native RMF fallback):
+        - Stops charging cleanly.
+        - Transitions charger to `VACATING` (NEVER marks `AVAILABLE` while robot footprint is still docked!).
+        - Re-enables Open-RMF commission so a waiting task can immediately pull the robot out,
+          otherwise `_maybe_vacate_idle_robots` moves it to an AVAILABLE waiting bay.
+        """
+        rid = m.robot_id
+        bat = float(m.telemetry.get("battery_pct", 100.0))
+        if atask and atask.source == "charging":
+            atask.status = "COMPLETED"
+            atask.progress = 1.0
+            atask.completed_time = now_sim
+
+        actual_charger = charger_id or m.assigned_charger or self.resources.get_physically_occupied_charger(rid) or m.current_wp
+        if actual_charger in self.resources.chargers:
+            self.resources.mark_charger_vacating(actual_charger, rid, now_sim)
+
+        m.active_task_id = ""
+        m.assigned_charger = ""
+        m.charge_mission_id = ""
+        m.target_wp = ""
+        m.route_preview = []
+        m.rmf_itinerary_xy = []
+        m.rmf_itinerary_seq += 1
+        m.nav2_path_xy = []
+        m.nav2_path_seq += 1
+        m.charge_complete_pending_vacate = True
+        m.vacating_from_charger = actual_charger if actual_charger in self.resources.chargers else ""
+        m.charge_completed_sim_s = now_sim
+        m.idle_since_sim_s = now_sim
+        m.charge_nav_failures = 0
+        m.charge_failed_chargers.clear()
+        m.charge_nav_failed_flag = False
+        self.resources.dequeue_for_charging(rid)
+        self._send_agent_cmd(rid, {"action": "idle"})
+        self._set_robot_dispatch_commission(m, True)
+        self._log_event(
+            "INFO",
+            "CHARGING",
+            f"{rid} finished charging ({bat:.1f}%) at {actual_charger} -> charger marked VACATING until footprint clears.",
+            robot_id=rid,
+            task_id=atask.task_id if atask else "",
+        )
 
     def _check_battery_and_charging(self) -> None:
         now_sim = self._now_sim()
+        views = self._reconcile_resources()
+
+        # Check pending preempt-for-charge cancel ACK timeouts (3.5s safe verified-inactive check)
+        for rid, m in self.missions.items():
+            if m.pending_charge_preempt is not None:
+                old_tid, _chg, _tok, sent_s = m.pending_charge_preempt
+                if (now_sim - sent_s) > 3.5:
+                    old_task = self.task_engine.tasks.get(old_tid)
+                    still_running = False
+                    if old_task and old_task.rmf_task_id and m.easy_handle is not None:
+                        try:
+                            still_running = str(m.easy_handle.more().current_task_id()) == old_task.rmf_task_id
+                        except Exception:
+                            still_running = False
+                    if not still_running:
+                        self._complete_charge_preempt(m, cancel_confirmed=True)
+                    elif (now_sim - sent_s) > 15.0:
+                        self._complete_charge_preempt(m, cancel_confirmed=False)
+
         for rid, m in self.missions.items():
             t = m.telemetry
             if t.get("software_stopped") or not t.get("connected", True) or t.get("state") == "FAULT":
@@ -909,32 +1223,17 @@ class FleetAdapterNode(Node):
 
             # Support native RMF ChargeBattery retreat OR direct charging completion when docked at any charger
             if t.get("is_charging") and bat >= self.full_bat_pct and m.action_exec is None:
-                if is_charge_task and active_task:
-                    active_task.status = "COMPLETED"
-                    active_task.progress = 1.0
-                    active_task.completed_time = now_sim
-                m.active_task_id = ""
-                m.assigned_charger = ""
-                m.target_wp = ""
-                m.idle_since_sim_s = now_sim
-                self._release_charger(rid)
-                self._send_agent_cmd(rid, {"action": "idle"})
-                self._set_robot_dispatch_commission(m, True)
-                self._log_event(
-                    "INFO",
-                    "CHARGING",
-                    f"{rid} finished charging ({bat:.1f}%) and returned to fleet.",
-                    robot_id=rid,
-                )
+                self._finish_charging_cycle(m, m.assigned_charger or m.current_wp, active_task, now_sim)
                 continue
 
-            # Synchronize Open-RMF dispatch commission with battery & charging eligibility
-            if t.get("is_charging") or is_charge_task or bat < self.low_bat_pct:
+            # Synchronize Open-RMF dispatch commission with battery, charging & charging queue eligibility
+            queued_low_bat = rid in self.resources.charging_queue and bat < self.low_bat_pct
+            if t.get("is_charging") or is_charge_task or bat < self.low_bat_pct or queued_low_bat or m.pending_charge_preempt is not None:
                 self._set_robot_dispatch_commission(m, False)
             elif not m.decommissioned:
                 self._set_robot_dispatch_commission(m, True)
 
-            # If RMF natively docked a low-battery robot at a charger waypoint, engage charging
+            # If RMF natively docked a low-battery robot at a charger waypoint, validate ownership via Resource Manager!
             if (
                 not t.get("is_charging")
                 and bat < self.full_bat_pct
@@ -942,43 +1241,105 @@ class FleetAdapterNode(Node):
                 and m.action_exec is None
                 and m.current_wp in self.charger_stations
                 and bat <= self.low_bat_pct + 2.0
+                and not m.charge_complete_pending_vacate
             ):
                 cwp = self.traffic.waypoints[m.current_wp]
                 if math.hypot(float(t["x"]) - cwp.x, float(t["y"]) - cwp.y) < 0.45:
-                    self.charger_occupants[m.current_wp] = rid
-                    m.assigned_charger = m.current_wp
-                    self._set_robot_dispatch_commission(m, False)
-                    self._send_agent_cmd(rid, {"action": "start_charging", "task_id": m.active_task_id})
-                    self._log_event(
-                        "INFO",
-                        "CHARGING",
-                        f"{rid} docked at {m.current_wp} (RMF native retreat) and started charging.",
-                        robot_id=rid,
-                    )
+                    claimed, token = self.resources.claim_native_charger(m.current_wp, rid, now_sim)
+                    if claimed:
+                        m.assigned_charger = m.current_wp
+                        m.charge_mission_id = token
+                        self.resources.dequeue_for_charging(rid)
+                        self._set_robot_dispatch_commission(m, False)
+                        self._send_agent_cmd(rid, {"action": "start_charging", "task_id": m.active_task_id})
+                        self._log_event(
+                            "INFO",
+                            "CHARGING",
+                            f"{rid} docked at {m.current_wp} (RMF native retreat, verified free) and started charging.",
+                            robot_id=rid,
+                        )
+                    else:
+                        # NEVER overwrite another robot's charger reservation! Enqueue for a free charger.
+                        self.resources.enqueue_for_charging(rid, bat, now_sim, is_manual=False)
+                        self._log_event(
+                            "WARN",
+                            "CHARGING",
+                            f"{rid} native retreat at {m.current_wp} denied (owned by another robot) -> queued for free charger.",
+                            robot_id=rid,
+                        )
                     continue
 
-            # Trigger automatic charging when idle, no payload, and below low threshold
+            # Enqueue idle low-battery robots into unified priority charging queue
             if (
                 bat <= self.low_bat_pct
                 and not m.active_task_id
                 and not t.get("is_charging")
                 and not t.get("has_payload")
                 and m.action_exec is None
+                and m.pending_charge_preempt is None
+                and not m.charge_nav_failed_flag
             ):
-                charger = self._allocate_free_charger(rid, float(t["x"]), float(t["y"]))
-                if charger:
-                    ctask = self.task_engine.create_charging_task(rid, charger, now_s=now_sim)
-                    if self._dispatch_direct_rmf_charge(m, charger, ctask):
-                        self._log_event(
-                            "WARN",
-                            "CHARGING",
-                            f"{rid} low battery ({bat:.1f}%) -> Open-RMF charging task {ctask.task_id} to {charger}",
-                            robot_id=rid,
-                            task_id=ctask.task_id,
+                self._set_robot_dispatch_commission(m, False)
+                self.resources.enqueue_for_charging(rid, bat, now_sim, is_manual=False)
+
+        # Drain prioritized charging queue into genuinely AVAILABLE chargers (atomic!)
+        if self.fleet_stopped or not self.rmf_adapter_active:
+            return
+        for entry in self.resources.sorted_charging_queue(now_sim):
+            rid = entry.robot_id
+            m = self.missions.get(rid)
+            if not m:
+                self.resources.dequeue_for_charging(rid)
+                continue
+            t = m.telemetry
+            if (
+                t.get("software_stopped")
+                or not t.get("connected", True)
+                or t.get("state") == "FAULT"
+                or t.get("has_payload")
+                or t.get("is_charging")
+                or m.active_task_id
+                or m.action_exec is not None
+                or m.pending_charge_preempt is not None
+            ):
+                continue
+
+            views = self._reconcile_resources()
+            charger, token = self.resources.allocate_charger(
+                robot_id=rid,
+                start_wp=m.current_wp,
+                robots=views,
+                now_sim=now_sim,
+                preferred_charger=m.default_charger,
+                avoid_chargers=m.charge_failed_chargers,
+            )
+            if not charger:
+                # No charger available: if queued robot is blocking an inbound/sorting bay, move it to an AVAILABLE WAIT bay!
+                if (
+                    not m.vacating_to_wp
+                    and m.nav_exec is None
+                    and (m.current_wp in self.sorting_stations or m.current_wp in self.inbound_stations)
+                ):
+                    wait_wp, wait_tok = self.resources.allocate_wait_bay(rid, m.current_wp, views, now_sim)
+                    if wait_wp:
+                        self._submit_direct_go_to_place(
+                            m, wait_wp, category_tag="wait_for_charger", is_vacate=True, wait_mission_id=wait_tok
                         )
-                    else:
-                        ctask.status = "FAILED"
-                        self._release_charger(rid)
+                continue
+
+            ctask = self.task_engine.create_charging_task(rid, charger, now_s=now_sim)
+            if self._dispatch_direct_rmf_charge(m, charger, ctask, token):
+                self._log_event(
+                    "INFO" if entry.is_manual else "WARN",
+                    "CHARGING",
+                    f"{rid} ({'manual' if entry.is_manual else f'low bat {entry.battery_pct:.1f}%'}) "
+                    f"-> allocated {charger} ({ctask.task_id}, token={token})",
+                    robot_id=rid,
+                    task_id=ctask.task_id,
+                )
+            else:
+                ctask.status = "FAILED"
+                self._release_charger_reservation(rid, charger_id=charger, mission_id=token)
 
     # ==========================================================================
     # WMS -> Open-RMF Task Dispatcher (`rmf_task_dispatcher` via `/task_api_requests`)
@@ -1192,18 +1553,20 @@ class FleetAdapterNode(Node):
 
     def _maybe_vacate_idle_robots(self) -> None:
         """
-        Post-delivery waiting-bay management (Phase 7.2 Section 3.3):
-        - If a robot finished dropoff and immediately receives another WMS task from Open-RMF,
-          it leaves directly for the next pickup without detouring.
-        - If it remains IDLE inside a sorting or inbound station bay for >= 3.0s with no task
-          (OR immediately if another active task targets that exact bay), dispatch a valid
-          Open-RMF `compose` go_to_place request to the nearest free waiting bay (`WAIT_*`)
-          so dead-end station bays and aisles stay clear.
+        Post-delivery & post-charge waiting-bay management (Phase 7.4 P0):
+        - Covers sorting docks, inbound docks, AND charging bays!
+        - A robot that finished charging gets a short 2.5s grace period to accept a waiting
+          WMS task directly (0.0s grace if another robot is queued in `charging_queue`),
+          then automatically vacates to an AVAILABLE waiting bay via Open-RMF `compose/go_to_place`.
+        - Uses `StationResourceManager.allocate_wait_bay()` with ZERO fallback to occupied
+          waiting bays! If all waiting bays are unavailable, sets `waiting_for_free_wait_bay`
+          and retries safely on future ticks.
         """
         if self.fleet_stopped or not self.rmf_adapter_active or not self.waiting_stations:
             return
         now_sim = self._now_sim()
-        station_set = set(self.sorting_stations) | set(self.inbound_stations)
+        views = self._reconcile_resources()
+        dock_station_set = set(self.sorting_stations) | set(self.inbound_stations) | set(self.charger_stations)
         targeted_bays = {
             t.pickup_station
             for t in self.task_engine.tasks.values()
@@ -1219,8 +1582,13 @@ class FleetAdapterNode(Node):
             # Clear vacating marker once robot arrived at waiting bay or picked up a real task
             if m.vacating_to_wp:
                 if m.active_task_id:
+                    self.resources.release_wait_reservation(
+                        m.vacating_to_wp, rid, now_sim, mission_id=m.wait_mission_id, robots=views
+                    )
                     m.vacating_to_wp = ""
                     m.vacating_rmf_task_id = ""
+                    m.wait_mission_id = ""
+                    m.waiting_for_free_wait_bay = False
                 else:
                     vwp = self.traffic.waypoints.get(m.vacating_to_wp)
                     if vwp and m.nav_exec is None:
@@ -1228,7 +1596,9 @@ class FleetAdapterNode(Node):
                         if d_vac < 0.55:
                             m.vacating_to_wp = ""
                             m.vacating_rmf_task_id = ""
+                            m.wait_mission_id = ""
                             m.target_wp = ""
+                            m.waiting_for_free_wait_bay = False
                 continue
 
             if (
@@ -1236,50 +1606,73 @@ class FleetAdapterNode(Node):
                 or m.decommissioned
                 or m.nav_exec is not None
                 or m.action_exec is not None
+                or m.pending_charge_preempt is not None
                 or m.telemetry.get("software_stopped")
                 or not m.telemetry.get("connected", True)
                 or m.telemetry.get("has_payload")
+                or m.telemetry.get("is_charging")
                 or m.telemetry.get("state") in ("FAULT", "SAFE_STOP", "CHARGING", "NAVIGATING")
                 or float(m.telemetry.get("battery_pct", 100.0)) < self.low_bat_pct
             ):
+                m.waiting_for_free_wait_bay = False
                 continue
 
-            if m.current_wp not in station_set:
-                continue
-
-            st_wp = self.traffic.waypoints.get(m.current_wp)
-            if not st_wp:
-                continue
-            rx, ry = float(m.telemetry["x"]), float(m.telemetry["y"])
-            if math.hypot(rx - st_wp.x, ry - st_wp.y) > 0.85:
-                continue
+            # Check physical occupancy of a charger bay OR proximity to inbound/sorting bay
+            phys_charger = self.resources.get_physically_occupied_charger(rid)
+            in_charger_bay = bool(phys_charger)
+            if not in_charger_bay:
+                if m.current_wp not in dock_station_set:
+                    m.waiting_for_free_wait_bay = False
+                    continue
+                st_wp = self.traffic.waypoints.get(m.current_wp)
+                if not st_wp:
+                    continue
+                rx, ry = float(m.telemetry["x"]), float(m.telemetry["y"])
+                if math.hypot(rx - st_wp.x, ry - st_wp.y) > 0.85:
+                    m.waiting_for_free_wait_bay = False
+                    continue
+                if m.current_wp in self.charger_stations:
+                    in_charger_bay = True
+                    phys_charger = m.current_wp
 
             if m.idle_since_sim_s <= 0.0:
                 m.idle_since_sim_s = now_sim
 
-            # Vacate immediately if another active task needs this bay, else after 3.0s grace
-            # (allowing Open-RMF to award any compatible pending task directly first).
-            bay_needed_by_other = m.current_wp in targeted_bays
             idle_elapsed = now_sim - m.idle_since_sim_s
-            if not bay_needed_by_other and idle_elapsed < 3.0:
+            if in_charger_bay:
+                # Immediately vacate charger if another robot is waiting in charging queue,
+                # else allow a short 2.5s grace window for Open-RMF to award a pending sorting task directly.
+                charger_needed = bool(self.resources.charging_queue)
+                if not charger_needed and idle_elapsed < 2.5:
+                    continue
+                if phys_charger in self.resources.chargers:
+                    self.resources.mark_charger_vacating(phys_charger, rid, now_sim)
+                    m.vacating_from_charger = phys_charger
+                    m.charge_complete_pending_vacate = True
+            else:
+                bay_needed_by_other = m.current_wp in targeted_bays
+                if not bay_needed_by_other and idle_elapsed < 3.0:
+                    continue
+
+            # Allocate a genuinely AVAILABLE waiting bay — NEVER fall back to occupied bays!
+            views = self._reconcile_resources()
+            vacate_wp, wait_tok = self.resources.allocate_wait_bay(rid, m.current_wp, views, now_sim)
+            if not vacate_wp:
+                if not m.waiting_for_free_wait_bay:
+                    m.waiting_for_free_wait_bay = True
+                    self._log_event(
+                        "WARN",
+                        "TRAFFIC",
+                        f"{rid} at {phys_charger or m.current_wp} cannot vacate: all waiting bays unavailable (WAITING_FOR_FREE_WAIT_BAY)",
+                        robot_id=rid,
+                    )
                 continue
 
-            occupied_waits = {
-                om.current_wp for om in self.missions.values() if om.current_wp in self.waiting_stations
-            } | {
-                om.target_wp for om in self.missions.values() if om.target_wp in self.waiting_stations
-            } | {
-                om.vacating_to_wp for om in self.missions.values() if om.vacating_to_wp in self.waiting_stations
-            }
-            free_waits = [w for w in self.waiting_stations if w not in occupied_waits]
-            candidates = free_waits if free_waits else list(self.waiting_stations)
-            vacate_wp = min(
-                candidates,
-                key=lambda w: math.hypot(
-                    self.traffic.waypoints[w].x - rx, self.traffic.waypoints[w].y - ry
-                ),
+            m.waiting_for_free_wait_bay = False
+            tag = "vacate_charger" if in_charger_bay else "vacate_bay"
+            self._submit_direct_go_to_place(
+                m, vacate_wp, category_tag=tag, is_vacate=True, wait_mission_id=wait_tok
             )
-            self._submit_direct_go_to_place(m, vacate_wp, category_tag="vacate_bay", is_vacate=True)
 
     # ==========================================================================
     # Open-RMF State Sync, Callback Execution & Safety/Progress Monitoring
@@ -1306,59 +1699,78 @@ class FleetAdapterNode(Node):
         }
         self.traffic.update_occupied_zones(robot_poses_xyyaw, faulted)
 
-        # Handle faulted/stopped robots: decommission in RMF, hold occupied zone, reassign pre-pickup tasks
+        # Handle faulted/stopped robots: safely decommission via stable Commission (no unstable_* C++ segfaults!)
         for rid, m in self.missions.items():
             if rid in faulted:
                 if not m.decommissioned and m.easy_handle is not None:
+                    self._set_robot_commission_full(m, accept_dispatched=False, accept_direct=False)
+                    m.decommissioned = True
+                # Cleanly terminate active RMF action/nav handles when robot is software-stopped/faulted
+                if m.action_exec is not None:
                     try:
-                        m.easy_handle.more().unstable_decommission()
-                        t = m.telemetry
-                        m.easy_handle.more().unstable_declare_holding(
-                            "L1",
-                            np.array([float(t["x"]), float(t["y"]), float(t["yaw"])], dtype=float),
-                            30.0,
-                        )
-                        m.decommissioned = True
+                        m.action_exec.finished()
                     except Exception:
                         pass
+                    m.action_exec = None
+                    m.action_cmd_sent = False
+                if m.pending_charge_preempt is not None:
+                    old_tid, pre_chg, pre_tok, _ = m.pending_charge_preempt
+                    m.pending_charge_preempt = None
+                    self._release_charger_reservation(rid, charger_id=pre_chg, mission_id=pre_tok)
+                    ot = self.task_engine.tasks.get(old_tid)
+                    if ot:
+                        ot.rmf_cancel_pending = False
                 if m.active_task_id and not self.fleet_stopped:
                     task = self.task_engine.tasks.get(m.active_task_id)
                     if task and task.status not in ("COMPLETED", "CANCELLED", "FAILED"):
                         rmf_tid = task.rmf_task_id
-                        reassigned = self.task_engine.reassign_task(
-                            task.task_id, reason=f"{rid} stopped/faulted"
-                        )
-                        if rmf_tid and m.easy_handle is not None:
-                            try:
-                                m.easy_handle.more().kill_task(rmf_tid, ["safety_stop"], lambda _ok: None)
-                            except Exception:
-                                pass
-                        if reassigned:
+                        if rmf_tid:
+                            self._publish_rmf_cancel_task(rmf_tid, ["safety_stop"], wms_task_id="")
+                        if task.source == "charging":
+                            task.status = "FAILED"
+                            task.error_message = f"{rid} stopped/faulted during charging mission"
+                            old_chg = m.assigned_charger
+                            old_tok = m.charge_mission_id
+                            m.assigned_charger = ""
+                            m.charge_mission_id = ""
+                            if old_chg:
+                                # Releases ONLY if robot is NOT physically occupying the bay; otherwise stays BLOCKED!
+                                self._release_charger_reservation(rid, charger_id=old_chg, mission_id=old_tok)
                             self._log_event(
                                 "WARN",
-                                "SAFETY",
-                                f"Task {task.task_id} safely re-queued from stopped {rid}",
+                                "CHARGING",
+                                f"Charging task {task.task_id} halted because {rid} stopped/faulted (bay preserved if occupied).",
                                 robot_id=rid,
                                 task_id=task.task_id,
                             )
                         else:
-                            self._log_event(
-                                "ERROR",
-                                "SAFETY",
-                                f"Task {task.task_id} FAILED: {rid} stopped while carrying parcel {task.parcel_id}",
-                                robot_id=rid,
-                                task_id=task.task_id,
+                            reassigned = self.task_engine.reassign_task(
+                                task.task_id, reason=f"{rid} stopped/faulted"
                             )
+                            if reassigned:
+                                self._log_event(
+                                    "WARN",
+                                    "SAFETY",
+                                    f"Task {task.task_id} safely re-queued from stopped {rid}",
+                                    robot_id=rid,
+                                    task_id=task.task_id,
+                                )
+                            else:
+                                self._log_event(
+                                    "ERROR",
+                                    "SAFETY",
+                                    f"Task {task.task_id} FAILED: {rid} stopped while carrying parcel {task.parcel_id}",
+                                    robot_id=rid,
+                                    task_id=task.task_id,
+                                )
                         m.active_task_id = ""
                         m.target_wp = ""
                         m.route_preview = []
             else:
                 if m.decommissioned and not self.fleet_stopped and m.easy_handle is not None:
-                    try:
-                        m.easy_handle.more().unstable_recommission()
-                        m.decommissioned = False
-                    except Exception:
-                        pass
+                    bat_ok = float(m.telemetry.get("battery_pct", 100.0)) >= self.low_bat_pct
+                    self._set_robot_commission_full(m, accept_dispatched=bat_ok, accept_direct=True)
+                    m.decommissioned = False
 
         # Feed live localized pose + battery SOC into Open-RMF EasyFullControl for EVERY robot
         if self.rmf_adapter_active:
@@ -1427,13 +1839,18 @@ class FleetAdapterNode(Node):
 
             # Handle CANCELLED task cleanup
             if task and task.status == "CANCELLED":
+                old_chg = m.assigned_charger
+                old_tok = m.charge_mission_id
                 m.active_task_id = ""
+                m.assigned_charger = ""
+                m.charge_mission_id = ""
                 m.target_wp = ""
                 m.route_preview = []
                 m.nav_exec = None
                 m.nav_dest_xyyaw = None
                 m.action_exec = None
-                self._release_charger(rid)
+                if old_chg:
+                    self._release_charger_reservation(rid, charger_id=old_chg, mission_id=old_tok)
                 self._send_agent_cmd(rid, {"action": "idle"})
                 continue
 
@@ -1580,32 +1997,10 @@ class FleetAdapterNode(Node):
                         except Exception:
                             pass
                         if bat >= self.full_bat_pct:
-                            if atask:
-                                atask.status = "COMPLETED"
-                                atask.progress = 1.0
-                                atask.completed_time = now_sim
-                            m.active_task_id = ""
-                            m.assigned_charger = ""
-                            m.target_wp = ""
-                            m.route_preview = []
-                            m.rmf_itinerary_xy = []
-                            m.rmf_itinerary_seq += 1
-                            m.nav2_path_xy = []
-                            m.nav2_path_seq += 1
-                            m.idle_since_sim_s = now_sim
-                            self._release_charger(rid)
-                            self._send_agent_cmd(rid, {"action": "idle"})
                             m.action_exec.finished()
                             m.action_exec = None
                             m.action_cmd_sent = False
-                            self._set_robot_dispatch_commission(m, True)
-                            self._log_event(
-                                "INFO",
-                                "CHARGING",
-                                f"{rid} finished charging ({bat:.1f}%) and returned to fleet.",
-                                robot_id=rid,
-                                task_id=wms_tid,
-                            )
+                            self._finish_charging_cycle(m, charger, atask, now_sim)
                 continue
 
             # 2. Active RMF stop / traffic hold
@@ -1655,6 +2050,7 @@ class FleetAdapterNode(Node):
                     ):
                         m.vacating_to_wp = ""
                         m.vacating_rmf_task_id = ""
+                        m.wait_mission_id = ""
                         m.target_wp = ""
                         m.route_preview = []
                         m.rmf_itinerary_xy = []
@@ -1724,13 +2120,59 @@ class FleetAdapterNode(Node):
                     m.nav_cmd_sent_key = cmd_key
                     m.nav_cmd_sent_sim_s = now_sim
 
-        # Independent Progress, No-Progress Timeout & Livelock Auditing (with RMF replan recovery!)
+        # Independent Progress, No-Progress Timeout & Livelock Auditing (with RMF replan & bounded charger fallback!)
         stalled, livelocked = self.traffic.monitor_progress(now_sim, active_nav_poses, active_nav_wps)
         for rid in set(stalled + livelocked):
             m = self.missions.get(rid)
             if not m:
                 continue
             reason = "NO_PROGRESS" if rid in stalled else "LIVELOCK"
+            task = self.task_engine.tasks.get(m.active_task_id) if m.active_task_id else None
+            # Bounded charging navigation recovery (Section 8: switch charger up to 2 attempts, NEVER infinite loop!)
+            if task and task.source == "charging" and task.phase == "TO_CHARGER":
+                m.charge_nav_failures += 1
+                if m.charge_nav_failures >= 2:
+                    old_chg = m.assigned_charger
+                    old_tok = m.charge_mission_id
+                    if task.rmf_task_id:
+                        self._publish_rmf_cancel_task(task.rmf_task_id, ["charger_nav_failed"])
+                    task.status = "FAILED"
+                    task.error_message = f"Charging navigation {reason} toward {old_chg}"
+                    m.active_task_id = ""
+                    m.assigned_charger = ""
+                    m.charge_mission_id = ""
+                    m.target_wp = ""
+                    m.nav_cmd_sent_key = ""
+                    if old_chg:
+                        m.charge_failed_chargers.add(old_chg)
+                        self._release_charger_reservation(rid, charger_id=old_chg, mission_id=old_tok)
+                    m.charge_nav_failures = 0
+                    if len(m.charge_failed_chargers) < 2:
+                        alt_chg, alt_tok = self._allocate_free_charger(rid, avoid_chargers=m.charge_failed_chargers)
+                        if alt_chg:
+                            alt_task = self.task_engine.create_charging_task(rid, alt_chg, now_s=now_sim)
+                            if self._dispatch_direct_rmf_charge(m, alt_chg, alt_task, alt_tok):
+                                self._log_event(
+                                    "WARN",
+                                    "CHARGING",
+                                    f"{rid} failed navigating to {old_chg} -> switched to alternate charger {alt_chg}",
+                                    robot_id=rid,
+                                    task_id=alt_task.task_id,
+                                )
+                                continue
+                            alt_task.status = "FAILED"
+                            self._release_charger_reservation(rid, charger_id=alt_chg, mission_id=alt_tok)
+                    m.charge_nav_failed_flag = True
+                    self._send_agent_cmd(rid, {"action": "idle"})
+                    self._log_event(
+                        "ERROR",
+                        "CHARGING",
+                        f"CHARGER_NAVIGATION_FAILED for {rid} after trying {sorted(m.charge_failed_chargers)}; halting retries.",
+                        robot_id=rid,
+                        task_id=task.task_id,
+                    )
+                    continue
+
             self._log_event(
                 "WARN",
                 "TRAFFIC",
@@ -1808,6 +2250,39 @@ class FleetAdapterNode(Node):
             elif t.get("is_charging") or st == "CHARGING":
                 reason = "CHARGING"
                 detail = f"Charging at {m.assigned_charger or m.current_wp} ({bat:.1f}%)"
+            elif m.charge_nav_failed_flag:
+                reason = "CHARGER_NAVIGATION_FAILED"
+                detail = f"Charging navigation failed for {', '.join(sorted(m.charge_failed_chargers)) or 'assigned bay'}"
+            elif m.assigned_charger and (
+                (m.active_task_id and self.task_engine.tasks.get(m.active_task_id) and self.task_engine.tasks[m.active_task_id].source == "charging")
+                or m.pending_charge_preempt is not None
+            ):
+                chg_res = self.resources.chargers.get(m.assigned_charger)
+                if chg_res and chg_res.status == STATUS_BLOCKED:
+                    reason = "CHARGER_BLOCKED"
+                    detail = f"Assigned charger {m.assigned_charger} blocked: {chg_res.blocked_reason}"
+                else:
+                    reason = "MOVING_TO_CHARGER"
+                    detail = f"Heading to reserved charger {m.assigned_charger}"
+            elif rid in self.resources.charging_queue:
+                q_ordered = self.resources.sorted_charging_queue(now_sim)
+                q_pos = next((i for i, e in enumerate(q_ordered, 1) if e.robot_id == rid), len(q_ordered))
+                all_blocked = all(c.status == STATUS_BLOCKED for c in self.resources.chargers.values())
+                if all_blocked:
+                    reason = "CHARGER_BLOCKED"
+                    detail = f"All chargers blocked/unavailable (queue #{q_pos}, bat={bat:.1f}%)"
+                else:
+                    reason = "WAITING_FOR_CHARGER"
+                    detail = f"Queued for available charger (#{q_pos}, bat={bat:.1f}%)"
+            elif m.waiting_for_free_wait_bay:
+                reason = "WAITING_FOR_FREE_WAIT_BAY"
+                detail = f"All waiting bays occupied/blocked; holding safely at {m.vacating_from_charger or m.current_wp}"
+            elif m.vacating_from_charger and m.vacating_to_wp:
+                reason = "VACATING_CHARGER"
+                detail = f"Vacating {m.vacating_from_charger} -> {m.vacating_to_wp}"
+            elif m.charge_complete_pending_vacate and m.vacating_from_charger:
+                reason = "CHARGE_COMPLETE"
+                detail = f"Full ({bat:.1f}%) at {m.vacating_from_charger}; awaiting task or vacate"
             elif bat < self.low_bat_pct:
                 reason = "LOW_BATTERY"
                 detail = f"Battery {bat:.1f}% < {self.low_bat_pct:.0f}% threshold"
@@ -1935,15 +2410,9 @@ class FleetAdapterNode(Node):
             "tasks": [t.to_dict() for t in self.task_engine.tasks.values()],
             "task_metrics": self.task_engine.summary_metrics(),
             "traffic": tr,
-            "chargers": {
-                cid: {
-                    "x": self.traffic.waypoints[cid].x,
-                    "y": self.traffic.waypoints[cid].y,
-                    "occupied_by": self.charger_occupants.get(cid, ""),
-                    "status": "OCCUPIED" if cid in self.charger_occupants else "AVAILABLE",
-                }
-                for cid in self.charger_stations
-            },
+            "chargers": self.resources.chargers_snapshot(),
+            "waiting_bays": self.resources.waiting_bays_snapshot(),
+            "charging_queue": self.resources.charging_queue_snapshot(self._now_sim()),
             "events": self.events[-100:],
         }
         smsg = String()
@@ -2040,33 +2509,7 @@ class FleetAdapterNode(Node):
                     force = bool(payload.get("force", False))
                     ok, msg = self.task_engine.cancel_task(target, force=force, now_s=self._now_sim())
                     if ok and task and task.rmf_task_id:
-                        # Cancel inside Open-RMF task dispatcher & robot handle
-                        if task.assigned_robot and task.assigned_robot in self.missions:
-                            m = self.missions[task.assigned_robot]
-                            if m.easy_handle is not None:
-                                try:
-                                    m.easy_handle.more().cancel_task(
-                                        task.rmf_task_id,
-                                        ["operator_cancel"],
-                                        lambda ok_ack, tid=target: self._log_event(
-                                            "INFO" if ok_ack else "WARN",
-                                            "RMF",
-                                            f"RobotUpdateHandle.cancel_task ack for {tid}: {ok_ack}",
-                                            task_id=tid,
-                                        ),
-                                    )
-                                except Exception:
-                                    pass
-                        creq_id = f"cancel-{target}-{int(time.time()*1000)}"
-                        self._cancel_req_to_wms_task[creq_id] = target
-                        creq = ApiRequest()
-                        creq.request_id = creq_id
-                        creq.json_msg = json.dumps({
-                            "type": "cancel_task_request",
-                            "task_id": task.rmf_task_id,
-                            "labels": ["operator_cancel"],
-                        })
-                        self.rmf_api_req_pub.publish(creq)
+                        self._publish_rmf_cancel_task(task.rmf_task_id, ["operator_cancel"], wms_task_id=target)
                     self._log_event("WARN" if ok else "ERROR", "TASK", msg, task_id=target)
                     resp.success, resp.message = ok, msg
 
@@ -2103,52 +2546,122 @@ class FleetAdapterNode(Node):
 
                 elif cmd == "send_to_charger":
                     m = self.missions.get(target)
+                    now_sim = self._now_sim()
                     if not m:
                         resp.success, resp.message = False, f"Unknown robot {target}"
+                    elif m.telemetry.get("software_stopped") or not m.telemetry.get("connected", True) or m.telemetry.get("state") == "FAULT":
+                        resp.success, resp.message = False, f"Robot {target} is unavailable ({m.telemetry.get('state')})"
                     elif m.telemetry.get("has_payload"):
                         resp.success = False
                         resp.message = (
                             f"Cannot send {target} to charger while carrying parcel "
                             f"{m.telemetry.get('payload_id')}. Complete dropoff first."
                         )
+                    elif m.telemetry.get("is_charging") or m.telemetry.get("state") == "CHARGING":
+                        chg_now = m.assigned_charger or self.resources.get_physically_occupied_charger(target) or m.current_wp
+                        resp.success = True
+                        resp.message = f"{target} is already charging at {chg_now}"
+                    elif m.pending_charge_preempt is not None:
+                        resp.success = True
+                        resp.message = f"{target} already has a charging transfer pending to {m.pending_charge_preempt[1]}"
                     else:
-                        # Cleanly re-queue any pre-pickup active task before charging
-                        if m.active_task_id:
-                            old_task = self.task_engine.tasks.get(m.active_task_id)
-                            if old_task and old_task.source != "charging":
-                                if old_task.rmf_task_id and m.easy_handle is not None:
-                                    try:
-                                        m.easy_handle.more().cancel_task(
-                                            old_task.rmf_task_id, ["preempt_for_charge"], lambda _r: None
-                                        )
-                                    except Exception:
-                                        pass
-                                self.task_engine.reassign_task(
-                                    old_task.task_id, reason=f"{target} redirected to charger"
-                                )
-                                m.active_task_id = ""
-                        charger = self._allocate_free_charger(
-                            target, float(m.telemetry["x"]), float(m.telemetry["y"])
-                        )
-                        if not charger:
-                            resp.success, resp.message = False, "No free charging bays available"
-                        else:
-                            ctask = self.task_engine.create_charging_task(
-                                target, charger, now_s=self._now_sim()
+                        active_task = self.task_engine.tasks.get(m.active_task_id) if m.active_task_id else None
+                        if active_task and active_task.source == "charging" and active_task.status not in ("COMPLETED", "CANCELLED", "FAILED"):
+                            # Strictly idempotent: never spawn duplicate charging tasks!
+                            resp.success = True
+                            resp.message = f"{target} is already heading to {m.assigned_charger} ({active_task.task_id})"
+                        elif active_task and (active_task.payload_picked_up or active_task.phase in ("PICKING_UP", "TO_DROPOFF", "DROPPING_OFF")):
+                            resp.success = False
+                            resp.message = f"Cannot interrupt {target}: actively handling parcel {active_task.parcel_id} ({active_task.phase})"
+                        elif target in self.resources.charging_queue:
+                            q_pos = self.resources.enqueue_for_charging(
+                                target, float(m.telemetry.get("battery_pct", 50.0)), now_sim, is_manual=True
                             )
-                            if self._dispatch_direct_rmf_charge(m, charger, ctask):
-                                self._log_event(
-                                    "INFO",
-                                    "CHARGING",
-                                    f"Manual charge command: {target} -> {charger} ({ctask.task_id})",
-                                    robot_id=target,
-                                    task_id=ctask.task_id,
-                                )
-                                resp.success, resp.message = True, f"Sending {target} to {charger}"
+                            resp.success = False
+                            resp.message = f"No charging bay available; {target} is already queued (#{q_pos}, WAITING_FOR_CHARGER)"
+                            resp.result_json = json.dumps({"queued": True, "queue_position": q_pos, "status": "WAITING_FOR_CHARGER"})
+                        else:
+                            # Reset previous nav-failure latch on fresh operator command
+                            m.charge_nav_failed_flag = False
+                            m.charge_nav_failures = 0
+                            m.charge_failed_chargers.clear()
+
+                            # Check & atomically reserve an AVAILABLE charger BEFORE touching any active task!
+                            charger, token = self._allocate_free_charger(target)
+                            if not charger:
+                                if active_task:
+                                    resp.success = False
+                                    resp.message = (
+                                        f"No free charging bays available; kept {target} on active task {active_task.task_id}"
+                                    )
+                                    resp.result_json = json.dumps({"queued": False, "status": "NO_CHARGER_AVAILABLE"})
+                                else:
+                                    q_pos = self.resources.enqueue_for_charging(
+                                        target, float(m.telemetry.get("battery_pct", 50.0)), now_sim, is_manual=True
+                                    )
+                                    resp.success = False
+                                    resp.message = (
+                                        f"No free charging bays available; {target} queued for next free charger (#{q_pos}, WAITING_FOR_CHARGER)"
+                                    )
+                                    resp.result_json = json.dumps({"queued": True, "queue_position": q_pos, "status": "WAITING_FOR_CHARGER"})
+                            elif active_task and active_task.source != "charging":
+                                # Preempt pre-pickup sorting task safely via RMF cancellation ACK!
+                                if active_task.rmf_task_id and m.easy_handle is not None:
+                                    active_task.rmf_cancel_pending = True
+                                    m.pending_charge_preempt = (active_task.task_id, charger, token, now_sim)
+                                    self._cancel_req_sent_sim_s[active_task.task_id] = now_sim
+                                    self._publish_rmf_cancel_task(
+                                        active_task.rmf_task_id, ["preempt_for_charge"], wms_task_id=active_task.task_id
+                                    )
+                                    resp.success = True
+                                    resp.message = (
+                                        f"Reserved {charger} for {target}; cancelling {active_task.task_id} before charging"
+                                    )
+                                    resp.result_json = json.dumps({"charger": charger, "mission_id": token, "preempting": active_task.task_id})
+                                else:
+                                    self.task_engine.reassign_task(
+                                        active_task.task_id, reason=f"{target} redirected to charger"
+                                    )
+                                    m.active_task_id = ""
+                                    ctask = self.task_engine.create_charging_task(target, charger, now_s=now_sim)
+                                    if self._dispatch_direct_rmf_charge(m, charger, ctask, token):
+                                        resp.success, resp.message = True, f"Sending {target} to {charger}"
+                                        resp.result_json = json.dumps({"charger": charger, "task_id": ctask.task_id, "mission_id": token})
+                                    else:
+                                        ctask.status = "FAILED"
+                                        self._release_charger_reservation(target, charger_id=charger, mission_id=token)
+                                        resp.success, resp.message = False, "RMF EasyFullControl unavailable"
                             else:
-                                ctask.status = "FAILED"
-                                self._release_charger(target)
-                                resp.success, resp.message = False, "RMF EasyFullControl unavailable"
+                                ctask = self.task_engine.create_charging_task(target, charger, now_s=now_sim)
+                                if self._dispatch_direct_rmf_charge(m, charger, ctask, token):
+                                    self._log_event(
+                                        "INFO",
+                                        "CHARGING",
+                                        f"Manual charge command: {target} -> {charger} ({ctask.task_id}, token={token})",
+                                        robot_id=target,
+                                        task_id=ctask.task_id,
+                                    )
+                                    resp.success, resp.message = True, f"Sending {target} to {charger}"
+                                    resp.result_json = json.dumps({"charger": charger, "task_id": ctask.task_id, "mission_id": token})
+                                else:
+                                    ctask.status = "FAILED"
+                                    self._release_charger_reservation(target, charger_id=charger, mission_id=token)
+                                    resp.success, resp.message = False, "RMF EasyFullControl unavailable"
+
+                elif cmd == "set_station_blocked":
+                    blocked = bool(payload.get("blocked", True))
+                    reason = str(payload.get("reason", "Operator blocked" if blocked else ""))
+                    ok_st = self.resources.set_station_disabled(target, blocked, reason=reason, now_sim=self._now_sim())
+                    if ok_st:
+                        self._reconcile_resources()
+                        self._log_event(
+                            "WARN" if blocked else "INFO",
+                            "CHARGING" if target in self.resources.chargers else "TRAFFIC",
+                            f"Station {target} {'BLOCKED' if blocked else 'UNBLOCKED'} ({reason or 'cleared'})",
+                        )
+                        resp.success, resp.message = True, f"Station {target} blocked={blocked}"
+                    else:
+                        resp.success, resp.message = False, f"Unknown managed station {target}"
 
                 elif cmd == "set_battery":
                     if target not in self.missions:

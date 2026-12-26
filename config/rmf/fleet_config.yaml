@@ -9,7 +9,7 @@ rmf_fleet:
     angular: [1.30, 2.00]    # [velocity rad/s, acceleration rad/s^2] SIMULATION_ASSUMPTION
   profile:
     footprint: 0.28          # Robot footprint radius (m) SIMULATION_ASSUMPTION
-    vicinity: 0.42           # Safety vicinity radius (m)
+    vicinity: 0.50           # Safety vicinity radius (m) for Open-RMF space-time separation
   reversible: false
   battery_system:
     voltage: 24.0            # V (SIMULATION_ASSUMPTION)

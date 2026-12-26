@@ -251,6 +251,7 @@ class RobotAgentNode(Node):
 
     def _activate_software_stop(self, reason: str) -> None:
         self.software_stopped = True
+        self.is_charging = False
         self.state = "SAFE_STOP"
         self.nav_state = "STOPPED"
         self.error_message = f"SOFTWARE_STOP: {reason}"
