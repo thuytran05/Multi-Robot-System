@@ -79,6 +79,16 @@ make demo-1-gui
 
 # 5 robot fallback thuần CPU (dành cho máy không có GPU NVIDIA)
 make demo-5
+
+# Chạy 6 kịch bản chứng minh năng lực AMR & benchmark AMR vs AGV (Phase 7.7)
+make scenario-1       # Intersection Conflict
+make scenario-2       # Unexpected Obstacle (LiDAR + Nav2)
+make scenario-3       # Blocked Aisle (Sensor-driven Open-RMF Global Reroute)
+make scenario-4       # Intelligent Task Allocation
+make scenario-5       # Charging Contention & Footprint Vacate
+make scenario-6       # Robot Failure Recovery
+make scenarios-all    # Chạy cả 6 kịch bản
+make bench-amr-vs-agv # So sánh công bằng AMR Intelligent vs AGV Baseline
 ```
 
 > **Lưu ý chuyển chế độ an toàn:** Mọi lệnh `make demo-*`, `make up*` đều tự động gọi `make stop-sim` trước khi chuyển chế độ CPU / GPU / GUI, đảm bảo không để lại tiến trình ROS 2/Gazebo cũ và không gây xung đột container.

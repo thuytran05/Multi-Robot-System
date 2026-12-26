@@ -203,3 +203,29 @@ Chi tiết đầy đủ xem tại [docs/PHASE_7_6_REPORT.md](./PHASE_7_6_REPORT.
 ### 14.4. Nghiệm thu Cuối 10 Đơn hàng E2E (`benchmarks/results/phase76_10task_uat.json`)
 - **Kết quả đo thực tế:** **`10 / 10`** mã đơn duy nhất (`P75-01..P75-10`) hoàn thành (`100.0%`), `final_pending_tasks = 0`, `final_active_tasks = 0`, **`RTF = 1.000`** (`895.0 s / 894.9 s`), **`0` va chạm Center/OBB** (`min_obb_clearance = 0.104 m`), `0` deadlock / no-progress / livelock, `0` vi phạm invariant, `0` `UNKNOWN` IDLE, **`8/8` trạm sạc `AVAILABLE`**, `1,484/1,484` route checks PASS, **`project_ram_peak_gb = 3.3 GB`** phẳng suốt 15.5 phút, `steady_proj_cpu = 35.7%–46.3%` (`0` tụt giả / `0` spike giả).
 - **Giải trình trung thực JSON gốc:** `verdict: FAIL` trong JSON thô phát sinh duy nhất từ `nav_detour_count = 2` của bộ lọc cảnh báo sơ khởi; kiểm toán log `benchmarks/logs/phase76_uat.log` chứng minh cả 2 đều là cảnh báo giả (`robot_01` rời `INBOUND_1` và `robot_02` vào đúng `INBOUND_2` của `TASK-0007`), **số lần đi vòng sai trạm thực tế = `0`**. Đã tinh chỉnh điều kiện lọc trong `fleet_adapter_node.py` (không sửa JSON gốc).
+
+---
+
+## 15. Kết quả Nghiệm thu Phase 7.7 — AMR Autonomy, Traffic Coordination & Route Integrity (2026-12-26)
+
+Chi tiết đầy đủ xem tại [docs/PHASE_7_7_REPORT.md](./PHASE_7_7_REPORT.md).
+
+### 15.1. Bộ kiểm thử tự động (`make test`)
+- **Kết quả:** **`38 / 38 PASS`** (`28/28` Python pytest gồm 2 suite mới kiểm thử toàn vẹn tuyến nguyên tử / cắt prefix / khử hairpin / đổi tuyến quanh làn chặn / OBB cho `INBOUND`/`SORTING` / phân công đa yếu tố vs AGV + `10/10` Node TypeScript polyline tests).
+
+### 15.2. 6 Kịch bản Chứng minh Năng lực AMR (`benchmarks/results/phase77_scenarios.json`)
+- **Tổng kết:** **`PASS (6 / 6)`** trên 5 robot Gazebo full physics (`warehouse_large`, `seed=42`):
+  - `S1_INTERSECTION_CONFLICT`: **`PASS`** (`165.1 s`, `2/2` đơn + cắt ngang, 7 native RMF mutex, 3 negotiations, `0` va chạm Center/OBB, `min_obb_clearance = 0.225 m`, `0` lỗi route).
+  - `S2_UNEXPECTED_OBSTACLE`: **`PASS`** (`170.7 s`, thùng vật lý unmapped spawn trực tiếp trong Gazebo, phản ứng thuần LiDAR + Nav2, `min_dist = 1.446 m`, `0` va chạm).
+  - `S3_BLOCKED_AISLE_GLOBAL_REROUTE`: **`PASS`** (`161.6 s`, rào chắn `2.40 m` chặn kín `Wide Aisle 1`, tự phát hiện LiDAR+Nav2 -> `limit_lane_speeds` Open-RMF -> vòng qua hành lang song song `x=10.47–10.54 m` tới `CHARGER_5`, `0` lỗi route).
+  - `S4_INTELLIGENT_TASK_ALLOCATION`: **`PASS`** (`172.5 s`, `3/3` đơn, bảo vệ robot pin biên `robot_01` `26%`).
+  - `S5_CHARGING_CONTENTION`: **`PASS`** (`434.5 s`, 3 trạm sạc riêng biệt, `0` double-booking, sạc tự nhiên `21% → 95%`, nhả trạm sau footprint `>= 0.25 m`, `8/8` `AVAILABLE`).
+  - `S6_ROBOT_FAILURE_RECOVERY`: **`PASS`** (`168.3 s`, tiêm `FAULT` lên `robot_05`, bảo vệ làn/vùng, tái phân công an toàn sang `robot_02`, `parcel_record_count = 1`, `COMPLETED`).
+
+### 15.3. Benchmark Công bằng AMR Intelligent vs AGV Baseline (`benchmarks/results/phase77_amr_vs_agv_bench.json`)
+- Cùng 5 robot Gazebo, `warehouse_large`, `seed=42`, 6 đơn + rào chắn `Wide Aisle 1`, cửa sổ `260 s`:
+  - **AMR Intelligent** cắt **`-61.61 m` (`-13.7%`)** tổng quãng đường (`386.83` vs `448.44 m`), cắt **`-41.11 m` (`-16.0%`)** quãng đường chạy rỗng (`216.19` vs `257.30 m`, deadhead `55.9%` vs `57.4%`), giảm **`-37.5%`** số lần replan (`20` vs `32`), tự phát hiện rào chắn sau `25 s` (`0` va chạm, `0` lỗi route, `RTF=0.998`).
+  - **Ghi nhận trung thực:** Trong cửa sổ `260 s`, AGV hoàn thành `5/6` đơn vs AMR `4/6` do tại `t=140 s` người đi bộ động đứng nhường `5.0 s` trước `robot_03` tại `I_X2_W1` kích hoạt thêm 1 lần tránh làn trên `Express Ave 2` (đã phân tích tại `docs/PHASE_7_7_REPORT.md` & `KNOWN_LIMITATIONS.md`).
+
+### 15.4. Nghiệm thu Cuối 10 Đơn hàng E2E (`benchmarks/results/phase77_10task_uat.json`)
+- **Kết quả:** **`verdict: "PASS"`** — **`10 / 10`** mã đơn duy nhất (`P77-01..P77-10`) hoàn thành trong **`702.3 s`** (`RTF = 1.000`, phân bổ đều cả 5 robot `2/3/2/2/1`), `pending = 0`, `active = 0`, **`0` va chạm Center/OBB** (`min_obb_clearance = 0.235 m`, tăng `+126%` so với Phase 7.6), `0` deadlock / no-progress / livelock / nav_detour, **`18` native RMF mutexes**, `184` itineraries, `2/2` negotiations, **`1,149 / 1,149` kiểm tra toàn vẹn tuyến `0` lỗi**, `0` vi phạm tài nguyên, `8/8` trạm sạc `AVAILABLE`, `Host CPU 41.1%`, `Project CPU 38.8%` (`0` false drop/spike), **`project_ram_peak_gb = 2.83 GB`**, kiểm chứng trình duyệt Dashboard **0 lỗi console / HTTP**.

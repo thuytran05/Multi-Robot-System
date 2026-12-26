@@ -96,3 +96,14 @@ Tài liệu này liệt kê **trung thực và minh bạch** mọi giới hạn 
 - **Giới hạn kỹ thuật vẫn ghi nhận trung thực:**
   - **`rmf_traffic 2.7.3` `close_lanes()` memory leak:** Không sử dụng `close_lanes()` động trên 10+ nhánh cụt trong lúc lập kế hoạch; chống đi vòng vào trạm terminal nhàn rỗi bằng docking `speed_limit: 0.35 m/s` + `arrive_tol = 0.22 m` + `default_max_merge_lane_distance = 0.55 m` (`0` lần đi vòng sai trạm thực tế trong toàn bộ 10 đơn hàng).
   - Nền CPU Python `rclpy` (~39–41% Project CPU headless, ~51.7% khi mở GUI), chưa kiểm thử máy vật lý thứ hai, Phases 8–9 vẫn deferred.
+
+---
+
+## Cập nhật Phase 7.7 (2026-12-26)
+- **Đã khắc phục hoàn toàn trong Phase 7.7:**
+  - Lỗi `RMF Planned Route` vòng vèo, dư nhánh nhiệm vụ cũ và trộn đoạn dự kiến với itinerary xác nhận (`route_planner.py` nguyên tử + `_set_mission_leg()` + lắng nghe đủ 5 topic `/rmf_traffic/itinerary_*` + hiển thị phân tách nét đứt **RMF Confirmed** với nét chấm **Graph Preview** -> `1,149/1,149` kiểm tra toàn vẹn `0` lỗi).
+  - Giao thông tranh chấp tại trạm làm việc & hành lang hai chiều đơn tâm (gắn 22 native RMF mutex trạm + 9 mutex đoạn hành lang hai chiều, `vicinity=0.62 m`, `max_delay=8.0 s`, mở rộng OBB `StationResourceManager` cho `INBOUND`/`SORTING` -> nâng `min_obb_clearance` từ `0.104 m` lên **`0.235 m`**, `0` va chạm/deadlock/detour).
+  - Năng lực AMR tự chủ thực sự: phân biệt local avoidance (Nav2) với global blocked-aisle rerouting (phối hợp Open-RMF `limit_lane_speeds` + `_trigger_replan_affected`), phân công thông minh đa yếu tố bảo vệ pin biên, bảo vệ làn quanh robot `FAULT` và tự động tái phân công không trùng đơn (`6/6` kịch bản AMR `PASS`, `10/10` E2E UAT `PASS`, RAM giảm xuống `2.83 GB`, Project CPU `38.8%`).
+- **Giới hạn kỹ thuật mới phát hiện & ghi nhận trung thực:**
+  - **Phân biệt vật cản động tạm thời (người đi bộ đứng nhường `>= 5.0 s`) với rào chắn vĩnh viễn:** Bộ phát hiện cản LiDAR hiện chưa có TTL tự mở lại làn sau `~60 s` để kiểm tra lại, nên nếu người đi bộ đứng lâu trước robot tại giao lộ có thể kích hoạt tránh làn tạm thời (đã quan sát trung thực trong `phase77_amr_vs_agv_bench.json`).
+  - Vẫn duy trì tránh `close_lanes()` động của `rmf_traffic 2.7.3` (dùng `limit_lane_speeds(0.02 m/s)` an toàn bộ nhớ), nền CPU Python `rclpy` (~38.8% Project CPU headless), chưa kiểm thử máy vật lý thứ hai, Phases 8–9 vẫn deferred.
