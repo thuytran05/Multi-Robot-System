@@ -5,7 +5,8 @@
 - **Repository:** `https://github.com/thuytran05/Multi-Robot-System` (branch: `main`)
 - **Legacy Reference (Read-Only):** `https://github.com/thuytran05/ws` (commit `69dc9bda633d2ca2221cce5bbb41f7ab131692cf`)
 - **Long-Term Goal:** General-purpose, industrial-grade Multi-Robot AMR platform capable of scaling across scenarios and migrating cleanly from Gazebo simulation to real differential-drive (and future Mecanum) robot fleets.
-- **First Application Scenario:** Automated Sorting Warehouse — **`warehouse_large` (`36 m × 24 m`, 34 stations)** default operational layout for the standard **5-robot** full-physics Gazebo fleet (`standard_5`) plus **1-robot** debug profile (`dev_1`), while retaining `warehouse_sorting` (`20 m × 15 m`) as a secondary layout and keeping the core YAML-configurable for arbitrary N robots.
+- **First Application Scenario:** Automated Sorting Warehouse — **`warehouse_large` (`36 m × 24 m`, 22 stations: 6 Inbound, 8 Sorting, 3 Chargers on North row `x=8,18,28`, 5 Waiting Bays on South row `x=6,12,18,24,30`)** default operational layout for **5 full-physics Gazebo robots (`standard_5`)** + **1-robot debug profile (`dev_1`)** running **Pure Nav2-Native (`ENABLE_RMF=false`, `NavfnPlanner A*` + `MPPIController`, Straight Reverse Docking)**, with Open-RMF archived on branch `phase-7.8.2-rmf-archive` and opt-in via `ENABLE_RMF=true`.
+- **User Documentation:** Consolidated into a single authoritative Vietnamese `README.md` at the repository root (Phase 7.9.1); visual assets in `docs/assets/` and JSON test evidence in `benchmarks/results/`.
 
 ## 2. Host Development Environment (Verified Read-Only)
 - **Machine:** ThinkPad P15 Gen 2

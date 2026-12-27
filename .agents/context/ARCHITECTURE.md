@@ -15,18 +15,19 @@
 +----------------------------------+------------------------------------------+
                                    | ROS 2 DDS (ROS_DOMAIN_ID=77, CycloneDDS)
 +----------------------------------v------------------------------------------+
-|              CENTRAL FLEET MANAGEMENT LAYER (Open-RMF + WMS)                |
+|              CENTRAL FLEET MANAGEMENT LAYER (Nav2-Native Default)             |
 |  +-----------------------+  +---------------------+  +-------------------+  |
-|  | rmf_traffic_schedule  |  | rmf_task_dispatcher |  | amr_task_manager  |  |
-|  | (space-time coord,    |  | (bidding, priority, |  | (WMS sim, seeded  |  |
-|  |  negotiation, lanes)  |  |  battery-aware)     |  |  auto/manual gen) |  |
+|  | amr_task_manager      |  | StationResourceMgr  |  | Minimal Conflict  |  |
+|  | (TaskEngine, seeded   |  | (OBB 2D 6-state     |  |  Recovery         |  |
+|  |  auto/manual orders)  |  |  chargers/wait/bay) |  |  (head-on yield)  |  |
 |  +-----------+-----------+  +----------+----------+  +---------+---------+  |
 |              +-------------------------+-----------------------+            |
 |                                        |                                    |
 |                       +----------------v-----------------+                  |
 |                       |       amr_fleet_adapter          |                  |
-|                       | (Open-RMF EasyFullControl +      |                  |
-|                       |  Safety Stop / Fleet Supervisor) |                  |
+|                       | (Nav2-Native Direct Dispatch +   |                  |
+|                       |  Direct Continuation + Safety)   |                  |
+|                       |  [Optional legacy Open-RMF mode] |                  |
 |                       +----------------+-----------------+                  |
 +----------------------------------------+------------------------------------+
                                          | Per-robot namespaced actions/topics
@@ -64,12 +65,11 @@
 - **Single Global `/tf` & `/tf_static` with Prefixed Frames:** Enables RViz2, Open-RMF, and multi-robot visualization to inspect all robots simultaneously on one `map` frame without TF frame collisions, while keeping all topics/actions/services namespaced under `/robot_XX/*`.
 
 ## 3. Coordinate Consistency Single Source of Truth
-All warehouse coordinates (`20.0 m x 15.0 m`, origin `[0.0, 0.0]` at bottom-left or `[-10.0, -7.5]` centered — we standardize on **origin `(0.0, 0.0)` at bottom-left, X in `[0, 20]`, Y in `[0, 15]`** for crystal-clear positive warehouse coordinates!) are generated/validated from a single master layout specification (`config/warehouse/warehouse_layout.yaml`), which drives:
-1. Gazebo SDF world (`warehouse_sorting.sdf`)
-2. 2D Occupancy Grid Map (`warehouse_sorting.pgm` + `warehouse_sorting.yaml`)
-3. Open-RMF Navigation Graph (`warehouse_nav_graph.yaml` / `.building.yaml`)
-4. Station & Charger Registry (`config/warehouse/stations.yaml`)
-5. Live Map Dashboard rendering (served dynamically by Backend API from the same map + station config).
+All warehouse coordinates (`warehouse_large`: `36.0 m x 24.0 m`, origin `[0.0, 0.0]` at bottom-left, 22 stations: 6 Inbound, 8 Sorting, 3 Chargers `y=22.8, x=[8,18,28]`, 5 Waiting Bays `y=1.2, x=[6,12,18,24,30]`) are generated/validated from `config/warehouse/warehouse_large_layout.yaml` via `scripts/generate_warehouse_assets.py`, driving:
+1. Gazebo SDF world (`warehouse_large.sdf`)
+2. 2D Occupancy Grid Map (`warehouse_large.pgm` + `warehouse_large.yaml`)
+3. Station Registry (`config/warehouse/warehouse_large_stations.yaml`) & legacy RMF nav graph (`warehouse_large_nav_graph.yaml`)
+4. Live Map Dashboard rendering (served dynamically by Backend API from the same layout config).
 
 ## 4. Safety Architecture
 - **Velocity Command Watchdog:** Per-robot `amr_robot_agent` enforces zero-velocity stop if `cmd_vel` goes stale (> 0.5 s) or safety stop is active.

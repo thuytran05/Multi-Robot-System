@@ -4,9 +4,9 @@
 - **Container Base OS:** Ubuntu 24.04 LTS (`ros:jazzy`)
 - **Middleware:** ROS 2 Jazzy Jalisco + `ros-jazzy-rmw-cyclonedds-cpp 2.2.4` (`config/rmf/cyclonedds.xml`, `ParticipantIndex=none`)
 - **Physics Simulator:** Gazebo Harmonic `8.16.0` (`ros-jazzy-ros-gz 1.0.25`)
-- **Navigation Stack:** Nav2 (`ros-jazzy-navigation2 1.3.14`, `ros-jazzy-nav2-bringup 1.3.14`)
+- **Navigation Stack (Default Phase 7.9+):** Native Nav2 (`ros-jazzy-navigation2 1.3.14`, `ros-jazzy-nav2-bringup 1.3.14`) with **`nav2_navfn_planner::NavfnPlanner` (A\*)** + **`nav2_mppi_controller::MPPIController` (DiffDrive)** + `PrecisionDockingController` (Straight Reverse Docking)
 - **Localization:** `ros-jazzy-robot-localization 3.8.4` (EKF) + Nav2 AMCL
-- **Open-RMF:**
+- **Open-RMF (Archived Legacy Opt-In Only — `ENABLE_RMF=true` / branch `phase-7.8.2-rmf-archive`):**
   - `ros-jazzy-rmf-dev 0.1.0`
   - `ros-jazzy-rmf-fleet-adapter 2.7.3`
   - `ros-jazzy-rmf-fleet-adapter-python 2.7.3`
