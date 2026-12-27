@@ -1,6 +1,6 @@
 """
 TEMPLATE (Phase 8 Deferred): Real Hardware Bringup for Raspberry Pi + ESP32-S3 + YDLIDAR + MPU6050.
-Do NOT execute without completing physical calibration in docs/HARDWARE_MIGRATION.md.
+Do NOT execute without completing physical calibration in README.md (section Real Robot Deployment).
 Uses identical topic contract (/robot_XX/cmd_vel, odom/unfiltered, scan, imu/data, joint_states, battery_state)
 so Nav2, EKF, AMCL, Open-RMF Fleet Adapter, and Dashboard remain unchanged from simulation.
 """

@@ -7,7 +7,7 @@ NOTE (Phase 7.2 Section 9 separation):
   - These unit tests validate standalone `TrafficCoordinator` safety auditing (OBB/proximity collision,
     no-progress, livelock, blocked-zone routing) and `TaskEngine` deterministic WMS state machine logic.
   - Live native Open-RMF integration & continuous multi-task execution are validated separately by
-    `tests/test_rmf_hardening.py` and `scripts/run_p0_continuous_uat.py`.
+    `tests/test_rmf_hardening.py` and `scripts/run_phase79_validation.py`.
 """
 
 from pathlib import Path

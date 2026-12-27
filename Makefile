@@ -27,7 +27,7 @@ TEST_SCENARIO ?= standard
 .PHONY: help check-env check-gpu init build build-ros build-frontend up up-gpu up-gui down restart logs \
         run gui gui-stop reset-sim stop status test-3 test-5 test-10 test-summary \
         demo-1 demo-5 demo-1-gpu demo-5-gpu demo-1-gui demo-5-gui gazebo-gui gazebo-gui-stop \
-        start-sim stop-sim validate-tf test benchmark clean-project
+        start-sim stop-sim validate-tf test validate benchmark clean-project
 
 help:
 	@echo "warehouse_amr_system Makefile targets (Default Map: warehouse_large 36m x 24m):"
@@ -63,8 +63,9 @@ help:
 	@echo "  make gazebo-gui      - Alias for 'make gui'"
 	@echo "  make gazebo-gui-stop - Alias for 'make gui-stop'"
 	@echo "  make validate-tf     - Run TF consistency validator inside container"
-	@echo "  make test            - Run automated ROS 2, backend, and frontend test suites"
-	@echo "  make benchmark       - Run reproducible multi-robot benchmark suite"
+	@echo "  make test            - Run automated ROS 2, backend, and frontend unit test suites"
+	@echo "  make validate        - Run Phase 7.9 Nav2-Native live validation suite (Tests A-E, auto-stops sim)"
+	@echo "  make benchmark       - Run reproducible multi-robot benchmark script"
 	@echo "  make logs            - Tail container logs"
 	@echo "  make clean-project   - Remove ONLY warehouse_amr_system containers, network & volumes"
 
@@ -207,44 +208,11 @@ test:
 	$(COMPOSE) exec -T amr_ros bash -c "source /opt/ros/jazzy/setup.bash && source /workspace/ros2_ws/install/setup.bash && cd /workspace && pytest -v tests/"
 	docker run --rm -v "$$PWD/frontend:/app" -w /app node:22-alpine node --experimental-strip-types --test src/utils/pathProjection.test.ts
 
+validate:
+	python3 -u scripts/run_phase79_validation.py
+
 benchmark:
 	$(COMPOSE) exec -T amr_ros bash -c "source /opt/ros/jazzy/setup.bash && source /workspace/ros2_ws/install/setup.bash && python3 /workspace/scripts/run_benchmark.py --seed $(TASK_SEED)"
-
-scenario-1:
-	python3 scripts/run_phase77_scenarios.py --scenario 1
-
-scenario-2:
-	python3 scripts/run_phase77_scenarios.py --scenario 2
-
-scenario-3:
-	python3 scripts/run_phase77_scenarios.py --scenario 3
-
-scenario-4:
-	python3 scripts/run_phase77_scenarios.py --scenario 4
-
-scenario-5:
-	python3 scripts/run_phase77_scenarios.py --scenario 5
-
-scenario-6:
-	python3 scripts/run_phase77_scenarios.py --scenario 6
-
-scenarios-all:
-	python3 scripts/run_phase77_scenarios.py --scenario all
-
-bench-amr-vs-agv:
-	python3 scripts/run_phase77_amr_vs_agv_bench.py
-
-bench-controllers:
-	python3 scripts/run_phase78_controller_bench.py
-
-scenarios-78:
-	python3 scripts/run_phase78_scenarios.py
-
-bench-78-vs-77:
-	python3 scripts/run_phase78_comparison_bench.py
-
-uat-78-10task:
-	python3 scripts/run_phase78_10task_uat.py
 
 logs:
 	$(COMPOSE) logs -f --tail=100
