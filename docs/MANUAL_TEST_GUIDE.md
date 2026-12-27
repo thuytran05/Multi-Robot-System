@@ -1,6 +1,6 @@
-# Hướng dẫn Kiểm thử Thủ công — `warehouse_amr_system` (Phase 7.8.1)
+# Hướng dẫn Kiểm thử Thủ công — `warehouse_amr_system` (Phase 7.8.2)
 
-Tài liệu cung cấp quy trình **copy-paste trực tiếp** để vận hành, quan sát trên Dashboard/Gazebo GUI và tự kiểm thử đội xe **5 robot Gazebo full-physics + `CorridorGraphPlanner` + Precision Docking + Native Open-RMF** trên bản đồ **`warehouse_large` (`36 m × 24 m`)**.
+Tài liệu cung cấp quy trình **copy-paste trực tiếp** để vận hành, quan sát trên Dashboard/Gazebo GUI và tự kiểm thử đội xe **5 robot Gazebo full-physics + `CorridorGraphPlanner` + `MPPIController` + Straight Reverse Docking + Native Open-RMF** trên bản đồ 2 chiều **`warehouse_large` (`36 m × 24 m`, 22 trạm: 6 Inbound, 8 Sorting, 3 Chargers, 5 Waiting Bays)**.
 
 > **An toàn cô lập:** Toàn bộ lệnh chỉ thao tác trên project Docker `warehouse_amr_system` (`ROS_DOMAIN_ID=77`, `GZ_PARTITION=warehouse_amr_77`, cổng `18080`/`15173`), **tuyệt đối không đụng chạm** tới `airport_guide_*` hay các dự án Docker khác.
 
@@ -34,7 +34,7 @@ git pull --ff-only origin main
 ## 2. Khởi chạy hệ thống 5 robot & Mở Dashboard
 
 ```bash
-# Khởi chạy 5 robot Gazebo GPU Headless (dwb + CorridorGraphPlanner + Precision Docking)
+# Khởi chạy 5 robot Gazebo GPU Headless (MPPI + CorridorGraphPlanner + Straight Docking, 3C/5W)
 make run
 ```
 
@@ -49,13 +49,12 @@ Mở trình duyệt Web Dashboard tại:
 - **Backend REST API / Swagger:** `http://127.0.0.1:18080/docs`
 
 ### Gợi ý quan sát nhanh trên Live Map
-1. Mặc định **RMF Planned** (nét đứt) đang **BẬT** và **Nav2 Path** (nét liền) đang **TẮT**.
-2. Bật thêm **Nav2 Path** để quan sát trực tiếp Global Path do từng robot tự lập bằng `CorridorGraphPlanner` bám đúng trục hành lang, bo góc mượt, không cắt chéo kệ hàng.
-3. Bật tùy chọn **Corridors** (mặc định tắt) nếu muốn xem vùng hành lang 2 chiều/1 chiều và **mũi tên hướng đỗ mục tiêu** tại 34 trạm.
-4. Click chọn một robot bất kỳ để xem ở cột Inspector:
+1. Mặc định **Nav2 Path** (nét liền theo màu riêng của 5 robot — Global Path do từng robot tự lập bằng `CorridorGraphPlanner`) đang **BẬT** và **RMF Planned** (nét đứt) đang **TẮT** (có thể bật để debug).
+2. Bật tùy chọn **Corridors** (mặc định tắt) nếu muốn xem vùng hành lang 2 chiều keep-right và **mũi tên hướng đỗ mục tiêu** tại 22 trạm (`6` Inbound, `8` Sorting, `3` Chargers, `5` Waiting Bays).
+3. Click chọn một robot bất kỳ để xem ở cột Inspector:
    - `Global Planner: CorridorGraphPlanner`
    - `Docking State`: `NAVIGATING_TO_STATION -> PRE_DOCKING -> ALIGNING -> DOCKING -> DOCKED -> UNDOCKING` kèm sai số thực đo `(Δp, Δψ)`.
-5. Cuộn chuột trực tiếp trên bản đồ để Zoom theo vị trí con trỏ (không làm cuộn trang web).
+4. Cuộn chuột trực tiếp trên bản đồ để Zoom theo vị trí con trỏ (không làm cuộn trang web).
 
 ---
 
@@ -123,20 +122,14 @@ Trên trang **Live Map / Overview**, góc dưới có khối **Testing Tools** (
 ## 6. Chạy các kịch bản chuyên sâu & bộ Unit Tests tự động
 
 ```bash
-# 1. Toàn bộ unit tests Python + TypeScript (46/46 PASS)
+# 1. Toàn bộ unit tests Python + TypeScript (48/48 PASS)
 make test
 
 # 2. Kiểm tra cây TF đơn sở hữu cho toàn bộ 5 robot
 make validate-tf FLEET_PROFILE=standard_5
 
-# 3. Chạy lại bộ kịch bản tự chủ & Precision Docking (S1, S2, S3/S6, D8...)
-python3 scripts/run_phase781_scenarios.py
-
-# 4. Chạy kịch bản mục tiêu S4 (hành lang hẹp), S5 (rào chắn vật lý + mở lại bằng LiDAR), S7 (sạc chính xác), D3 (phục hồi góc lệch 56°)
-python3 scripts/run_phase781_targeted_s4_s5_s7_dock.py
-
-# 5. Chạy nghiệm thu E2E 10 đơn hoàn chỉnh (seed=781)
-python3 scripts/run_phase781_final_10task_uat.py
+# 3. Chạy bộ kiểm thử trọng tâm Phase 7.8.2 (Test C, A, D, B, E + E2E 5 robot / 5 đơn)
+python3 scripts/run_phase782_validation.py
 ```
 
 ---

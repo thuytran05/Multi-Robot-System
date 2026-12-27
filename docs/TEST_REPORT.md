@@ -263,3 +263,23 @@ Chi tiết đầy đủ xem [docs/PHASE_7_8_1_REPORT.md](./PHASE_7_8_1_REPORT.md
   - `S7_charging_precision_docking`: **`PASS`** (`robot_01@CHARGER_7` `0.0538m / 0.05°` và `robot_03@CHARGER_8` `0.044m / 0.07°` đồng thời, `0` double-booking).
 - **Nghiệm thu Cuối S8 — 5 Robot, 10 Đơn E2E (`benchmarks/results/phase781_10task_uat.json`):** **`verdict: "PASS"`** — **`10 / 10`** (`TASK-0001..TASK-0010`, `seed=781`, `pending=0, active=0`, `3/2/3/1/1`, `makespan=748.1s`, `avg=171.2s`, `33` goals, `3` stops, `841.29m`), **`CorridorGraphPlanner`** (`596` mẫu Nav2 path, `max_off_graph=0.63m`, **`0` rack violations**), **`28/28` dockings (`20/20` work ops) `100%` verified** (`mean_pos=0.0531m`, `max_pos=0.0766m`, `mean_yaw=0.21°`, `max_yaw=0.97°`), **`0` collisions**, **`min_obb_clearance = +0.091 m`** (0 OBB overlap), `0` deadlocks/livelocks/detours, `387` RMF itineraries, `4` negotiations, **`RTF = 0.998`**, `Host CPU 54.1%`, `Proj CPU 46.4%` (`63.4%` peak).
 - **Live Browser Visual Audit (`http://127.0.0.1:15173`, `docs/assets/dashboard_phase781_graph_nav.png`):** **`PASS`** (`0` console errors; 5 đường Nav2 Path bám thẳng trục hành lang bo góc mượt 0 cắt chéo; 2 toggle tuyến chuẩn; mũi tên hướng trạm trong `Corridors` overlay; `Testing Tools` gập mặc định với `+1/+3/+5/+10`; Inspector hiện `CorridorGraphPlanner` & `Docking State (Δp, Δψ)`; wheel zoom `scrollY = 0`).
+
+---
+
+## 17. Kết quả kiểm thử Phase 7.8.2 — Straight Reverse Docking, Direct Task Continuation, Bidirectional Network (3C/5W), Coherent Global Plan & MPPI Active Avoidance
+
+- **Baseline:** Phase 7.8.1 (`29b1841`, tag `phase-7.8.1-baseline`)
+- **Báo cáo chi tiết:** `docs/PHASE_7_8_2_REPORT.md`
+- **Dữ liệu JSON gốc:** `benchmarks/results/phase782_validation.json`
+- **Automated Unit Tests (`make test`):** **`48 / 48 PASS`** (`38` Python pytest + `10` TypeScript tests) — cập nhật fixtures 22 trạm (3 Charger / 5 Wait), bổ sung test cho Straight Reverse Docking (`|cross|`/`|yaw|` & abort-pullout) và mạng đường 2 chiều 4 hành lang bao.
+- **Focused Incremental Tests (`scripts/run_phase782_validation.py`):**
+  - **Test C — Bidirectional Graph & 3C/5W (`PASS`):** `22` trạm (`6` Inbound, `8` Sorting, `3` Chargers `CHARGER_1..3`, `5` Waiting Bays `WAIT_1..5`), `462/462` cặp trạm thông suốt, `INBOUND_2->WAIT_1=11.30 m`, `WAIT_5->SORTING_A=5.90 m`, `CHARGER_1->INBOUND_6=9.30 m`.
+  - **Test A — Straight Reverse Docking (`PASS`):** Từ trạng thái lệch ban đầu (`+0.24 m`, `+25.8°`), `50` mẫu quỹ đạo lùi thực tế trong Gazebo đạt **`max_reverse_cross_track = 0.021 m`**, **`max_reverse_yaw_err = 1.32°`**, kết thúc `pos_err = 0.044 m`, `yaw_err = 2.41°` trong `22.7 s` (không lùi chéo).
+  - **Test B — Direct Task Continuation (`PASS`):** 2 đơn nối tiếp `TASK-0001` (`INBOUND_1 -> SORTING_A`) và `TASK-0002` (`INBOUND_2 -> SORTING_B`) hoàn thành trong `303.9 s`, **`went_to_wait_between = False`** (`SORTING_A -> ASSIGNED:INBOUND_2 -> PICKING_UP -> IN_TRANSIT:SORTING_B`).
+  - **Test D — Active Local Obstacle Avoidance với MPPI (`PARTIAL` — né vật cản thật đạt, kịch bản cần chú thích):** `robot_04` tự bẻ lái né thùng hàng `0.42 × 0.42 m` lệch **`1.123 m`** (`min_obs_dist = 0.805 m`, `0` va chạm) và tới đích `CHARGER_2` trong `76.8 s` (run trước đó trên `WIDE_AISLE_2` lệch `1.151 m` và nhập lại làn gốc `passed=True, rejoined=True, min_obs_dist=0.849 m`). Raw JSON ghi `FAIL` do robot đổi sang hành lang song song sau khi né thay vì quay lại làn cũ.
+  - **Test E — Coherent Global Plan (`PARTIAL` — giảm 94% nhảy tuyến):** `distinct_plan_versions` giảm **`-94%`** (`134 -> 8` trong `433` mẫu nav, `~2.0/leg`), `rmf_replan_delta = 5`; `strategic_aligned_ratio = 0.721` (khi hành lang không bị chặn vì `robot_04` dừng trong Test B, tỉ lệ đo được `1.000`).
+- **E2E 5-Robot, 5-Task Clean UAT (`MPPI + CorridorGraphPlanner + 3C/5W`):** **`PASS`**
+  - `5/5` đơn hoàn thành trong **`209.2 s`** (**`86.0 tasks/hr`**), `pending = 0`, `active = 0`, `345.88 m` (`69.2 m/task`, giảm `-17.8%` so với Phase 7.8.1).
+  - **`10/10` work dockings verified:** `max_pos = 0.0703 m`, `max_yaw = 3.15°`, **`max_rev_cross = 0.0713 m`**, **`max_rev_yaw = 4.07°`** (không còn lùi chéo).
+  - **`0` va chạm**, **`min_obb_clearance = +0.200 m`**, **`0` deadlock**, **`0` unnecessary stops**, `16` Nav2 goals, `Host CPU 43.4%`, `Project CPU 42.1%`, **`RTF = 0.996`**.
+- **Live Browser Visual Audit (`http://127.0.0.1:15173`, `docs/assets/dashboard_phase782_mppi_3c5w.png`):** **`PASS`** (`0` console errors; `Nav2 Path` mặc định ON, `RMF Planned` mặc định OFF và bật/tắt mượt cho debug; không có `Actual Trail`; xác nhận đúng `3` trạm sạc và `5` ô chờ trên Live Map & Charging Management).
