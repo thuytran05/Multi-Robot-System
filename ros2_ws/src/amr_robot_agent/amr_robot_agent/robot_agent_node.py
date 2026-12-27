@@ -91,7 +91,7 @@ class RobotAgentNode(Node):
         # opposing AMRs passing cleanly in the adjacent dual lane (1.20m center-to-center).
         self.declare_parameter("front_stop_dist_m", 0.46)
         self.declare_parameter("front_slow_dist_m", 0.72)
-        self.declare_parameter("front_cone_deg", 35.0)
+        self.declare_parameter("front_cone_deg", 30.0)
         self.declare_parameter("rear_stop_dist_m", 0.42)
         self.declare_parameter("rear_slow_dist_m", 0.62)
         self.declare_parameter("rear_cone_deg", 45.0)
@@ -790,6 +790,8 @@ class RobotAgentNode(Node):
                 "docking_y_err_m": round(dver.y_err_m, 4) if dver else None,
                 "docking_pos_err_m": round(dver.pos_err_m, 4) if dver else None,
                 "docking_yaw_err_deg": round(dver.yaw_err_deg, 2) if dver else None,
+                "max_reverse_cross_track_m": round(self.docking.max_reverse_cross_track_m, 4),
+                "max_reverse_yaw_err_deg": round(self.docking.max_reverse_yaw_err_deg, 2),
                 "docking_fail_reason": self.docking.fail_reason,
                 "coop_speed_scale": round(
                     self.coop_speed_scale if now_s < self.coop_speed_scale_until_s else 1.0, 2
@@ -908,13 +910,13 @@ class RobotAgentNode(Node):
                 out_cmd = Twist()
                 out_cmd.linear.x = self.last_nav_cmd.linear.x
                 out_cmd.angular.z = self.last_nav_cmd.angular.z
-                # Smooth Cooperative Fleet Speed Governor (NO Nav2 goal cancellation!)
+                # Smooth Cooperative Fleet Speed Governor (Phase 7.8.2 P0: NEVER zero angular.z
+                # so MPPI retains full steering authority to actively avoid obstacles/peers!)
                 if now_s < self.coop_speed_scale_until_s and self.coop_speed_scale < 0.99:
                     if out_cmd.linear.x > 0.0:
                         out_cmd.linear.x *= self.coop_speed_scale
                     if self.coop_speed_scale <= 0.01:
                         out_cmd.linear.x = 0.0
-                        out_cmd.angular.z = 0.0
                 has_active_cmd = True
 
         # Safe idle optimization: when genuinely IDLE with no Nav2 cmd and stopped wheels, keepalive zero at 2 Hz instead of 20 Hz

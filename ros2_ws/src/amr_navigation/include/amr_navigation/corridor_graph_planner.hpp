@@ -98,7 +98,10 @@ private:
     const std::vector<std::string> & wp_seq,
     double total_len_m,
     size_t blocked_count,
-    const std::string & goal_station);
+    const std::string & goal_station,
+    uint64_t plan_version,
+    bool strategic_aligned,
+    const std::string & replan_reason);
 
   rclcpp_lifecycle::LifecycleNode::WeakPtr node_;
   rclcpp::Logger logger_{rclcpp::get_logger("CorridorGraphPlanner")};
@@ -116,6 +119,9 @@ private:
   double corner_fillet_radius_{0.48};
   double direct_goal_threshold_{1.25};
   bool costmap_check_enabled_{true};
+  double replan_cooldown_s_{3.0};
+  double replan_hysteresis_s_{2.5};
+  double replan_hysteresis_ratio_{0.12};
 
   // Unified graph loaded from single-source-of-truth warehouse layout YAML
   std::vector<GraphNode> nodes_;
@@ -123,10 +129,21 @@ private:
   std::vector<GraphEdge> edges_;
   std::vector<std::vector<int>> adj_;
 
-  // Live Open-RMF / CorridorNetworkManager dynamic constraints
+  // Live Open-RMF / CorridorNetworkManager dynamic constraints & strategic corridor route
   mutable std::mutex constraints_mutex_;
   std::set<std::pair<std::string, std::string>> blocked_edges_;
   std::unordered_map<std::string, std::string> narrow_mutex_owners_;
+  std::set<std::pair<std::string, std::string>> strategic_edges_;
+  uint64_t strategic_version_{0};
+
+  // Coherent Global Plan state (route versioning + cooldown + hysteresis -> zero route flicker!)
+  std::vector<int> cached_chain_;
+  Point2D cached_goal_{0.0, 0.0};
+  bool has_cached_plan_{false};
+  bool last_was_direct_same_edge_{false};
+  double cached_plan_time_s_{-1e9};
+  uint64_t cached_strategic_version_{0};
+  uint64_t plan_version_{0};
 
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr constraints_sub_;
   rclcpp_lifecycle::LifecyclePublisher<std_msgs::msg::String>::SharedPtr plan_meta_pub_;

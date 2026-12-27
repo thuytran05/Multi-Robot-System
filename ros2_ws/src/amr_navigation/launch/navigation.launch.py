@@ -80,31 +80,37 @@ _DWB_BLOCK = """      FollowPath:
         Oscillation.oscillation_reset_dist: 0.08
         Oscillation.oscillation_reset_angle: 0.25"""
 
+# MPPI Controller adapted from real-robot `thuytran05/ws` DiffDrive config (`navigation_guard_diffdrive.yaml`)
+# Tuned for 5-robot Gazebo + active local obstacle avoidance in 2.2-2.6m wide corridors:
+#   - 3.0s rollout horizon (30 x 0.10s), 600 trajectories, regenerate_noises=true
+#   - CostCritic (consider_footprint=true) maintains full safety margin (inflation=0.42m UNCHANGED)
+#   - Balanced PathAlignCritic (7.5) + PathFollowCritic (6.5) lets MPPI smoothly swerve around
+#     stopped obstacles/peers inside wide corridors and seamlessly rejoin the Global Path!
 _MPPI_BLOCK = """      FollowPath:
         plugin: "nav2_mppi_controller::MPPIController"
         time_steps: 28
-        model_dt: 0.125
-        batch_size: 400
-        ax_max: 0.70
-        ax_min: -1.0
+        model_dt: <MPPI_MODEL_DT>
+        batch_size: 600
+        ax_max: 1.4
+        ax_min: -1.8
         ay_max: 0.0
         ay_min: 0.0
-        az_max: 2.0
-        vx_std: 0.18
+        az_max: 2.6
+        vx_std: 0.22
         vy_std: 0.0
-        wz_std: 0.35
-        vx_max: 0.65
+        wz_std: 0.48
+        vx_max: 0.62
         vx_min: -0.15
         vy_max: 0.0
         wz_max: 1.25
         iteration_count: 1
-        prune_distance: 1.5
-        transform_tolerance: 0.5
+        prune_distance: 1.7
+        transform_tolerance: 0.4
         temperature: 0.3
         gamma: 0.015
         motion_model: "DiffDrive"
         visualize: false
-        regenerate_noises: false
+        regenerate_noises: true
         critics: ["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic", "PathAlignCritic", "PathFollowCritic", "PathAngleCritic", "PreferForwardCritic"]
         ConstraintCritic:
           enabled: true
@@ -114,7 +120,7 @@ _MPPI_BLOCK = """      FollowPath:
           enabled: true
           cost_power: 1
           cost_weight: 6.0
-          threshold_to_consider: 1.2
+          threshold_to_consider: 1.4
         GoalAngleCritic:
           enabled: true
           cost_power: 1
@@ -123,31 +129,32 @@ _MPPI_BLOCK = """      FollowPath:
         PreferForwardCritic:
           enabled: true
           cost_power: 1
-          cost_weight: 6.0
+          cost_weight: 5.5
           threshold_to_consider: 0.5
         CostCritic:
           enabled: true
           cost_power: 1
-          cost_weight: 3.81
+          cost_weight: 4.5
           critical_cost: 300.0
           consider_footprint: true
           collision_cost: 1000000.0
           near_goal_distance: 1.0
+          trajectory_point_step: 2
         PathAlignCritic:
           enabled: true
           cost_power: 1
-          cost_weight: 12.0
-          max_path_occupancy_ratio: 0.05
-          trajectory_point_step: 4
+          cost_weight: 7.5
+          max_path_occupancy_ratio: 0.08
+          trajectory_point_step: 3
           threshold_to_consider: 0.5
-          offset_from_furthest: 16
+          offset_from_furthest: 18
           use_path_orientations: false
         PathFollowCritic:
           enabled: true
           cost_power: 1
-          cost_weight: 8.0
-          offset_from_furthest: 5
-          threshold_to_consider: 1.2
+          cost_weight: 6.5
+          offset_from_furthest: 6
+          threshold_to_consider: 1.4
         PathAngleCritic:
           enabled: true
           cost_power: 1
@@ -189,18 +196,20 @@ def _render_nav2_params(
     ns: str,
     controller_hz: str,
     use_sim_time: str,
-    controller_type: str = "dwb",
+    controller_type: str = "mppi",
     planner_type: str = "corridor_graph",
     layout_config: str = "/workspace/config/warehouse/warehouse_large_layout.yaml",
 ) -> str:
     pkg_share = get_package_share_directory("amr_navigation")
     tmpl = Path(pkg_share, "config", "nav2_params_template.yaml").read_text(encoding="utf-8")
     bt_xml_path = str(Path(pkg_share, "config", "corridor_navigate_through_poses.xml"))
-    cblock = _CONTROLLER_BLOCKS.get(controller_type.strip().lower(), _DWB_BLOCK)
+    cblock = _CONTROLLER_BLOCKS.get(controller_type.strip().lower(), _MPPI_BLOCK)
     pblock = _PLANNER_BLOCKS.get(planner_type.strip().lower(), _CORRIDOR_GRAPH_PLANNER_BLOCK)
+    mppi_dt = f"{1.0 / max(1.0, float(controller_hz)):.4f}"
     rendered = (
         tmpl.replace("<CONTROLLER_BLOCK>", cblock)
         .replace("<PLANNER_BLOCK>", pblock)
+        .replace("<MPPI_MODEL_DT>", mppi_dt)
         .replace("<LAYOUT_CONFIG>", layout_config)
         .replace("<ROBOT_NS>", ns)
         .replace("<CONTROLLER_HZ>", controller_hz)
@@ -313,7 +322,7 @@ def generate_launch_description() -> LaunchDescription:
     return LaunchDescription([
         DeclareLaunchArgument("robot_name", default_value="robot_01"),
         DeclareLaunchArgument("controller_hz", default_value="8.0"),
-        DeclareLaunchArgument("controller_type", default_value="dwb"),
+        DeclareLaunchArgument("controller_type", default_value="mppi"),
         DeclareLaunchArgument("planner_type", default_value="corridor_graph"),
         DeclareLaunchArgument(
             "layout_config",

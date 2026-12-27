@@ -254,7 +254,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("enable_nav2", default_value="true"),
         DeclareLaunchArgument("enable_dynamic_pedestrian", default_value="true"),
         DeclareLaunchArgument("gui_config", default_value="/workspace/config/gazebo/gui_balanced.config"),
-        DeclareLaunchArgument("controller_type", default_value="dwb"),
+        DeclareLaunchArgument("controller_type", default_value="mppi"),
         DeclareLaunchArgument("planner_type", default_value="corridor_graph"),
         DeclareLaunchArgument("navigation_mode", default_value="corridor_continuous"),
         OpaqueFunction(function=_launch_setup),

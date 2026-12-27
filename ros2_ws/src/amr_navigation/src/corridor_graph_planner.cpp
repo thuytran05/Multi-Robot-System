@@ -96,6 +96,12 @@ void CorridorGraphPlanner::configure(
     node, name_ + ".direct_goal_threshold", rclcpp::ParameterValue(1.25));
   nav2_util::declare_parameter_if_not_declared(
     node, name_ + ".costmap_check_enabled", rclcpp::ParameterValue(true));
+  nav2_util::declare_parameter_if_not_declared(
+    node, name_ + ".replan_cooldown_s", rclcpp::ParameterValue(3.0));
+  nav2_util::declare_parameter_if_not_declared(
+    node, name_ + ".replan_hysteresis_s", rclcpp::ParameterValue(2.5));
+  nav2_util::declare_parameter_if_not_declared(
+    node, name_ + ".replan_hysteresis_ratio", rclcpp::ParameterValue(0.12));
 
   node->get_parameter(name_ + ".layout_config", layout_config_);
   node->get_parameter(name_ + ".robot_id", robot_id_);
@@ -104,6 +110,9 @@ void CorridorGraphPlanner::configure(
   node->get_parameter(name_ + ".corner_fillet_radius", corner_fillet_radius_);
   node->get_parameter(name_ + ".direct_goal_threshold", direct_goal_threshold_);
   node->get_parameter(name_ + ".costmap_check_enabled", costmap_check_enabled_);
+  node->get_parameter(name_ + ".replan_cooldown_s", replan_cooldown_s_);
+  node->get_parameter(name_ + ".replan_hysteresis_s", replan_hysteresis_s_);
+  node->get_parameter(name_ + ".replan_hysteresis_ratio", replan_hysteresis_ratio_);
 
   if (robot_id_.empty()) {
     std::string ns = node->get_namespace();
@@ -280,10 +289,32 @@ void CorridorGraphPlanner::onConstraintsMsg(const std_msgs::msg::String::SharedP
         next_owners[kv.first.as<std::string>()] = kv.second.as<std::string>();
       }
     }
+    std::set<std::pair<std::string, std::string>> next_strategic;
+    if (doc["strategic_routes"] && doc["strategic_routes"].IsMap()) {
+      auto rseq = doc["strategic_routes"][robot_id_];
+      if (rseq && rseq.IsSequence() && rseq.size() >= 2) {
+        for (size_t i = 0; i + 1 < rseq.size(); ++i) {
+          next_strategic.insert({rseq[i].as<std::string>(), rseq[i + 1].as<std::string>()});
+        }
+      }
+    }
 
     std::lock_guard<std::mutex> lock(constraints_mutex_);
     blocked_edges_ = std::move(next_blocked);
     narrow_mutex_owners_ = std::move(next_owners);
+    // Only bump strategic_version_ when a genuinely NEW strategic corridor edge appears
+    // (NOT when the robot simply advances and trims passed edges off the front of the same route!)
+    bool has_new_strategic_edge = false;
+    for (const auto & se : next_strategic) {
+      if (strategic_edges_.count(se) == 0) {
+        has_new_strategic_edge = true;
+        break;
+      }
+    }
+    strategic_edges_ = std::move(next_strategic);
+    if (has_new_strategic_edge) {
+      strategic_version_++;
+    }
   } catch (const std::exception & e) {
     RCLCPP_WARN_THROTTLE(
       logger_, *clock_, 5000, "CorridorGraphPlanner[%s] constraint parse error: %s",
@@ -495,7 +526,10 @@ void CorridorGraphPlanner::publishPlanMeta(
   const std::vector<std::string> & wp_seq,
   double total_len_m,
   size_t blocked_count,
-  const std::string & goal_station)
+  const std::string & goal_station,
+  uint64_t plan_version,
+  bool strategic_aligned,
+  const std::string & replan_reason)
 {
   if (!plan_meta_pub_ || !plan_meta_pub_->is_activated()) {
     return;
@@ -503,6 +537,9 @@ void CorridorGraphPlanner::publishPlanMeta(
   std::ostringstream oss;
   oss << "{\"robot_id\":\"" << robot_id_ << "\",\"planner\":\"CorridorGraphPlanner\""
       << ",\"goal_station\":\"" << goal_station << "\""
+      << ",\"plan_version\":" << plan_version
+      << ",\"strategic_aligned\":" << (strategic_aligned ? "true" : "false")
+      << ",\"replan_reason\":\"" << replan_reason << "\""
       << ",\"length_m\":" << total_len_m
       << ",\"blocked_edges_count\":" << blocked_count
       << ",\"waypoints\":[";
@@ -534,14 +571,19 @@ nav_msgs::msg::Path CorridorGraphPlanner::createPlan(
     return path;
   }
 
-  // Snapshot live constraints under mutex
+  // Snapshot live constraints & RMF-accepted strategic route under mutex
   std::set<std::pair<std::string, std::string>> blocked_edges;
   std::unordered_map<std::string, std::string> narrow_owners;
+  std::set<std::pair<std::string, std::string>> strategic_edges;
+  uint64_t cur_strategic_ver = 0;
   {
     std::lock_guard<std::mutex> lock(constraints_mutex_);
     blocked_edges = blocked_edges_;
     narrow_owners = narrow_mutex_owners_;
+    strategic_edges = strategic_edges_;
+    cur_strategic_ver = strategic_version_;
   }
+  const double now_s = clock_->now().seconds();
 
   const Point2D p_start{start.pose.position.x, start.pose.position.y};
   const Point2D p_goal{goal.pose.position.x, goal.pose.position.y};
@@ -631,9 +673,16 @@ nav_msgs::msg::Path CorridorGraphPlanner::createPlan(
         }
         path.poses.push_back(ps);
       }
+      if (!(last_was_direct_same_edge_ && hypot2d(p_goal, cached_goal_) < 0.25)) {
+        plan_version_++;
+      }
+      cached_goal_ = p_goal;
+      has_cached_plan_ = false;
+      last_was_direct_same_edge_ = true;
       publishPlanMeta(
         {e.from_id, e.to_id}, len_m, blocked_edges.size(),
-        allowed_goal_station >= 0 ? nodes_[allowed_goal_station].id : "");
+        allowed_goal_station >= 0 ? nodes_[allowed_goal_station].id : "",
+        plan_version_, true, "direct_same_edge");
       return path;
     }
   }
@@ -674,8 +723,10 @@ nav_msgs::msg::Path CorridorGraphPlanner::createPlan(
     if (!isSegmentCollisionFree(p_start, proj)) {
       continue;
     }
-    // Check first 2.2m along proj -> b against global_costmap so a full-aisle barricade
-    // visible in LiDAR immediately disqualifies entering into the obstructed side!
+    // Check first 2.2m along proj -> b against global_costmap:
+    // On wide corridors (>=2.0m), only disqualify if BOTH centerline AND lateral bypass (+-0.75m)
+    // are obstructed (true full-aisle barricade). For a partial obstacle/stopped robot with free
+    // bypass clearance, KEEP the corridor Global Path so MPPI actively steers around it!
     const double seg_rem = hypot2d(proj, b);
     if (seg_rem > 0.25) {
       const double check_frac = std::min(1.0, 2.2 / seg_rem);
@@ -683,7 +734,24 @@ nav_msgs::msg::Path CorridorGraphPlanner::createPlan(
         proj.x + check_frac * (b.x - proj.x),
         proj.y + check_frac * (b.y - proj.y)};
       if (!isSegmentCollisionFree(proj, check_pt)) {
-        continue;
+        bool bypass_open = false;
+        if (e.width >= 2.0 && !e.narrow_aisle && !e.is_station_spur) {
+          const double ux = (b.x - proj.x) / seg_rem;
+          const double uy = (b.y - proj.y) / seg_rem;
+          const double nx = -uy;
+          const double ny = ux;
+          for (double lat : {0.75, -0.75}) {
+            Point2D p1{proj.x + nx * lat, proj.y + ny * lat};
+            Point2D p2{check_pt.x + nx * lat, check_pt.y + ny * lat};
+            if (isSegmentCollisionFree(p1, p2)) {
+              bypass_open = true;
+              break;
+            }
+          }
+        }
+        if (!bypass_open) {
+          continue;
+        }
       }
     }
     const double d_rem = hypot2d(proj, b);
@@ -754,7 +822,13 @@ nav_msgs::msg::Path CorridorGraphPlanner::createPlan(
       if (!edge_allowed(e)) {
         continue;
       }
-      const double w = e.length / std::max(0.15, e.speed_limit);
+      double w = e.length / std::max(0.15, e.speed_limit);
+      // Coherent Global Plan (Phase 7.8.2 P0): modestly favor the robot's Open-RMF accepted
+      // strategic corridor so Nav2 Global Path & Open-RMF stay aligned on the same corridor
+      // unless a real blockage/costmap obstacle makes an alternative strictly better!
+      if (!strategic_edges.empty() && strategic_edges.count({e.from_id, e.to_id}) > 0) {
+        w *= 0.82;
+      }
       const double nd = d_cur + w;
       if (nd < dist[e.to_idx]) {
         dist[e.to_idx] = nd;
@@ -836,7 +910,8 @@ nav_msgs::msg::Path CorridorGraphPlanner::createPlan(
       "CorridorGraphPlanner: no unobstructed directed corridor path to goal");
   }
 
-  // 5. Reconstruct node chain & build corridor-aligned raw polyline
+  // 5. Reconstruct candidate node chain + apply Coherent Route Versioning / Cooldown / Hysteresis
+  // (Phase 7.8.2 P0: eliminates 1 Hz route flicker while allowing IMMEDIATE safety/blockage replans!)
   std::vector<int> chain;
   int cur = best_exit_node;
   while (cur >= 0) {
@@ -844,6 +919,181 @@ nav_msgs::msg::Path CorridorGraphPlanner::createPlan(
     cur = parent_node[cur];
   }
   std::reverse(chain.begin(), chain.end());
+
+  bool same_goal = has_cached_plan_ && hypot2d(p_goal, cached_goal_) < 0.25;
+  last_was_direct_same_edge_ = false;
+  std::string replan_reason = same_goal ? "periodic_refresh" : "new_goal";
+  std::vector<int> next_cached_chain = chain;
+
+  if (same_goal && cached_chain_.size() >= 2) {
+    // Validate whether the currently active cached corridor chain is still unobstructed & valid
+    bool cached_valid = true;
+    int best_seg_idx = -1;
+    double best_seg_perp = INF;
+    Point2D best_seg_proj = p_start;
+    for (size_t i = 0; i + 1 < cached_chain_.size(); ++i) {
+      int u = cached_chain_[i];
+      int v = cached_chain_[i + 1];
+      bool found_ok = false;
+      for (int eidx : adj_[u]) {
+        const auto & e = edges_[eidx];
+        if (e.to_idx == v && edge_allowed(e)) {
+          found_ok = true;
+          break;
+        }
+      }
+      if (!found_ok) {
+        cached_valid = false;
+        break;
+      }
+      Point2D proj;
+      projectOntoSegment(p_start, {nodes_[u].x, nodes_[u].y}, {nodes_[v].x, nodes_[v].y}, proj);
+      double dp = hypot2d(p_start, proj);
+      if (dp < best_seg_perp) {
+        best_seg_perp = dp;
+        best_seg_idx = static_cast<int>(i);
+        best_seg_proj = proj;
+      }
+    }
+    if (cached_valid && (best_seg_idx < 0 || best_seg_perp > 1.35)) {
+      cached_valid = false;
+    }
+    if (cached_valid && best_seg_idx >= 0) {
+      // Check immediate 2.0m ahead along cached segment against global_costmap
+      // (preserve cached path on wide corridors if +-0.75m lateral bypass is free for MPPI!)
+      const auto & nb = nodes_[cached_chain_[best_seg_idx + 1]];
+      const Point2D pb{nb.x, nb.y};
+      const double rem_seg = hypot2d(best_seg_proj, pb);
+      if (rem_seg > 0.25) {
+        const double cf = std::min(1.0, 2.0 / rem_seg);
+        const Point2D chk{
+          best_seg_proj.x + cf * (pb.x - best_seg_proj.x),
+          best_seg_proj.y + cf * (pb.y - best_seg_proj.y)};
+        if (!isSegmentCollisionFree(best_seg_proj, chk)) {
+          bool bypass_open = false;
+          const double ux = (pb.x - best_seg_proj.x) / rem_seg;
+          const double uy = (pb.y - best_seg_proj.y) / rem_seg;
+          const double nx = -uy;
+          const double ny = ux;
+          for (double lat : {0.75, -0.75}) {
+            Point2D p1{best_seg_proj.x + nx * lat, best_seg_proj.y + ny * lat};
+            Point2D p2{chk.x + nx * lat, chk.y + ny * lat};
+            if (isSegmentCollisionFree(p1, p2)) {
+              bypass_open = true;
+              break;
+            }
+          }
+          if (!bypass_open) {
+            cached_valid = false;
+          }
+        }
+      }
+    }
+
+    if (cached_valid) {
+      // Trim already-passed prefix from cached_chain_ and compute its remaining time cost
+      std::vector<int> trimmed_cached(cached_chain_.begin() + best_seg_idx + 1, cached_chain_.end());
+      double cached_rem_cost =
+        (best_seg_perp / 0.30) +
+        (hypot2d(best_seg_proj, {nodes_[trimmed_cached.front()].x, nodes_[trimmed_cached.front()].y}) / 0.55);
+      for (size_t i = 0; i + 1 < trimmed_cached.size(); ++i) {
+        int u = trimmed_cached[i];
+        int v = trimmed_cached[i + 1];
+        for (int eidx : adj_[u]) {
+          const auto & e = edges_[eidx];
+          if (e.to_idx == v) {
+            double w = e.length / std::max(0.15, e.speed_limit);
+            if (!strategic_edges.empty() && strategic_edges.count({e.from_id, e.to_id}) > 0) {
+              w *= 0.82;
+            }
+            cached_rem_cost += w;
+            break;
+          }
+        }
+      }
+      const double cached_tail_d = hypot2d({nodes_[trimmed_cached.back()].x, nodes_[trimmed_cached.back()].y}, p_goal);
+      cached_rem_cost += cached_tail_d / 0.30;
+
+      const bool strategic_changed = (cur_strategic_ver != cached_strategic_version_);
+      const bool cooldown_active = (now_s - cached_plan_time_s_) < replan_cooldown_s_;
+      const bool significantly_better =
+        (best_total + replan_hysteresis_s_ < cached_rem_cost) &&
+        (best_total < cached_rem_cost * (1.0 - replan_hysteresis_ratio_));
+
+      // Check whether candidate `chain` is identical to OR a contiguous suffix of `cached_chain_`
+      bool is_same_or_suffix = (trimmed_cached == chain);
+      if (!is_same_or_suffix && !chain.empty() && chain.size() <= cached_chain_.size()) {
+        const size_t offset = cached_chain_.size() - chain.size();
+        bool match = true;
+        for (size_t k = 0; k < chain.size(); ++k) {
+          if (cached_chain_[offset + k] != chain[k]) {
+            match = false;
+            break;
+          }
+        }
+        is_same_or_suffix = match;
+      }
+
+      if (is_same_or_suffix) {
+        replan_reason = "stable_cached";
+        // Preserve segment start node `cached_chain_[best_seg_idx]` in `next_cached_chain` so
+        // the robot's active segment never drops out on the next 1 Hz refresh!
+        next_cached_chain.assign(cached_chain_.begin() + best_seg_idx, cached_chain_.end());
+      } else if (!strategic_changed && (cooldown_active || !significantly_better)) {
+        // Keep current valid corridor plan -> ZERO corridor flip-flopping!
+        chain = trimmed_cached;
+        entry_proj[chain.front()] = best_seg_proj;
+        has_entry_proj[chain.front()] = true;
+        use_exit_proj = false;
+        replan_reason = cooldown_active ? "cooldown_hold" : "hysteresis_hold";
+        next_cached_chain.assign(cached_chain_.begin() + best_seg_idx, cached_chain_.end());
+      } else {
+        replan_reason = strategic_changed ? "rmf_strategic_update" : "faster_corridor";
+        plan_version_++;
+        cached_plan_time_s_ = now_s;
+        next_cached_chain = chain;
+      }
+    } else {
+      // Safety/blockage invalidation: replan IMMEDIATELY without waiting for cooldown!
+      replan_reason = "blockage_or_deviation_replan";
+      plan_version_++;
+      cached_plan_time_s_ = now_s;
+      next_cached_chain = chain;
+    }
+  } else {
+    plan_version_++;
+    cached_plan_time_s_ = now_s;
+    next_cached_chain = chain;
+  }
+
+  cached_chain_ = std::move(next_cached_chain);
+  cached_goal_ = p_goal;
+  has_cached_plan_ = !cached_chain_.empty();
+  cached_strategic_version_ = cur_strategic_ver;
+
+  // Check whether chosen chain follows the same strategic corridor as Open-RMF (when provided)
+  bool strategic_aligned = true;
+  if (!strategic_edges.empty() && chain.size() >= 2) {
+    std::set<std::string> strategic_nodes;
+    for (const auto & se : strategic_edges) {
+      strategic_nodes.insert(se.first);
+      strategic_nodes.insert(se.second);
+    }
+    size_t matched = 0;
+    size_t total_n = 0;
+    for (int idx : chain) {
+      if (nodes_[idx].is_terminal) {
+        continue;
+      }
+      total_n++;
+      if (strategic_nodes.count(nodes_[idx].id) > 0) {
+        matched++;
+      }
+    }
+    if (total_n >= 3 && matched * 2 < total_n) {
+      strategic_aligned = false;
+    }
+  }
 
   std::vector<Point2D> raw_pts;
   std::vector<std::string> wp_seq;
@@ -889,7 +1139,8 @@ nav_msgs::msg::Path CorridorGraphPlanner::createPlan(
 
   publishPlanMeta(
     wp_seq, total_len_m, blocked_edges.size(),
-    allowed_goal_station >= 0 ? nodes_[allowed_goal_station].id : "");
+    allowed_goal_station >= 0 ? nodes_[allowed_goal_station].id : "",
+    plan_version_, strategic_aligned, replan_reason);
 
   return path;
 }

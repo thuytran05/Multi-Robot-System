@@ -17,7 +17,7 @@ SIM_HEADLESS ?= true
 TASK_SEED ?= 42
 ENABLE_PEDESTRIAN ?= true
 GUI_QUALITY ?= balanced
-CONTROLLER_TYPE ?= dwb
+CONTROLLER_TYPE ?= mppi
 PLANNER_TYPE ?= corridor_graph
 NAVIGATION_MODE ?= corridor_continuous
 FRESH ?= 0
@@ -31,7 +31,7 @@ TEST_SCENARIO ?= standard
 help:
 	@echo "warehouse_amr_system Makefile targets (Default Map: warehouse_large 36m x 24m):"
 	@echo "  --- Quick Manual Operations & Testing Toolkit (Phase 7.8.1) ---"
-	@echo "  make run             - Start 5-robot GPU headless (dwb + CorridorGraphPlanner, no forced ROS rebuild)"
+	@echo "  make run             - Start 5-robot GPU headless (mppi + CorridorGraphPlanner, no forced ROS rebuild)"
 	@echo "  make gui             - Attach Gazebo 3D GUI to running simulation (no sim restart)"
 	@echo "  make gui-stop        - Close ONLY Gazebo GUI (simulation & tasks keep running)"
 	@echo "  make reset-sim       - Safely reset simulation (stop + clean restart 5-robot GPU headless)"
