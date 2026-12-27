@@ -26,6 +26,7 @@ interface Props {
   selectedRobotId: string | null;
   onSelectRobot: (id: string | null) => void;
   compact?: boolean;
+  rmfEnabled?: boolean;
 }
 
 interface ViewTransform {
@@ -93,16 +94,18 @@ export const LiveMapCanvas: React.FC<Props> = ({
   selectedRobotId,
   onSelectRobot,
   compact = false,
+  rmfEnabled = false,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const staticCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const routeTrackerRef = useRef<RouteProgressTracker>(new RouteProgressTracker());
 
-  // Two-layer operational controls (Phase 7.3+7.5+7.8): RMF Planned ON, Nav2 Path OFF, no Actual Trail
-  // Optional Corridor Debug Overlay is OFF by default so the Light Theme canvas stays ultra-clean!
+  // Phase 7.9 Nav2-Native controls: Global Path (Nav2) ON by default, optional MPPI Local Trajectory OFF by default.
+  // Legacy RMF Planned & Corridor Debug toggles appear ONLY when rmfEnabled=true!
   const [showRmfRoutes, setShowRmfRoutes] = useState(false);
   const [showNav2Paths, setShowNav2Paths] = useState(true);
+  const [showLocalTraj, setShowLocalTraj] = useState(false);
   const [showCorridorDebug, setShowCorridorDebug] = useState(false);
   const [selectedOnly, setSelectedOnly] = useState(false);
   const [view, setView] = useState<ViewTransform>({ zoom: 1, panX: 0, panY: 0 });
@@ -112,17 +115,21 @@ export const LiveMapCanvas: React.FC<Props> = ({
   const [hudHz, setHudHz] = useState<number>(0);
 
   const optionsRef = useRef({
+    rmfEnabled,
     showRmfRoutes,
     showNav2Paths,
+    showLocalTraj,
     showCorridorDebug,
     selectedOnly,
     selectedRobotId,
     hoveredRobotId: null as string | null,
     view,
   });
-  optionsRef.current.showRmfRoutes = showRmfRoutes;
+  optionsRef.current.rmfEnabled = rmfEnabled;
+  optionsRef.current.showRmfRoutes = rmfEnabled && showRmfRoutes;
   optionsRef.current.showNav2Paths = showNav2Paths;
-  optionsRef.current.showCorridorDebug = showCorridorDebug;
+  optionsRef.current.showLocalTraj = showLocalTraj;
+  optionsRef.current.showCorridorDebug = rmfEnabled && showCorridorDebug;
   optionsRef.current.selectedOnly = selectedOnly;
   optionsRef.current.selectedRobotId = selectedRobotId;
   optionsRef.current.view = view;
@@ -645,39 +652,92 @@ export const LiveMapCanvas: React.FC<Props> = ({
         ctx.restore();
       }
 
-      // 5. Layer 2: Nav2 Navigation Path (solid line strictly from real /<ns>/plan to current navigation goal)
+      // 5. Layer 2: Real Nav2 Global Path (solid line strictly from /<ns>/plan) + Target marker
       for (const tr of tracks) {
         const pos = interpMap[tr.robotId];
         const rob = tr.telemetry;
         const navKey = `${tr.robotId}:nav2`;
 
-        if (!pos || !isActivelyRouting(rob) || !rob.nav2_path || rob.nav2_path.length < 2) {
+        if (!pos || !isActivelyRouting(rob)) {
           tracker.clearKey(navKey);
           continue;
         }
         if (!opts.showNav2Paths) continue;
         if (opts.selectedOnly && opts.selectedRobotId && tr.robotId !== opts.selectedRobotId) continue;
 
-        const versionKey = `${rob.current_task_id || (rob.is_vacating ? 'vacate' : 'nav')}:${rob.nav2_path_seq ?? 0}`;
-        const rem = tracker.computeRemainingPath(navKey, rob.nav2_path, [pos.wx, pos.wy], versionKey);
-        if (rem.points.length < 2) continue;
-
         const isFocused = !focusId || focusId === tr.robotId;
         const col = getRobotColor(tr.robotId);
 
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(toX(rem.points[0][0]), toY(rem.points[0][1]));
-        for (let i = 1; i < rem.points.length; i++) {
-          ctx.lineTo(toX(rem.points[i][0]), toY(rem.points[i][1]));
+        if (rob.nav2_path && rob.nav2_path.length >= 2) {
+          const versionKey = `${rob.current_task_id || (rob.is_vacating ? 'vacate' : 'nav')}:${rob.nav2_path_seq ?? 0}`;
+          const rem = tracker.computeRemainingPath(navKey, rob.nav2_path, [pos.wx, pos.wy], versionKey);
+          if (rem.points.length >= 2) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(toX(rem.points[0][0]), toY(rem.points[0][1]));
+            for (let i = 1; i < rem.points.length; i++) {
+              ctx.lineTo(toX(rem.points[i][0]), toY(rem.points[i][1]));
+            }
+            ctx.strokeStyle = hexToRgba(col, isFocused ? 0.95 : 0.18);
+            ctx.lineWidth = focusId === tr.robotId ? 3.6 : 2.6;
+            ctx.setLineDash([]);
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.stroke();
+            ctx.restore();
+          }
         }
-        ctx.strokeStyle = hexToRgba(col, isFocused ? 0.95 : 0.18);
-        ctx.lineWidth = focusId === tr.robotId ? 3.8 : 2.8;
-        ctx.setLineDash([]);
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.stroke();
-        ctx.restore();
+
+        // Draw target marker at mission destination (when RMF Planned layer is not already drawing it)
+        const destPt =
+          rob.mission_destination_xy && rob.mission_destination_xy.length === 2
+            ? rob.mission_destination_xy
+            : rob.target_xy && rob.target_xy.length === 2
+              ? rob.target_xy
+              : null;
+        if (!opts.showRmfRoutes && destPt) {
+          const ex = toX(destPt[0]);
+          const ey = toY(destPt[1]);
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(ex, ey, focusId === tr.robotId ? 7.5 : 5.6, 0, Math.PI * 2);
+          ctx.fillStyle = hexToRgba(col, isFocused ? 0.14 : 0.05);
+          ctx.fill();
+          ctx.strokeStyle = hexToRgba(col, isFocused ? 0.95 : 0.25);
+          ctx.lineWidth = 2.0;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(ex, ey, 2.4, 0, Math.PI * 2);
+          ctx.fillStyle = hexToRgba(col, isFocused ? 1.0 : 0.25);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      // 5b. Optional MPPI Local Trajectory (real /<ns>/optimal_trajectory, OFF by default for clean map)
+      if (opts.showLocalTraj) {
+        for (const tr of tracks) {
+          const pos = interpMap[tr.robotId];
+          const rob = tr.telemetry;
+          if (!pos || !isActivelyRouting(rob) || !rob.nav2_local_path || rob.nav2_local_path.length < 2) continue;
+          if (opts.selectedOnly && opts.selectedRobotId && tr.robotId !== opts.selectedRobotId) continue;
+
+          const isFocused = !focusId || focusId === tr.robotId;
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(toX(rob.nav2_local_path[0][0]), toY(rob.nav2_local_path[0][1]));
+          for (let i = 1; i < rob.nav2_local_path.length; i++) {
+            ctx.lineTo(toX(rob.nav2_local_path[i][0]), toY(rob.nav2_local_path[i][1]));
+          }
+          ctx.strokeStyle = isFocused ? 'rgba(234, 88, 12, 0.92)' : 'rgba(234, 88, 12, 0.22)';
+          ctx.lineWidth = focusId === tr.robotId ? 3.0 : 2.2;
+          ctx.setLineDash([4, 4]);
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
       }
 
       // 6. Robots drawn at the EXACT same rendered pose used for remaining-path projection
@@ -978,19 +1038,28 @@ export const LiveMapCanvas: React.FC<Props> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex flex-wrap items-center gap-1.5">
           <ToggleBtn
-            active={showRmfRoutes}
-            onClick={() => setShowRmfRoutes((v) => !v)}
-            icon={<Route className="w-3.5 h-3.5" />}
-            label="RMF Planned"
-            title="Show/hide full remaining mission-leg route to destination (dashed)"
-          />
-          <ToggleBtn
             active={showNav2Paths}
             onClick={() => setShowNav2Paths((v) => !v)}
             icon={<GitBranch className="w-3.5 h-3.5" />}
-            label="Nav2 Path"
-            title="Show/hide real Nav2 planner path to current navigation goal (solid)"
+            label="Global Path"
+            title="Show/hide real Nav2 Global Path from each robot's planner (solid)"
           />
+          <ToggleBtn
+            active={showLocalTraj}
+            onClick={() => setShowLocalTraj((v) => !v)}
+            icon={<Route className="w-3.5 h-3.5" />}
+            label="Local Trajectory"
+            title="Optional MPPI local avoidance trajectory debug overlay (OFF by default)"
+          />
+          {rmfEnabled && (
+            <ToggleBtn
+              active={showRmfRoutes}
+              onClick={() => setShowRmfRoutes((v) => !v)}
+              icon={<Route className="w-3.5 h-3.5" />}
+              label="RMF Planned"
+              title="Legacy Open-RMF mission-leg route overlay (dashed)"
+            />
+          )}
           {!compact && (
             <ToggleBtn
               active={selectedOnly}
@@ -998,16 +1067,16 @@ export const LiveMapCanvas: React.FC<Props> = ({
               disabled={!selectedRobotId}
               icon={<Eye className="w-3.5 h-3.5" />}
               label="Selected Only"
-              title="Isolate only the selected robot and its active routes"
+              title="Isolate only the selected robot and its active path"
             />
           )}
-          {!compact && (
+          {!compact && rmfEnabled && (
             <ToggleBtn
               active={showCorridorDebug}
               onClick={() => setShowCorridorDebug((v) => !v)}
               icon={<Layers className="w-3.5 h-3.5" />}
               label="Corridors"
-              title="Optional debug overlay: corridor polygons, keep-right lane directions, RMF mutexes & holding areas (OFF by default)"
+              title="Legacy corridor debug overlay (OFF by default)"
             />
           )}
         </div>
@@ -1070,15 +1139,24 @@ export const LiveMapCanvas: React.FC<Props> = ({
 
         {/* Compact Path + Station Legend */}
         <div className="pointer-events-none absolute top-2.5 left-2.5 flex flex-wrap items-center gap-3 px-2.5 py-1 rounded-md bg-white/95 border border-slate-200 text-[10px] text-slate-700 shadow-sm">
+          {rmfEnabled && (
+            <>
+              <span className="flex items-center gap-1.5 font-medium">
+                <span className="inline-block w-4 border-t-2 border-dashed border-blue-600" /> RMF Confirmed
+              </span>
+              <span className="flex items-center gap-1.5 font-medium text-slate-500">
+                <span className="inline-block w-4 border-t-2 border-dotted border-blue-400" /> Preview
+              </span>
+            </>
+          )}
           <span className="flex items-center gap-1.5 font-medium">
-            <span className="inline-block w-4 border-t-2 border-dashed border-blue-600" /> RMF Confirmed
+            <span className="inline-block w-4 border-t-2 border-solid border-blue-600" /> Global Path
           </span>
-          <span className="flex items-center gap-1.5 font-medium text-slate-500">
-            <span className="inline-block w-4 border-t-2 border-dotted border-blue-400" /> Preview
-          </span>
-          <span className="flex items-center gap-1.5 font-medium">
-            <span className="inline-block w-4 border-t-2 border-solid border-blue-600" /> Nav2 Path
-          </span>
+          {showLocalTraj && (
+            <span className="flex items-center gap-1.5 font-medium text-orange-700">
+              <span className="inline-block w-4 border-t-2 border-dashed border-orange-600" /> MPPI Local
+            </span>
+          )}
           <span className="flex items-center gap-1 font-medium">
             <Crosshair className="w-3 h-3 text-blue-600" /> Target
           </span>
@@ -1115,7 +1193,7 @@ export const LiveMapCanvas: React.FC<Props> = ({
               <div>Vel: {hoverInfo.robot.linear_vel.toFixed(2)} m/s · Bat: {hoverInfo.robot.battery_pct.toFixed(1)}%</div>
               <div>Task: {hoverInfo.robot.current_task_id || (hoverInfo.robot.is_vacating ? 'Vacating → WAIT' : 'None')}</div>
               <div>Dest: {hoverInfo.robot.mission_destination || hoverInfo.robot.destination_station || '—'}</div>
-              {hoverInfo.robot.mission_route_source && hoverInfo.robot.mission_route_source !== 'none' && (
+              {rmfEnabled && hoverInfo.robot.mission_route_source && hoverInfo.robot.mission_route_source !== 'none' && (
                 <div className="text-blue-700">Route: {formatRouteSource(hoverInfo.robot.mission_route_source)}</div>
               )}
               {hoverInfo.robot.docking_state && hoverInfo.robot.docking_state !== 'IDLE' && (
@@ -1126,7 +1204,7 @@ export const LiveMapCanvas: React.FC<Props> = ({
                     : ''}
                 </div>
               )}
-              {hoverInfo.robot.negotiation_state && hoverInfo.robot.negotiation_state !== 'NONE' && (
+              {rmfEnabled && hoverInfo.robot.negotiation_state && hoverInfo.robot.negotiation_state !== 'NONE' && (
                 <div className="text-orange-700 font-semibold">Traffic: {hoverInfo.robot.negotiation_state}</div>
               )}
               {(hoverInfo.robot.blocking_resource || hoverInfo.robot.blocking_robot) && (

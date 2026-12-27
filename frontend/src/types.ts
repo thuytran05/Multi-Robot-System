@@ -37,6 +37,8 @@ export interface RobotTelemetry {
   rmf_itinerary_version?: number;
   nav2_path?: Array<[number, number]>;
   nav2_path_seq?: number;
+  nav2_local_path?: Array<[number, number]>;
+  nav2_local_path_seq?: number;
   target_xy?: [number, number] | null;
   is_vacating?: boolean;
   idle_reason?: string;
@@ -240,6 +242,8 @@ export interface FleetSnapshot {
   coordination_mode?: string;
   navigation_mode?: string;
   controller_type?: string;
+  planner_type?: string;
+  rmf_enabled?: boolean;
   fleet_stopped: boolean;
   rmf_adapter_active: boolean;
   rmf_metrics?: RmfMetrics & { active_mutex_locks?: number };

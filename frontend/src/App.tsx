@@ -98,6 +98,7 @@ export default function App() {
 
   const live = Boolean(snapshot?.simulation_live);
   const fleetStopped = Boolean(snapshot?.fleet_stopped);
+  const rmfEnabled = Boolean(snapshot?.rmf_enabled || snapshot?.rmf_adapter_active);
 
   const handleStopFleet = async () => notify(await api.stopFleet());
   const handleResumeFleet = async () => notify(await api.resumeFleet());
@@ -133,7 +134,9 @@ export default function App() {
             </div>
             <div>
               <h1 className="font-bold text-sm tracking-wide text-slate-900">AMR FLEET OS</h1>
-              <p className="text-[11px] text-slate-500">Open-RMF · ROS 2 Jazzy</p>
+              <p className="text-[11px] text-slate-500">
+                {rmfEnabled ? 'Open-RMF · ROS 2 Jazzy' : 'Nav2-Native · ROS 2 Jazzy'}
+              </p>
             </div>
           </div>
         </div>
@@ -189,7 +192,7 @@ export default function App() {
             </h2>
             {!live && (
               <span className="text-xs px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-300">
-                Simulation Offline — Run `make demo-5-gpu` to stream live ROS 2 telemetry
+                Simulation Offline — Run `make run` to stream live ROS 2 telemetry
               </span>
             )}
             {fleetStopped && (
@@ -278,6 +281,7 @@ export default function App() {
                     selectedRobotId={selectedRobotId}
                     onSelectRobot={setSelectedRobotId}
                     compact
+                    rmfEnabled={rmfEnabled}
                   />
                 </div>
 
@@ -328,6 +332,7 @@ export default function App() {
                   robots={robots}
                   selectedRobotId={selectedRobotId}
                   onSelectRobot={setSelectedRobotId}
+                  rmfEnabled={rmfEnabled}
                 />
               </div>
 
@@ -353,11 +358,14 @@ export default function App() {
                     <InfoRow label="Current Task" value={selectedRobot.current_task_id || 'None'} />
                     <InfoRow label="Task Progress" value={`${Math.round(selectedRobot.task_progress * 100)}%`} />
                     <InfoRow label="Mission Dest" value={selectedRobot.mission_destination || selectedRobot.destination_station || '—'} />
-                    <InfoRow label="Route Source" value={selectedRobot.mission_route_source || 'none'} />
+                    {rmfEnabled && (
+                      <InfoRow label="Route Source" value={selectedRobot.mission_route_source || 'none'} />
+                    )}
                     <InfoRow label="Payload" value={selectedRobot.has_payload ? selectedRobot.payload_id : 'Empty'} />
                     <InfoRow label="Localization" value={selectedRobot.localization_ok ? 'AMCL + EKF OK' : 'Waiting TF'} />
                     <InfoRow label="Nav State" value={selectedRobot.nav_state} />
-                    <InfoRow label="Global Planner" value={selectedRobot.global_planner || 'CorridorGraphPlanner'} />
+                    <InfoRow label="Global Planner" value={selectedRobot.global_planner || 'NavfnPlanner (A*)'} />
+                    <InfoRow label="Controller" value={(snapshot?.controller_type || 'mppi').toUpperCase()} />
                     <InfoRow
                       label="Docking State"
                       value={
@@ -370,7 +378,9 @@ export default function App() {
                           : 'IDLE'
                       }
                     />
-                    <InfoRow label="Negotiation" value={selectedRobot.negotiation_state || 'NONE'} />
+                    {rmfEnabled && (
+                      <InfoRow label="Negotiation" value={selectedRobot.negotiation_state || 'NONE'} />
+                    )}
                     <InfoRow label="Blocker" value={selectedRobot.blocking_resource || selectedRobot.blocking_robot ? `${selectedRobot.blocking_resource || ''} ${selectedRobot.blocking_robot ? `(${selectedRobot.blocking_robot})` : ''}`.trim() : 'None'} />
                     <InfoRow label="Replans" value={`${selectedRobot.replan_count ?? 0}${selectedRobot.last_replan_reason ? ` · ${selectedRobot.last_replan_reason}` : ''}`} />
                     <InfoRow label="Loaded / Empty" value={`${(selectedRobot.loaded_distance_m ?? 0).toFixed(1)}m / ${(selectedRobot.empty_distance_m ?? 0).toFixed(1)}m`} />
@@ -633,8 +643,17 @@ export default function App() {
           {page === 'traffic' && (
             <div className="space-y-6">
               <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
-                <KpiCard label="RMF Participants" value={String(snapshot?.rmf_metrics?.participants_count ?? 0)} sub={`Itineraries: ${snapshot?.rmf_metrics?.itinerary_updates ?? 0}`} />
-                <KpiCard label="RMF Negotiations" value={String(snapshot?.rmf_metrics?.negotiations_triggered ?? 0)} sub={`Concluded: ${snapshot?.rmf_metrics?.negotiations_concluded ?? 0}`} />
+                {rmfEnabled ? (
+                  <>
+                    <KpiCard label="RMF Participants" value={String(snapshot?.rmf_metrics?.participants_count ?? 0)} sub={`Itineraries: ${snapshot?.rmf_metrics?.itinerary_updates ?? 0}`} />
+                    <KpiCard label="RMF Negotiations" value={String(snapshot?.rmf_metrics?.negotiations_triggered ?? 0)} sub={`Concluded: ${snapshot?.rmf_metrics?.negotiations_concluded ?? 0}`} />
+                  </>
+                ) : (
+                  <>
+                    <KpiCard label="Navigation Stack" value="NavFn A* + MPPI" sub="Autonomous per-robot Nav2" />
+                    <KpiCard label="Fleet Mode" value="Nav2-Native" sub="Direct dispatch · Zero RMF" />
+                  </>
+                )}
                 <KpiCard label="Active Conflicts" value={String(snapshot?.traffic.active_conflict_count ?? 0)} sub={`No-Progress: ${snapshot?.traffic.no_progress_count ?? 0} · Livelock: ${snapshot?.traffic.livelock_count ?? 0}`} />
                 <KpiCard label="Deadlocks / Starv." value={`${snapshot?.traffic.deadlock_count ?? 0} / ${snapshot?.task_metrics.starvation_count ?? 0}`} sub="Cycle + aging monitor" />
                 <KpiCard label="Collisions / Near" value={`${snapshot?.traffic.collision_count ?? 0} / ${snapshot?.traffic.near_miss_count ?? 0}`} sub={`Min dist: ${snapshot?.traffic.min_inter_robot_dist_m ?? '—'} m`} />
@@ -658,18 +677,37 @@ export default function App() {
                 </div>
 
                 <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-sm space-y-4">
+                  {rmfEnabled ? (
+                    <div>
+                      <h3 className="font-semibold text-sm text-slate-900 mb-2">Open-RMF Mutex Owners (Bays &amp; Aisles)</h3>
+                      <pre className="text-xs font-mono bg-slate-50 text-slate-800 p-3 rounded-lg border border-slate-200 overflow-auto max-h-44">
+                        {JSON.stringify(snapshot?.traffic.mutex_owners || {}, null, 2)}
+                      </pre>
+                    </div>
+                  ) : (
+                    <div>
+                      <h3 className="font-semibold text-sm text-slate-900 mb-2">Active Station Reservations (Chargers &amp; Wait Bays)</h3>
+                      <pre className="text-xs font-mono bg-slate-50 text-slate-800 p-3 rounded-lg border border-slate-200 overflow-auto max-h-44">
+                        {JSON.stringify(
+                          Object.fromEntries([
+                            ...Object.entries(snapshot?.chargers || {})
+                              .filter(([, c]) => c.status !== 'AVAILABLE')
+                              .map(([k, c]) => [k, `${c.status} (${c.occupied_by || c.reserved_by || '-'})`]),
+                            ...Object.entries(snapshot?.waiting_bays || {})
+                              .filter(([, w]) => w.status !== 'AVAILABLE')
+                              .map(([k, w]) => [k, `${w.status} (${w.occupied_by || w.reserved_by || '-'})`]),
+                          ]),
+                          null,
+                          2,
+                        )}
+                      </pre>
+                    </div>
+                  )}
                   <div>
-                    <h3 className="font-semibold text-sm text-slate-900 mb-2">Open-RMF Mutex Owners (Bays &amp; Aisles)</h3>
-                    <pre className="text-xs font-mono bg-slate-50 text-slate-800 p-3 rounded-lg border border-slate-200 overflow-auto max-h-44">
-                      {JSON.stringify(snapshot?.traffic.mutex_owners || {}, null, 2)}
-                    </pre>
-                  </div>
-                  <div>
-                    <h3 className="font-semibold text-sm text-slate-900 mb-2">Blocked Corridors &amp; Safety Zones</h3>
+                    <h3 className="font-semibold text-sm text-slate-900 mb-2">Safety Zones</h3>
                     <pre className="text-xs font-mono bg-slate-50 text-slate-800 p-3 rounded-lg border border-slate-200 overflow-auto max-h-44">
                       {JSON.stringify(
                         {
-                          blocked_edges: snapshot?.traffic.blocked_edges || [],
                           blocked_zones: snapshot?.traffic.blocked_zones || {},
                         },
                         null,
@@ -869,7 +907,10 @@ export default function App() {
           {page === 'logs' && (
             <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-sm space-y-4">
               <div className="flex flex-wrap items-center gap-2">
-                {['ALL', 'TASK', 'TRAFFIC', 'CHARGING', 'SAFETY', 'RMF', 'SYSTEM'].map((cat) => (
+                {(rmfEnabled
+                  ? ['ALL', 'TASK', 'TRAFFIC', 'CHARGING', 'SAFETY', 'RMF', 'SYSTEM']
+                  : ['ALL', 'TASK', 'TRAFFIC', 'CHARGING', 'DOCKING', 'SAFETY', 'SYSTEM']
+                ).map((cat) => (
                   <button
                     key={cat}
                     onClick={() => setLogFilter(cat)}
@@ -920,14 +961,26 @@ export default function App() {
                 <InfoRow label="Simulation Engine" value={snapshot?.sim_engine || 'gazebo'} />
                 <InfoRow label="ROS_DOMAIN_ID" value={String(snapshot?.ros_domain_id ?? 77)} />
                 <InfoRow
-                  label="Open-RMF EasyFullControl"
-                  value={
-                    snapshot?.rmf_adapter_active
-                      ? `ACTIVE (${snapshot?.rmf_metrics?.participants_count ?? 0} participants, ${snapshot?.rmf_metrics?.itinerary_updates ?? 0} itineraries)`
-                      : 'STANDBY'
-                  }
+                  label="Navigation Architecture"
+                  value={rmfEnabled ? 'Open-RMF Legacy Mode' : 'Nav2-Native (RMF Off)'}
                 />
-                <InfoRow label="RMF Tasks Dispatched" value={`${snapshot?.rmf_metrics?.tasks_dispatched ?? 0} (bids: ${snapshot?.rmf_metrics?.bids_received ?? 0})`} />
+                <InfoRow
+                  label="Global Planner / Controller"
+                  value={`${(snapshot?.planner_type || 'navfn').toUpperCase()} / ${(snapshot?.controller_type || 'mppi').toUpperCase()}`}
+                />
+                {rmfEnabled && (
+                  <>
+                    <InfoRow
+                      label="Open-RMF EasyFullControl"
+                      value={
+                        snapshot?.rmf_adapter_active
+                          ? `ACTIVE (${snapshot?.rmf_metrics?.participants_count ?? 0} participants, ${snapshot?.rmf_metrics?.itinerary_updates ?? 0} itineraries)`
+                          : 'STANDBY'
+                      }
+                    />
+                    <InfoRow label="RMF Tasks Dispatched" value={`${snapshot?.rmf_metrics?.tasks_dispatched ?? 0} (bids: ${snapshot?.rmf_metrics?.bids_received ?? 0})`} />
+                  </>
+                )}
                 <InfoRow label="Task RNG Seed" value={String(snapshot?.task_seed ?? 42)} />
                 <InfoRow label="UI Theme" value="Industrial Light (Default)" />
               </div>
