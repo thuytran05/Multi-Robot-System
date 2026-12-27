@@ -100,6 +100,20 @@ class RobotMissionState:
     mission_route_cache_key: tuple[Any, ...] = field(default_factory=tuple)
     nav2_path_xy: list[list[float]] = field(default_factory=list)
     nav2_path_seq: int = 0
+    nav2_local_path_xy: list[list[float]] = field(default_factory=list)
+    nav2_local_path_seq: int = 0
+    # Phase 7.9 Nav2-Native RMF-free mission execution state
+    native_leg_type: str = ""  # TO_PICKUP | PICKING_UP | TO_DROPOFF | DROPPING_OFF | TO_CHARGER | CHARGING | VACATE_WAIT | DIRECT_WAYPOINT | YIELD_RECOVERY
+    native_leg_target: str = ""
+    native_leg_started_s: float = 0.0
+    native_action_started_s: float = 0.0
+    native_nav_retries: int = 0
+    native_last_retry_s: float = -1e9
+    native_last_progress_xy: tuple[float, float] | None = None
+    native_last_progress_s: float = 0.0
+    native_yield_resume: tuple[str, str, str, float] | None = None  # (leg_type, target_wp, task_id, progress)
+    native_yield_until_s: float = 0.0
+    native_stall_since_s: float = 0.0
     # Phase 7.7 AMR operational diagnostics & distance/utilization tracking
     replan_count: int = 0
     last_replan_reason: str = ""
@@ -205,9 +219,10 @@ class FleetAdapterNode(Node):
         self.declare_parameter("task_seed", 42)
         self.declare_parameter("auto_tasks", False)
         self.declare_parameter("auto_interval_s", 12.0)
-        self.declare_parameter("enable_rmf_easy_control", True)
-        self.declare_parameter("navigation_mode", "corridor_continuous")
+        self.declare_parameter("enable_rmf_easy_control", False)
+        self.declare_parameter("navigation_mode", "nav2_native")
         self.declare_parameter("controller_type", "mppi")
+        self.declare_parameter("planner_type", "navfn")
 
         fleet_path = Path(str(self.get_parameter("fleet_config").value))
         layout_path = Path(str(self.get_parameter("layout_config").value))
@@ -216,8 +231,15 @@ class FleetAdapterNode(Node):
         self.sim_engine: str = str(self.get_parameter("sim_engine").value)
         self.warehouse_layout_name: str = str(self.get_parameter("warehouse_layout_name").value)
         self.use_sim_time: bool = bool(self.get_parameter("use_sim_time").value)
+        self.enable_rmf: bool = bool(self.get_parameter("enable_rmf_easy_control").value)
+        self.planner_type: str = str(self.get_parameter("planner_type").value).strip().lower()
+        self.global_planner_label: str = (
+            "NavfnPlanner (A*)" if self.planner_type == "navfn" else "CorridorGraphPlanner"
+        )
         self.navigation_mode: str = str(self.get_parameter("navigation_mode").value).strip().lower()
-        if self.navigation_mode not in ("corridor_continuous", "waypoint_legacy"):
+        if not self.enable_rmf:
+            self.navigation_mode = "nav2_native"
+        elif self.navigation_mode not in ("corridor_continuous", "waypoint_legacy", "nav2_native"):
             self.navigation_mode = "corridor_continuous"
         self.controller_type: str = str(self.get_parameter("controller_type").value).strip().lower()
 
@@ -373,6 +395,8 @@ class FleetAdapterNode(Node):
                     "rmf_itinerary_version": -1,
                     "nav2_path": [],
                     "nav2_path_seq": 0,
+                    "nav2_local_path": [],
+                    "nav2_local_path_seq": 0,
                     "target_xy": None,
                     "is_vacating": False,
                     "idle_reason": "NO_ELIGIBLE_TASK",
@@ -398,7 +422,7 @@ class FleetAdapterNode(Node):
                     "docking_pos_err_m": None,
                     "docking_yaw_err_deg": None,
                     "docking_fail_reason": "",
-                    "global_planner": "CorridorGraphPlanner",
+                    "global_planner": self.global_planner_label,
                     "autonomous_plan_wps": [],
                     "pose_wall_ts": round(time.time(), 4),
                     "distance_traveled_m": 0.0,
@@ -413,13 +437,20 @@ class FleetAdapterNode(Node):
                 5,
             )
             self.create_subscription(
-                String,
-                f"/{rid}/corridor_plan_meta",
-                lambda msg, r_id=rid: self._on_corridor_plan_meta(r_id, msg),
+                NavPath,
+                f"/{rid}/optimal_trajectory",
+                lambda msg, r_id=rid: self._on_nav2_local_plan(r_id, msg),
                 5,
             )
+            if self.enable_rmf:
+                self.create_subscription(
+                    String,
+                    f"/{rid}/corridor_plan_meta",
+                    lambda msg, r_id=rid: self._on_corridor_plan_meta(r_id, msg),
+                    5,
+                )
 
-        # Open-RMF Native Integration & Observability Metrics
+        # Open-RMF Native Integration & Observability Metrics (ONLY active when enable_rmf=True!)
         self.rmf_adapter: Any = None
         self.rmf_easy_fleet: Any = None
         self.rmf_adapter_active: bool = False
@@ -429,36 +460,36 @@ class FleetAdapterNode(Node):
         self.rmf_negotiations_concluded: int = 0
         self.rmf_bids_received: int = 0
         self.rmf_tasks_dispatched: int = 0
+        self.rmf_api_req_pub: Any = None
+        self.corridor_constraints_pub: Any = None
 
-        # Open-RMF Task API Publisher/Subscriber (TRANSIENT_LOCAL QoS required by rmf_task_dispatcher!)
         rmf_tl_qos = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
             depth=50,
             reliability=ReliabilityPolicy.RELIABLE,
             durability=DurabilityPolicy.TRANSIENT_LOCAL,
         )
-        self.rmf_api_req_pub = self.create_publisher(ApiRequest, "/task_api_requests", rmf_tl_qos)
-        self.create_subscription(ApiResponse, "/task_api_responses", self._on_rmf_api_response, rmf_tl_qos)
-        self.create_subscription(Participants, "/rmf_traffic/participants", self._on_rmf_participants, rmf_tl_qos)
-        self.create_subscription(ItinerarySet, "/rmf_traffic/itinerary_set", self._on_rmf_itinerary, 50)
-        self.create_subscription(ItineraryExtend, "/rmf_traffic/itinerary_extend", self._on_rmf_itinerary_extend, 50)
-        self.create_subscription(ItineraryReached, "/rmf_traffic/itinerary_reached", self._on_rmf_itinerary_reached, 50)
-        self.create_subscription(ItineraryDelay, "/rmf_traffic/itinerary_delay", self._on_rmf_itinerary_delay, 50)
-        self.create_subscription(ItineraryClear, "/rmf_traffic/itinerary_clear", self._on_rmf_itinerary_clear, 50)
-        self.create_subscription(MutexGroupStates, "/mutex_group_states", self._on_rmf_mutex_states, rmf_tl_qos)
-        self.create_subscription(NegotiationNotice, "/rmf_traffic/negotiation_notice", self._on_rmf_neg_notice, 50)
-        self.create_subscription(NegotiationConclusion, "/rmf_traffic/negotiation_conclusion", self._on_rmf_neg_done, 50)
-        self.create_subscription(BidNotice, "/rmf_task/bid_notice", self._on_rmf_bid_notice, 50)
-        self.create_subscription(DispatchCommand, "/rmf_task/dispatch_request", self._on_rmf_dispatch_cmd, 50)
-
-        # Initialize REAL Open-RMF EasyFullControl Adapter!
-        if bool(self.get_parameter("enable_rmf_easy_control").value):
+        if self.enable_rmf:
+            # Open-RMF Task API Publisher/Subscriber (TRANSIENT_LOCAL QoS required by rmf_task_dispatcher!)
+            self.rmf_api_req_pub = self.create_publisher(ApiRequest, "/task_api_requests", rmf_tl_qos)
+            self.create_subscription(ApiResponse, "/task_api_responses", self._on_rmf_api_response, rmf_tl_qos)
+            self.create_subscription(Participants, "/rmf_traffic/participants", self._on_rmf_participants, rmf_tl_qos)
+            self.create_subscription(ItinerarySet, "/rmf_traffic/itinerary_set", self._on_rmf_itinerary, 50)
+            self.create_subscription(ItineraryExtend, "/rmf_traffic/itinerary_extend", self._on_rmf_itinerary_extend, 50)
+            self.create_subscription(ItineraryReached, "/rmf_traffic/itinerary_reached", self._on_rmf_itinerary_reached, 50)
+            self.create_subscription(ItineraryDelay, "/rmf_traffic/itinerary_delay", self._on_rmf_itinerary_delay, 50)
+            self.create_subscription(ItineraryClear, "/rmf_traffic/itinerary_clear", self._on_rmf_itinerary_clear, 50)
+            self.create_subscription(MutexGroupStates, "/mutex_group_states", self._on_rmf_mutex_states, rmf_tl_qos)
+            self.create_subscription(NegotiationNotice, "/rmf_traffic/negotiation_notice", self._on_rmf_neg_notice, 50)
+            self.create_subscription(NegotiationConclusion, "/rmf_traffic/negotiation_conclusion", self._on_rmf_neg_done, 50)
+            self.create_subscription(BidNotice, "/rmf_task/bid_notice", self._on_rmf_bid_notice, 50)
+            self.create_subscription(DispatchCommand, "/rmf_task/dispatch_request", self._on_rmf_dispatch_cmd, 50)
+            self.corridor_constraints_pub = self.create_publisher(String, "/fleet/corridor_constraints", rmf_tl_qos)
             self._init_rmf_easy_adapter()
 
-        # Fleet Telemetry, Traffic, Corridor Constraints, Heartbeat, Safety, & WMS Publishers/Subscribers
+        # Fleet Telemetry, Traffic, Heartbeat, Safety, & WMS Publishers/Subscribers
         self.fleet_json_pub = self.create_publisher(String, "/fleet/state_json", 10)
         self.traffic_pub = self.create_publisher(TrafficState, "/fleet/traffic_state", 10)
-        self.corridor_constraints_pub = self.create_publisher(String, "/fleet/corridor_constraints", rmf_tl_qos)
         self.heartbeat_pub = self.create_publisher(String, "/fleet/heartbeat", 10)
         self.safety_stop_pub = self.create_publisher(String, "/fleet/safety_stop", 10)
         self.wms_cfg_pub = self.create_publisher(String, "/wms/config", 10)
@@ -878,6 +909,8 @@ class FleetAdapterNode(Node):
         and stable per-leg RMF-accepted strategic corridor routes) to `/fleet/corridor_constraints`
         so EVERY robot's autonomous C++ CorridorGraphPlanner stays coherent with Open-RMF!
         """
+        if not self.enable_rmf or self.corridor_constraints_pub is None:
+            return
         blocked = self.corridors.get_all_blocked_directed_edges()
         narrow_owners = {
             k: v for k, v in self._rmf_mutex_owners.items() if k.startswith("large_narrow") or "narrow" in k
@@ -1194,6 +1227,8 @@ class FleetAdapterNode(Node):
             if m is not None:
                 m.nav2_path_xy = pts
                 m.nav2_path_seq += 1
+                if not self.enable_rmf:
+                    return
                 # Phase 7.7/7.8 P1: Distinguish local avoidance vs full corridor blockage (ZERO rogue Nav2 aisle detours!).
                 # In continuous corridor mode, compare against the actual continuous segment destination
                 # (NOT an intermediate waypoint) so multi-aisle NavigateThroughPoses paths never false-trigger!
@@ -1661,6 +1696,9 @@ class FleetAdapterNode(Node):
                 if m.nav2_path_xy:
                     m.nav2_path_xy = []
                     m.nav2_path_seq += 1
+                if m.nav2_local_path_xy:
+                    m.nav2_local_path_xy = []
+                    m.nav2_local_path_seq += 1
             current_nav_goal_xy = None
             if m.nav_dest_xyyaw is not None:
                 current_nav_goal_xy = [round(m.nav_dest_xyyaw[0], 3), round(m.nav_dest_xyyaw[1], 3)]
@@ -1708,6 +1746,8 @@ class FleetAdapterNode(Node):
                 "rmf_itinerary_version": m.rmf_itinerary_version,
                 "nav2_path": list(m.nav2_path_xy),
                 "nav2_path_seq": m.nav2_path_seq,
+                "nav2_local_path": list(m.nav2_local_path_xy),
+                "nav2_local_path_seq": m.nav2_local_path_seq,
                 "target_xy": target_xy,
                 "is_vacating": bool(m.vacating_to_wp),
                 "idle_reason": m.idle_reason,
@@ -1735,7 +1775,7 @@ class FleetAdapterNode(Node):
                 "max_reverse_cross_track_m": round(m.docking_max_reverse_cross_m, 4),
                 "max_reverse_yaw_err_deg": round(m.docking_max_reverse_yaw_deg, 2),
                 "docking_fail_reason": m.docking_fail_reason,
-                "global_planner": "CorridorGraphPlanner",
+                "global_planner": self.global_planner_label,
                 "autonomous_plan_wps": list(m.autonomous_plan_wps),
                 "autonomous_plan_version": m.autonomous_plan_version,
                 "autonomous_strategic_aligned": m.autonomous_strategic_aligned,
@@ -4142,10 +4182,10 @@ class FleetAdapterNode(Node):
                     dt for dt in dispatched
                     if dt.rmf_cancel_pending or (dt.started_time > 0 and not dt.rmf_task_id and (now_sim - dt.started_time) > 10.0)
                 ]
-                if timed_out:
+                if timed_out and self.enable_rmf:
                     reason = "DISPATCH_TIMEOUT"
                     detail = f"Awaiting RMF recovery for {timed_out[0].task_id}"
-                elif dispatched:
+                elif dispatched and self.enable_rmf:
                     reason = "WAITING_RMF_ASSIGNMENT"
                     detail = f"Pending RMF award ({dispatched[0].task_id})"
                 elif not pending:
@@ -4227,9 +4267,909 @@ class FleetAdapterNode(Node):
             m.telemetry["replan_count"] = m.replan_count
             m.telemetry["last_replan_reason"] = m.last_replan_reason
 
+    # ==========================================================================
+    # Phase 7.9 — Pure Nav2-Native Fleet Management (ZERO Open-RMF Dependencies)
+    # ==========================================================================
+    def _on_nav2_local_plan(self, robot_id: str, msg: NavPath) -> None:
+        if not msg.poses:
+            return
+        frame_id = str(msg.header.frame_id or "").strip()
+        is_odom_frame = frame_id != "map" and ("odom" in frame_id or frame_id != "")
+        with self._lock:
+            m = self.missions.get(robot_id)
+            if m is None:
+                return
+            rx = float(m.telemetry.get("x", 0.0))
+            ry = float(m.telemetry.get("y", 0.0))
+            ryaw = float(m.telemetry.get("yaw", 0.0))
+
+        p0 = msg.poses[0].pose
+        x0 = float(p0.position.x)
+        y0 = float(p0.position.y)
+        q0 = p0.orientation
+        yaw0 = math.atan2(2.0 * (q0.w * q0.z + q0.x * q0.y), 1.0 - 2.0 * (q0.y * q0.y + q0.z * q0.z))
+        dth = ryaw - yaw0
+        c_d, s_d = math.cos(dth), math.sin(dth)
+
+        pts: list[list[float]] = []
+        for ps in msg.poses:
+            ox = float(ps.pose.position.x)
+            oy = float(ps.pose.position.y)
+            if is_odom_frame:
+                dx = ox - x0
+                dy = oy - y0
+                px = round(rx + dx * c_d - dy * s_d, 3)
+                py = round(ry + dx * s_d + dy * c_d, 3)
+            else:
+                px = round(ox, 3)
+                py = round(oy, 3)
+            if not pts or math.hypot(px - pts[-1][0], py - pts[-1][1]) >= 0.06:
+                pts.append([px, py])
+        if len(pts) > 35:
+            step = max(1, len(pts) // 35)
+            pts = pts[::step] + [pts[-1]]
+        with self._lock:
+            m = self.missions.get(robot_id)
+            if m is not None:
+                m.nav2_local_path_xy = pts
+                m.nav2_local_path_seq += 1
+
+    def _direct_distance_between(self, u: str, v: str) -> float:
+        if u == v:
+            return 0.0
+        wu = self.traffic.waypoints.get(u)
+        wv = self.traffic.waypoints.get(v)
+        if not wu or not wv:
+            return -1.0
+        return round(math.hypot(wv.x - wu.x, wv.y - wu.y) * 1.15, 2)
+
+    def _dispatch_native_goal(
+        self,
+        m: RobotMissionState,
+        leg_type: str,
+        target_wp: str,
+        task_id: str = "",
+        progress: float = 0.0,
+        custom_xyyaw: tuple[float, float, float] | None = None,
+    ) -> bool:
+        now_sim = self._now_sim()
+        if custom_xyyaw is not None:
+            gx, gy, gyaw = custom_xyyaw
+            dock_station = ""
+        else:
+            wp = self.traffic.waypoints.get(target_wp)
+            if wp is None:
+                return False
+            gx, gy, gyaw = float(wp.x), float(wp.y), float(wp.yaw)
+            dock_station = target_wp if target_wp in self._station_dock_specs else ""
+
+        m.native_leg_type = leg_type
+        m.native_leg_target = target_wp
+        m.native_leg_started_s = now_sim
+        m.native_nav_retries = 0
+        m.native_last_retry_s = now_sim
+        m.native_stall_since_s = 0.0
+        m.target_wp = target_wp
+        m.nav_dest_name = target_wp
+        m.nav_dest_xyyaw = (gx, gy, gyaw)
+        m.mission_leg_id = f"{task_id or leg_type}:{target_wp}"
+        m.mission_route_source = "nav2_native"
+        m.mission_route_xy = []
+        m.rmf_confirmed_route_xy = []
+        m.graph_preview_route_xy = []
+        m.route_preview = []
+        m.docking_verified = False
+        m.docking_fail_reason = ""
+        m.idle_since_sim_s = 0.0
+        self._send_agent_cmd(
+            m.robot_id,
+            {
+                "action": "navigate_to",
+                "x": gx,
+                "y": gy,
+                "yaw": gyaw,
+                "task_id": task_id,
+                "destination": target_wp,
+                "waypoint": target_wp,
+                "dock_station": dock_station,
+                "route": [target_wp] if target_wp else [],
+                "progress": progress,
+            },
+        )
+        return True
+
+    def _dispatch_native_charge(
+        self, m: RobotMissionState, charger_id: str, ctask: SortingTask, mission_token: str
+    ) -> bool:
+        now_sim = self._now_sim()
+        if m.vacating_to_wp:
+            self.resources.release_wait_reservation(
+                m.vacating_to_wp,
+                m.robot_id,
+                now_sim,
+                mission_id=m.wait_mission_id,
+                robots=self._build_robot_resource_views(),
+            )
+            m.vacating_to_wp = ""
+            m.wait_mission_id = ""
+        m.active_task_id = ctask.task_id
+        m.assigned_charger = charger_id
+        m.charge_mission_id = mission_token
+        ctask.status = "ASSIGNED"
+        ctask.assigned_robot = m.robot_id
+        ctask.phase = "TO_CHARGER"
+        ctask.progress = 0.1
+        self.resources.dequeue_for_charging(m.robot_id)
+        return self._dispatch_native_goal(m, "TO_CHARGER", charger_id, task_id=ctask.task_id, progress=0.1)
+
+    def _check_battery_and_charging_native(
+        self, views: dict[str, RobotResourceView]
+    ) -> dict[str, RobotResourceView]:
+        now_sim = self._now_sim()
+        for rid, m in self.missions.items():
+            t = m.telemetry
+            if t.get("software_stopped") or not t.get("connected", True) or t.get("state") == "FAULT":
+                continue
+            bat = float(t.get("battery_pct", 100.0))
+            active_task = self.task_engine.tasks.get(m.active_task_id) if m.active_task_id else None
+
+            if (t.get("is_charging") or m.native_leg_type == "CHARGING") and bat >= self.full_bat_pct:
+                m.native_leg_type = ""
+                m.native_leg_target = ""
+                self._finish_charging_cycle(m, m.assigned_charger or m.current_wp, active_task, now_sim)
+                continue
+
+            if (
+                bat <= self.low_bat_pct
+                and not m.active_task_id
+                and not t.get("is_charging")
+                and not t.get("has_payload")
+                and m.native_leg_type not in ("TO_CHARGER", "CHARGING")
+                and not m.charge_nav_failed_flag
+            ):
+                self.resources.enqueue_for_charging(rid, bat, now_sim, is_manual=False)
+
+        if self.fleet_stopped:
+            return views
+
+        for entry in self.resources.sorted_charging_queue(now_sim):
+            rid = entry.robot_id
+            m = self.missions.get(rid)
+            if not m:
+                self.resources.dequeue_for_charging(rid)
+                continue
+            t = m.telemetry
+            if (
+                t.get("software_stopped")
+                or not t.get("connected", True)
+                or t.get("state") == "FAULT"
+                or t.get("has_payload")
+                or t.get("is_charging")
+                or m.active_task_id
+            ):
+                continue
+
+            charger, token = self.resources.allocate_charger(
+                robot_id=rid,
+                start_wp=m.current_wp,
+                robots=views,
+                now_sim=now_sim,
+                preferred_charger=m.default_charger,
+                avoid_chargers=m.charge_failed_chargers,
+            )
+            if not charger:
+                if (
+                    not m.vacating_to_wp
+                    and not m.native_leg_type
+                    and (m.current_wp in self.sorting_stations or m.current_wp in self.inbound_stations)
+                ):
+                    wait_wp, wait_tok = self.resources.allocate_wait_bay(rid, m.current_wp, views, now_sim)
+                    if wait_wp:
+                        m.vacating_to_wp = wait_wp
+                        m.wait_mission_id = wait_tok
+                        self._dispatch_native_goal(m, "VACATE_WAIT", wait_wp, progress=0.0)
+                continue
+
+            ctask = self.task_engine.create_charging_task(rid, charger, now_s=now_sim)
+            if self._dispatch_native_charge(m, charger, ctask, token):
+                views = self._build_robot_resource_views()
+                self._log_event(
+                    "INFO" if entry.is_manual else "WARN",
+                    "CHARGING",
+                    f"[NAV2_NATIVE] {rid} ({'manual' if entry.is_manual else f'low bat {entry.battery_pct:.1f}%'}) "
+                    f"-> allocated {charger} ({ctask.task_id}, token={token})",
+                    robot_id=rid,
+                    task_id=ctask.task_id,
+                )
+            else:
+                ctask.status = "FAILED"
+                self._release_charger_reservation(rid, charger_id=charger, mission_id=token)
+        return views
+
+    def _dispatch_pending_tasks_nav2_native(self) -> None:
+        if self.fleet_stopped:
+            return
+        now_sim = self._now_sim()
+
+        for starved in self.task_engine.check_starvation(now_s=now_sim):
+            self._log_event(
+                "WARN",
+                "TASK",
+                f"Starvation detected: {starved.task_id} waited >{self.task_engine.starvation_threshold_s:.0f}s -> boosted to P{starved.priority}",
+                task_id=starved.task_id,
+            )
+
+        eligible_robots = [
+            rid
+            for rid, m in self.missions.items()
+            if not m.active_task_id
+            and m.native_leg_type in ("", "VACATE_WAIT")
+            and not m.telemetry.get("software_stopped")
+            and m.telemetry.get("connected", True)
+            and m.telemetry.get("localization_ok", False)
+            and m.telemetry.get("state") not in ("FAULT", "SAFE_STOP", "CHARGING")
+            and not m.telemetry.get("has_payload")
+            and float(m.telemetry.get("battery_pct", 100.0)) >= self.low_bat_pct
+            and rid not in self.resources.charging_queue
+        ]
+        if not eligible_robots:
+            return
+
+        phys_busy_inbounds = {
+            sid for sid in self.inbound_stations if self.resources.is_work_station_physically_busy(sid)
+        }
+        active_dropoffs = {
+            t.dropoff_station
+            for t in self.task_engine.tasks.values()
+            if t.source != "charging"
+            and t.status in ("DISPATCHED", "ASSIGNED", "PICKING_UP", "IN_TRANSIT", "DROPPING_OFF")
+        }
+        idle_eligible_set = set(eligible_robots)
+        phys_busy_sortings: set[str] = set()
+        for sid in self.sorting_stations:
+            if self.resources.is_work_station_physically_busy(sid):
+                res_obj = self.resources.work_stations.get(sid)
+                occ = res_obj.occupied_by if res_obj else ""
+                if occ in idle_eligible_set and sid not in active_dropoffs:
+                    continue  # Direct Task Continuation: same robot will undock to go to INBOUND first!
+                phys_busy_sortings.add(sid)
+
+        busy_pickups = {
+            t.pickup_station
+            for t in self.task_engine.tasks.values()
+            if t.source != "charging"
+            and t.status in ("DISPATCHED", "ASSIGNED", "PICKING_UP")
+            and t.phase in ("TO_PICKUP", "PICKING_UP")
+        } | phys_busy_inbounds
+        busy_dropoffs = active_dropoffs | phys_busy_sortings
+        self._last_busy_pickups = set(busy_pickups)
+        self._last_busy_dropoffs = set(busy_dropoffs)
+
+        eligible_robot_views: dict[str, dict[str, Any]] = {}
+        for rid in eligible_robots:
+            m = self.missions[rid]
+            eligible_robot_views[rid] = {
+                "battery_pct": float(m.telemetry.get("battery_pct", 100.0)),
+                "current_waypoint": m.current_wp,
+                "completed_count": m.completed_tasks_count,
+            }
+
+        feasible_pending = [
+            t
+            for t in self.task_engine.pending_tasks_sorted()
+            if t.pickup_station not in busy_pickups and t.dropoff_station not in busy_dropoffs
+        ]
+        if not feasible_pending:
+            return
+
+        batch = self.task_engine.select_dispatch_batch(
+            feasible_tasks=feasible_pending,
+            eligible_robots=eligible_robot_views,
+            route_distance_fn=self._direct_distance_between,
+            charger_stations=self.charger_stations,
+            busy_pickups=busy_pickups,
+            busy_dropoffs=busy_dropoffs,
+            max_dispatch=len(eligible_robots),
+            now_s=now_sim,
+            corridor_congestion={},
+        )
+
+        views = self._build_robot_resource_views()
+        for task, rec_rid, alloc_info in batch:
+            m = self.missions.get(rec_rid)
+            if not m or m.active_task_id:
+                continue
+            if task.pickup_station in busy_pickups or task.dropoff_station in busy_dropoffs:
+                continue
+
+            # Preempt any in-progress WAIT vacate immediately so robot goes directly to INBOUND!
+            if m.vacating_to_wp:
+                self.resources.release_wait_reservation(
+                    m.vacating_to_wp,
+                    rec_rid,
+                    now_sim,
+                    mission_id=m.wait_mission_id,
+                    robots=views,
+                )
+                m.vacating_to_wp = ""
+                m.wait_mission_id = ""
+                m.waiting_for_free_wait_bay = False
+
+            task.status = "ASSIGNED"
+            task.assigned_robot = rec_rid
+            task.phase = "TO_PICKUP"
+            task.started_time = now_sim
+            task.progress = 0.1
+            m.active_task_id = task.task_id
+            m.charge_complete_pending_vacate = False
+
+            self._dispatch_native_goal(m, "TO_PICKUP", task.pickup_station, task_id=task.task_id, progress=0.1)
+            busy_pickups.add(task.pickup_station)
+            busy_dropoffs.add(task.dropoff_station)
+            self._log_event(
+                "INFO",
+                "TASK",
+                f"[NAV2_NATIVE] Assigned {task.task_id} ({task.parcel_id}) {task.pickup_station}->{task.dropoff_station} "
+                f"to {rec_rid} (P{task.priority}, dist~{alloc_info.get('deadhead_m', '-')}m)",
+                robot_id=rec_rid,
+                task_id=task.task_id,
+            )
+
+    def _maybe_vacate_idle_robots_native(self, views: dict[str, RobotResourceView]) -> None:
+        if self.fleet_stopped or not self.waiting_stations:
+            return
+        now_sim = self._now_sim()
+        dock_station_set = set(self.sorting_stations) | set(self.inbound_stations) | set(self.charger_stations)
+        urgent_targeted_bays = {
+            t.pickup_station
+            for t in self.task_engine.tasks.values()
+            if t.source != "charging" and t.status in ("ASSIGNED", "PICKING_UP")
+        } | {
+            t.dropoff_station
+            for t in self.task_engine.tasks.values()
+            if t.source != "charging"
+            and t.status in ("ASSIGNED", "PICKING_UP", "IN_TRANSIT", "DROPPING_OFF")
+        }
+        has_waiting_wms_work = any(
+            t.source != "charging" and t.status == "PENDING"
+            for t in self.task_engine.tasks.values()
+        )
+
+        for rid, m in self.missions.items():
+            if (
+                m.active_task_id
+                or m.vacating_to_wp
+                or m.native_leg_type
+                or m.telemetry.get("software_stopped")
+                or not m.telemetry.get("connected", True)
+                or not m.telemetry.get("localization_ok", False)
+                or m.telemetry.get("has_payload")
+                or m.telemetry.get("is_charging")
+                or m.telemetry.get("state") in ("FAULT", "SAFE_STOP", "CHARGING", "NAVIGATING", "DOCKING", "ALIGNING", "UNDOCKING")
+                or float(m.telemetry.get("battery_pct", 100.0)) < self.low_bat_pct
+            ):
+                m.waiting_for_free_wait_bay = False
+                continue
+
+            phys_charger = self.resources.get_physically_occupied_charger(rid)
+            in_charger_bay = bool(phys_charger)
+            if not in_charger_bay:
+                if m.current_wp not in dock_station_set:
+                    m.waiting_for_free_wait_bay = False
+                    continue
+                st_wp = self.traffic.waypoints.get(m.current_wp)
+                if not st_wp:
+                    continue
+                if math.hypot(float(m.telemetry["x"]) - st_wp.x, float(m.telemetry["y"]) - st_wp.y) > 0.85:
+                    m.waiting_for_free_wait_bay = False
+                    continue
+                if m.current_wp in self.charger_stations:
+                    in_charger_bay = True
+                    phys_charger = m.current_wp
+
+            if m.idle_since_sim_s <= 0.0:
+                m.idle_since_sim_s = now_sim
+            idle_elapsed = now_sim - m.idle_since_sim_s
+
+            if in_charger_bay:
+                charger_needed = bool(self.resources.charging_queue)
+                if not charger_needed and idle_elapsed < 2.5:
+                    continue
+                if phys_charger in self.resources.chargers:
+                    self.resources.mark_charger_vacating(phys_charger, rid, now_sim)
+                    m.vacating_from_charger = phys_charger
+                    m.charge_complete_pending_vacate = True
+            else:
+                bay_needed_urgently = m.current_wp in urgent_targeted_bays
+                grace_s = 7.0 if has_waiting_wms_work else 2.5
+                if not bay_needed_urgently and idle_elapsed < grace_s:
+                    continue
+
+            vacate_wp, wait_tok = self.resources.allocate_wait_bay(rid, m.current_wp, views, now_sim)
+            if not vacate_wp:
+                if not m.waiting_for_free_wait_bay:
+                    m.waiting_for_free_wait_bay = True
+                    self._log_event(
+                        "WARN",
+                        "TRAFFIC",
+                        f"{rid} at {phys_charger or m.current_wp} cannot vacate: all waiting bays unavailable",
+                        robot_id=rid,
+                    )
+                continue
+
+            m.waiting_for_free_wait_bay = False
+            m.vacating_to_wp = vacate_wp
+            m.wait_mission_id = wait_tok
+            self._dispatch_native_goal(m, "VACATE_WAIT", vacate_wp, progress=0.0)
+            views = self._build_robot_resource_views()
+            self._log_event(
+                "INFO",
+                "TRAFFIC",
+                f"[NAV2_NATIVE] {rid} vacating {phys_charger or m.current_wp} -> {vacate_wp}",
+                robot_id=rid,
+            )
+
+    def _progress_nav2_native_missions(self, now_sim: float) -> None:
+        any_task_completed = False
+        for rid, m in self.missions.items():
+            leg = m.native_leg_type
+            if not leg:
+                continue
+            t = m.telemetry
+            if t.get("software_stopped") or not t.get("connected", True) or t.get("state") == "FAULT":
+                continue
+
+            st = str(t.get("state", "IDLE"))
+            nav_st = str(t.get("nav_state", "IDLE"))
+            target = m.native_leg_target
+            atask = self.task_engine.tasks.get(m.active_task_id) if m.active_task_id else None
+
+            if leg == "YIELD_RECOVERY":
+                d_goal = (
+                    math.hypot(float(t["x"]) - m.nav_dest_xyyaw[0], float(t["y"]) - m.nav_dest_xyyaw[1])
+                    if m.nav_dest_xyyaw
+                    else 0.0
+                )
+                if d_goal <= 0.45 or nav_st == "SUCCEEDED" or now_sim >= m.native_yield_until_s:
+                    saved = m.native_yield_resume
+                    m.native_yield_resume = None
+                    if saved is not None:
+                        s_leg, s_wp, s_tid, s_prog = saved
+                        self._dispatch_native_goal(m, s_leg, s_wp, task_id=s_tid, progress=s_prog)
+                        self._log_event(
+                            "INFO",
+                            "TRAFFIC",
+                            f"[NAV2_NATIVE] {rid} yield recovery done -> resuming {s_leg} -> {s_wp}",
+                            robot_id=rid,
+                            task_id=s_tid,
+                        )
+                    else:
+                        m.native_leg_type = ""
+                        m.native_leg_target = ""
+                        m.target_wp = ""
+                        self._send_agent_cmd(rid, {"action": "idle"})
+                continue
+
+            if leg == "PICKING_UP":
+                if (now_sim - m.native_action_started_s) >= 2.0:
+                    if atask:
+                        atask.status = "IN_TRANSIT"
+                        atask.phase = "TO_DROPOFF"
+                        atask.progress = 0.55
+                        self._dispatch_native_goal(
+                            m, "TO_DROPOFF", atask.dropoff_station, task_id=atask.task_id, progress=0.55
+                        )
+                    else:
+                        m.native_leg_type = ""
+                        m.native_leg_target = ""
+                        self._send_agent_cmd(rid, {"action": "idle"})
+                continue
+
+            if leg == "DROPPING_OFF":
+                if (now_sim - m.native_action_started_s) >= 1.5:
+                    tid_done = atask.task_id if atask else ""
+                    if atask:
+                        atask.status = "COMPLETED"
+                        atask.phase = "DONE"
+                        atask.progress = 1.0
+                        atask.completed_time = now_sim
+                        m.completed_tasks_count += 1
+                    m.active_task_id = ""
+                    m.native_leg_type = ""
+                    m.native_leg_target = ""
+                    m.target_wp = ""
+                    m.nav_dest_name = ""
+                    m.nav_dest_xyyaw = None
+                    m.idle_since_sim_s = now_sim
+                    self._send_agent_cmd(rid, {"action": "idle"})
+                    self._log_event(
+                        "INFO",
+                        "TASK",
+                        f"[NAV2_NATIVE] {rid} completed {tid_done} at {target}",
+                        robot_id=rid,
+                        task_id=tid_done,
+                    )
+                    any_task_completed = True
+                continue
+
+            if leg == "CHARGING":
+                continue
+
+            # Navigating legs: TO_PICKUP, TO_DROPOFF, TO_CHARGER, VACATE_WAIT, DIRECT_WAYPOINT
+            if (now_sim - m.native_leg_started_s) < 0.75:
+                continue
+
+            is_station = target in self._station_dock_specs
+            docked_ok = (
+                is_station
+                and (st == "DOCKED" or m.docking_state == "DOCKED")
+                and m.docking_station == target
+                and m.docking_verified
+            )
+            non_station_arrived = (
+                (not is_station)
+                and (
+                    nav_st == "SUCCEEDED"
+                    or (
+                        m.nav_dest_xyyaw is not None
+                        and math.hypot(float(t["x"]) - m.nav_dest_xyyaw[0], float(t["y"]) - m.nav_dest_xyyaw[1]) <= 0.35
+                    )
+                )
+            )
+
+            if docked_ok or non_station_arrived:
+                if leg == "TO_PICKUP":
+                    rec = self._verify_and_record_docking(m, target, "pickup", m.active_task_id, now_sim)
+                    if not rec["verified"]:
+                        self._send_agent_cmd(rid, {"action": "dock_at", "station_id": target})
+                        continue
+                    m.native_leg_type = "PICKING_UP"
+                    m.native_action_started_s = now_sim
+                    if atask:
+                        atask.status = "PICKING_UP"
+                        atask.phase = "PICKING_UP"
+                        atask.payload_picked_up = True
+                        atask.progress = 0.45
+                    self._send_agent_cmd(
+                        rid,
+                        {
+                            "action": "pickup",
+                            "task_id": m.active_task_id,
+                            "parcel_id": atask.parcel_id if atask else "PARCEL",
+                            "progress": 0.45,
+                        },
+                    )
+                elif leg == "TO_DROPOFF":
+                    rec = self._verify_and_record_docking(m, target, "dropoff", m.active_task_id, now_sim)
+                    if not rec["verified"]:
+                        self._send_agent_cmd(rid, {"action": "dock_at", "station_id": target})
+                        continue
+                    m.native_leg_type = "DROPPING_OFF"
+                    m.native_action_started_s = now_sim
+                    if atask:
+                        atask.status = "DROPPING_OFF"
+                        atask.phase = "DROPPING_OFF"
+                        atask.progress = 0.92
+                    self._send_agent_cmd(rid, {"action": "dropoff", "task_id": m.active_task_id})
+                elif leg == "TO_CHARGER":
+                    rec = self._verify_and_record_docking(m, target, "charge", m.active_task_id, now_sim)
+                    if not rec["verified"]:
+                        self._send_agent_cmd(rid, {"action": "dock_at", "station_id": target})
+                        continue
+                    m.native_leg_type = "CHARGING"
+                    if atask:
+                        atask.status = "IN_TRANSIT"
+                        atask.phase = "CHARGING"
+                        atask.progress = 0.5
+                    self._send_agent_cmd(rid, {"action": "start_charging", "task_id": m.active_task_id})
+                    self._log_event(
+                        "INFO",
+                        "CHARGING",
+                        f"[NAV2_NATIVE] {rid} docked verified at {target} and started charging.",
+                        robot_id=rid,
+                        task_id=m.active_task_id,
+                    )
+                elif leg in ("VACATE_WAIT", "DIRECT_WAYPOINT"):
+                    if is_station:
+                        self._verify_and_record_docking(m, target, "park", "", now_sim)
+                    m.native_leg_type = ""
+                    m.native_leg_target = ""
+                    m.vacating_to_wp = ""
+                    m.wait_mission_id = ""
+                    m.target_wp = ""
+                    m.nav_dest_name = ""
+                    m.nav_dest_xyyaw = None
+                    m.idle_since_sim_s = now_sim
+                    self._send_agent_cmd(rid, {"action": "idle"})
+                continue
+
+            # Handle DOCKING_FAILED (e.g., physical obstacle inside bay) — never fake pickup/dropoff!
+            if st == "DOCKING_FAILED" or m.docking_state == "DOCKING_FAILED":
+                self._log_event(
+                    "ERROR",
+                    "DOCKING",
+                    f"[NAV2_NATIVE] {rid} DOCKING_FAILED at {target}: {m.docking_fail_reason}",
+                    robot_id=rid,
+                    task_id=m.active_task_id,
+                )
+                if leg == "TO_CHARGER":
+                    m.charge_failed_chargers.add(target)
+                    self._release_charger_reservation(rid, charger_id=target, mission_id=m.charge_mission_id)
+                    m.assigned_charger = ""
+                    m.charge_mission_id = ""
+                    if atask:
+                        atask.status = "FAILED"
+                    m.active_task_id = ""
+                    m.charge_nav_failed_flag = True
+                elif leg in ("TO_PICKUP", "TO_DROPOFF") and atask:
+                    if not atask.payload_picked_up:
+                        self.task_engine.reassign_task(atask.task_id, reason=f"DOCKING_FAILED at {target}")
+                    else:
+                        atask.status = "FAILED"
+                        atask.error_message = f"DOCKING_FAILED at {target}"
+                    m.active_task_id = ""
+                m.native_leg_type = ""
+                m.native_leg_target = ""
+                m.vacating_to_wp = ""
+                m.target_wp = ""
+                self._send_agent_cmd(rid, {"action": "idle"})
+                continue
+
+            # Recover cleanly from Nav2 ABORTED / FAILED / REJECTED
+            nav_failed = (
+                nav_st.startswith("ABORTED")
+                or nav_st in ("FAILED", "REJECTED", "NAV2_UNAVAILABLE")
+            )
+            if nav_failed and (now_sim - m.native_last_retry_s) >= 2.0:
+                m.native_nav_retries += 1
+                m.native_last_retry_s = now_sim
+                m.replan_count += 1
+                m.last_replan_reason = f"NAV2_RETRY_{nav_st}"
+                if m.native_nav_retries <= 5:
+                    wp = self.traffic.waypoints.get(target)
+                    if wp is not None:
+                        self._send_agent_cmd(
+                            rid,
+                            {
+                                "action": "navigate_to",
+                                "x": float(wp.x),
+                                "y": float(wp.y),
+                                "yaw": float(wp.yaw),
+                                "task_id": m.active_task_id,
+                                "destination": target,
+                                "waypoint": target,
+                                "dock_station": target if is_station else "",
+                                "progress": atask.progress if atask else 0.0,
+                            },
+                        )
+                        self._log_event(
+                            "WARN",
+                            "TRAFFIC",
+                            f"[NAV2_NATIVE] {rid} Nav2 {nav_st} -> retry #{m.native_nav_retries} to {target}",
+                            robot_id=rid,
+                            task_id=m.active_task_id,
+                        )
+                elif leg == "TO_CHARGER":
+                    m.charge_failed_chargers.add(target)
+                    self._release_charger_reservation(rid, charger_id=target, mission_id=m.charge_mission_id)
+                    m.assigned_charger = ""
+                    m.charge_mission_id = ""
+                    if atask:
+                        atask.status = "FAILED"
+                    m.active_task_id = ""
+                    m.native_leg_type = ""
+                    m.native_leg_target = ""
+                    m.charge_nav_failed_flag = True
+                    self._send_agent_cmd(rid, {"action": "idle"})
+
+        if any_task_completed:
+            # Direct Task Continuation on the exact same tick (ZERO detour to WAIT!)
+            self._dispatch_pending_tasks_nav2_native()
+
+    def _resolve_nav2_native_conflicts(self, now_sim: float) -> None:
+        """
+        Minimal multi-robot conflict & deadlock recovery (Phase 7.9 Section 5):
+        - Normal wide-corridor passing & obstacle avoidance is 100% autonomous (LiDAR + Costmap + MPPI).
+        - Intervenes ONLY when two navigating robots are mutually stalled near each other (<1.55m,
+          both |v| < 0.05 m/s for >= 2.5s):
+            1) At >=2.5s: lower-priority robot pauses briefly while higher-priority robot refreshes
+               NavFn A* + MPPI to route cleanly around.
+            2) At >=6.0s (true head-on lock, e.g. 1.4m narrow aisle): lower-priority robot performs a
+               bounded YIELD_RECOVERY backoff toward the nearest open cross-avenue / apron, then resumes.
+        """
+        nav_ids: list[str] = []
+        for rid, m in self.missions.items():
+            st = str(m.telemetry.get("state", "IDLE"))
+            if (
+                st == "NAVIGATING"
+                and m.native_leg_type in ("TO_PICKUP", "TO_DROPOFF", "TO_CHARGER", "VACATE_WAIT", "DIRECT_WAYPOINT")
+                and m.docking_state in ("IDLE", "NAVIGATING")
+            ):
+                nav_ids.append(rid)
+                v = abs(float(m.telemetry.get("linear_vel", 0.0)))
+                w = abs(float(m.telemetry.get("angular_vel", 0.0)))
+                if v < 0.05 and w < 0.12:
+                    if m.native_stall_since_s <= 0.0:
+                        m.native_stall_since_s = now_sim
+                else:
+                    m.native_stall_since_s = 0.0
+            else:
+                m.native_stall_since_s = 0.0
+
+        active_pairs: set[str] = set()
+        for i in range(len(nav_ids)):
+            for j in range(i + 1, len(nav_ids)):
+                ra, rb = nav_ids[i], nav_ids[j]
+                if ra in active_pairs or rb in active_pairs:
+                    continue
+                ma, mb = self.missions[ra], self.missions[rb]
+                xa, ya = float(ma.telemetry["x"]), float(ma.telemetry["y"])
+                xb, yb = float(mb.telemetry["x"]), float(mb.telemetry["y"])
+                dist = math.hypot(xa - xb, ya - yb)
+                if dist > 1.55:
+                    continue
+                stall_a = (now_sim - ma.native_stall_since_s) if ma.native_stall_since_s > 0.0 else 0.0
+                stall_b = (now_sim - mb.native_stall_since_s) if mb.native_stall_since_s > 0.0 else 0.0
+                if stall_a < 2.5 or stall_b < 2.5:
+                    continue
+
+                # Deterministic anti-starvation priority (longer wait/loaded/higher task prio wins)
+                ka = (1 if stall_a > 12.0 else 0, *self._coop_priority_key(ra, ma))
+                kb = (1 if stall_b > 12.0 else 0, *self._coop_priority_key(rb, mb))
+                winner, loser = (ra, rb) if ka >= kb else (rb, ra)
+                mw, ml = self.missions[winner], self.missions[loser]
+                active_pairs.add(ra)
+                active_pairs.add(rb)
+
+                # Stage 2 (>= 6.0s mutual stall): execute bounded yield pull-back to open space!
+                if min(stall_a, stall_b) >= 6.0:
+                    xl, yl = float(ml.telemetry["x"]), float(ml.telemetry["y"])
+                    xw, yw = float(mw.telemetry["x"]), float(mw.telemetry["y"])
+                    dx, dy = xl - xw, yl - yw
+                    nrm = max(0.05, math.hypot(dx, dy))
+                    ux, uy = dx / nrm, dy / nrm
+                    # Pick nearest open holding point (cross-avenue y=9.0/15.0 or apron y=2.9/21.1) away from winner
+                    cand_pts = [
+                        (xl + ux * 2.4, yl + uy * 2.4),
+                        (10.5, 2.9),
+                        (10.5, 9.0),
+                        (10.5, 15.0),
+                        (10.5, 21.1),
+                        (18.0, 9.0),
+                        (18.0, 15.0),
+                        (25.5, 9.0),
+                        (25.5, 15.0),
+                    ]
+                    best_pt = None
+                    best_score = 1e9
+                    for cx, cy in cand_pts:
+                        if not (2.5 <= cx <= 33.5 and 2.2 <= cy <= 21.8):
+                            continue
+                        # Reject points inside any storage rack (+0.45m margin)
+                        in_rack = any(
+                            (rk["x_min"] - 0.45) <= cx <= (rk["x_max"] + 0.45)
+                            and (rk["y_min"] - 0.45) <= cy <= (rk["y_max"] + 0.45)
+                            for rk in self.traffic.layout.get("racks", [])
+                        )
+                        if in_rack:
+                            continue
+                        if math.hypot(cx - xw, cy - yw) < 1.8:
+                            continue
+                        d_l = math.hypot(cx - xl, cy - yl)
+                        if d_l < best_score:
+                            best_score = d_l
+                            best_pt = (cx, cy)
+                    if best_pt is not None:
+                        atask_l = self.task_engine.tasks.get(ml.active_task_id) if ml.active_task_id else None
+                        ml.native_yield_resume = (
+                            ml.native_leg_type,
+                            ml.native_leg_target,
+                            ml.active_task_id,
+                            atask_l.progress if atask_l else 0.0,
+                        )
+                        ml.native_yield_until_s = now_sim + 7.0
+                        ml.replan_count += 1
+                        ml.last_replan_reason = f"DEADLOCK_YIELD_TO_{winner}"
+                        yaw_away = math.atan2(best_pt[1] - yl, best_pt[0] - xl)
+                        self._dispatch_native_goal(
+                            ml,
+                            "YIELD_RECOVERY",
+                            ml.native_leg_target,
+                            task_id=ml.active_task_id,
+                            custom_xyyaw=(best_pt[0], best_pt[1], yaw_away),
+                        )
+                        self._log_event(
+                            "WARN",
+                            "TRAFFIC",
+                            f"[NAV2_NATIVE] Mutual stall ({dist:.2f}m, {min(stall_a, stall_b):.1f}s) {winner} vs {loser} "
+                            f"-> {loser} backing off to ({best_pt[0]:.1f},{best_pt[1]:.1f})",
+                            robot_id=loser,
+                            task_id=ml.active_task_id,
+                        )
+                else:
+                    # Stage 1 (2.5-6.0s): brief pause on lower-priority robot so winner's MPPI/NavFn passes cleanly
+                    self._send_agent_cmd(loser, {"action": "set_coop_speed_scale", "scale": 0.0, "ttl_s": 1.6})
+                    if (now_sim - mw.native_last_retry_s) >= 2.5 and mw.native_leg_target in self.traffic.waypoints:
+                        mw.native_last_retry_s = now_sim
+                        mw.replan_count += 1
+                        mw.last_replan_reason = f"CONFLICT_PASS_{loser}"
+                        wp = self.traffic.waypoints[mw.native_leg_target]
+                        self._send_agent_cmd(
+                            winner,
+                            {
+                                "action": "navigate_to",
+                                "x": float(wp.x),
+                                "y": float(wp.y),
+                                "yaw": float(wp.yaw),
+                                "task_id": mw.active_task_id,
+                                "destination": mw.native_leg_target,
+                                "waypoint": mw.native_leg_target,
+                                "dock_station": mw.native_leg_target if mw.native_leg_target in self._station_dock_specs else "",
+                            },
+                        )
+
+    def _tick_nav2_native(self) -> None:
+        now_sim = self._now_sim()
+        views = self._reconcile_resources()
+
+        robot_poses_xyyaw = {
+            rid: (float(m.telemetry["x"]), float(m.telemetry["y"]), float(m.telemetry["yaw"]))
+            for rid, m in self.missions.items()
+        }
+        faulted = {
+            rid
+            for rid, m in self.missions.items()
+            if (now_sim >= m.resume_grace_until_sim_s)
+            and (
+                m.telemetry.get("software_stopped")
+                or not m.telemetry.get("connected", True)
+                or m.telemetry.get("state") == "FAULT"
+            )
+        }
+        self.traffic.update_occupied_zones(robot_poses_xyyaw, faulted)
+
+        # Safe fault handling: reassign pre-pickup tasks if an individual robot faults
+        for rid in faulted:
+            m = self.missions[rid]
+            if m.active_task_id and not self.fleet_stopped:
+                task = self.task_engine.tasks.get(m.active_task_id)
+                if task and task.status not in ("COMPLETED", "CANCELLED", "FAILED"):
+                    if task.source == "charging":
+                        task.status = "CANCELLED"
+                        if not self.resources.get_physically_occupied_charger(rid):
+                            self._release_charger_reservation(rid, charger_id=m.assigned_charger, mission_id=m.charge_mission_id)
+                        m.assigned_charger = ""
+                        m.charge_mission_id = ""
+                        m.active_task_id = ""
+                        m.native_leg_type = ""
+                        m.native_leg_target = ""
+                    elif not task.payload_picked_up:
+                        self.task_engine.reassign_task(task.task_id, reason=f"{rid} stopped/faulted")
+                        m.active_task_id = ""
+                        m.native_leg_type = ""
+                        m.native_leg_target = ""
+                        m.target_wp = ""
+                        self._log_event(
+                            "WARN",
+                            "TASK",
+                            f"[NAV2_NATIVE] Reassigned {task.task_id} from faulted/stopped {rid} -> PENDING",
+                            robot_id=rid,
+                            task_id=task.task_id,
+                        )
+
+        views = self._check_battery_and_charging_native(views)
+        self._dispatch_pending_tasks_nav2_native()
+        self._progress_nav2_native_missions(now_sim)
+        self._maybe_vacate_idle_robots_native(views)
+        self._resolve_nav2_native_conflicts(now_sim)
+        self._update_robot_diagnostics()
+
     def _fleet_tick(self) -> None:
         with self._lock:
-            # Single ResourceManager reconciliation per 4 Hz control tick (eliminates 3-5x redundant checks!)
+            if not self.enable_rmf:
+                self._tick_nav2_native()
+                return
+            # Legacy Open-RMF mode (opt-in via enable_rmf:=true)
             views = self._reconcile_resources()
             self._tick_corridor_blockages_and_narrow_control()
             views = self._check_battery_and_charging(views)
@@ -4300,9 +5240,11 @@ class FleetAdapterNode(Node):
             "profile_name": self.profile_name,
             "sim_engine": self.sim_engine,
             "warehouse_layout": self.warehouse_layout_name,
-            "coordination_mode": self.task_engine.coordination_mode,
+            "coordination_mode": "nav2_native" if not self.enable_rmf else self.task_engine.coordination_mode,
             "navigation_mode": self.navigation_mode,
             "controller_type": self.controller_type,
+            "planner_type": self.planner_type,
+            "rmf_enabled": self.enable_rmf,
             "fleet_stopped": self.fleet_stopped,
             "rmf_adapter_active": self.rmf_adapter_active,
             "rmf_metrics": {
@@ -4350,7 +5292,7 @@ class FleetAdapterNode(Node):
             "events_seq": self._events_seq,
             "events": events_payload,
         }
-        if self._snapshot_tick_count % 10 == 1:
+        if self.enable_rmf and self._snapshot_tick_count % 10 == 1:
             self._publish_corridor_constraints(force=True)
         smsg = String()
         smsg.data = json.dumps(snapshot, separators=(",", ":"))
@@ -4392,6 +5334,8 @@ class FleetAdapterNode(Node):
                         m.resume_grace_until_sim_s = grace_until
                         m.telemetry["software_stopped"] = False
                         self._send_agent_cmd(rid, {"action": "resume_robot"})
+                        if not self.enable_rmf and m.native_leg_type in ("TO_PICKUP", "TO_DROPOFF", "TO_CHARGER", "VACATE_WAIT", "DIRECT_WAYPOINT") and m.native_leg_target:
+                            self._dispatch_native_goal(m, m.native_leg_type, m.native_leg_target, task_id=m.active_task_id)
                     self._log_event("INFO", "SAFETY", "Fleet resumed from software stop")
                     resp.success, resp.message = True, "Fleet resumed"
 
@@ -4419,6 +5363,8 @@ class FleetAdapterNode(Node):
                         m.nav_cmd_sent_key = ""
                         m.resume_grace_until_sim_s = self._now_sim() + 2.5
                         m.telemetry["software_stopped"] = False
+                        if not self.enable_rmf and m.native_leg_type in ("TO_PICKUP", "TO_DROPOFF", "TO_CHARGER", "VACATE_WAIT", "DIRECT_WAYPOINT") and m.native_leg_target:
+                            self._dispatch_native_goal(m, m.native_leg_type, m.native_leg_target, task_id=m.active_task_id)
                         self._log_event("INFO", "SAFETY", f"Robot {target} resumed", robot_id=target)
                         resp.success, resp.message = True, f"Robot {target} resumed"
 
@@ -4445,8 +5391,19 @@ class FleetAdapterNode(Node):
                     task = self.task_engine.tasks.get(target)
                     force = bool(payload.get("force", False))
                     ok, msg = self.task_engine.cancel_task(target, force=force, now_s=self._now_sim())
-                    if ok and task and task.rmf_task_id:
-                        self._publish_rmf_cancel_task(task.rmf_task_id, ["operator_cancel"], wms_task_id=target)
+                    if ok and task:
+                        if self.enable_rmf and task.rmf_task_id:
+                            self._publish_rmf_cancel_task(task.rmf_task_id, ["operator_cancel"], wms_task_id=target)
+                        elif not self.enable_rmf and task.assigned_robot in self.missions:
+                            mr = self.missions[task.assigned_robot]
+                            if mr.active_task_id == target:
+                                mr.active_task_id = ""
+                                mr.native_leg_type = ""
+                                mr.native_leg_target = ""
+                                mr.target_wp = ""
+                                mr.nav_dest_name = ""
+                                mr.nav_dest_xyyaw = None
+                                self._send_agent_cmd(task.assigned_robot, {"action": "idle"})
                     self._log_event("WARN" if ok else "ERROR", "TASK", msg, task_id=target)
                     resp.success, resp.message = ok, msg
 
@@ -4560,17 +5517,29 @@ class FleetAdapterNode(Node):
                                         active_task.task_id, reason=f"{target} redirected to charger"
                                     )
                                     m.active_task_id = ""
+                                    m.native_leg_type = ""
+                                    m.native_leg_target = ""
                                     ctask = self.task_engine.create_charging_task(target, charger, now_s=now_sim)
-                                    if self._dispatch_direct_rmf_charge(m, charger, ctask, token):
+                                    ok_chg = (
+                                        self._dispatch_direct_rmf_charge(m, charger, ctask, token)
+                                        if self.enable_rmf
+                                        else self._dispatch_native_charge(m, charger, ctask, token)
+                                    )
+                                    if ok_chg:
                                         resp.success, resp.message = True, f"Sending {target} to {charger}"
                                         resp.result_json = json.dumps({"charger": charger, "task_id": ctask.task_id, "mission_id": token})
                                     else:
                                         ctask.status = "FAILED"
                                         self._release_charger_reservation(target, charger_id=charger, mission_id=token)
-                                        resp.success, resp.message = False, "RMF EasyFullControl unavailable"
+                                        resp.success, resp.message = False, "Charger dispatch failed"
                             else:
                                 ctask = self.task_engine.create_charging_task(target, charger, now_s=now_sim)
-                                if self._dispatch_direct_rmf_charge(m, charger, ctask, token):
+                                ok_chg = (
+                                    self._dispatch_direct_rmf_charge(m, charger, ctask, token)
+                                    if self.enable_rmf
+                                    else self._dispatch_native_charge(m, charger, ctask, token)
+                                )
+                                if ok_chg:
                                     self._log_event(
                                         "INFO",
                                         "CHARGING",
@@ -4583,7 +5552,7 @@ class FleetAdapterNode(Node):
                                 else:
                                     ctask.status = "FAILED"
                                     self._release_charger_reservation(target, charger_id=charger, mission_id=token)
-                                    resp.success, resp.message = False, "RMF EasyFullControl unavailable"
+                                    resp.success, resp.message = False, "Charger dispatch failed"
 
                 elif cmd == "set_station_blocked":
                     blocked = bool(payload.get("blocked", True))
@@ -4617,6 +5586,12 @@ class FleetAdapterNode(Node):
                     elif m.active_task_id or m.telemetry.get("has_payload"):
                         resp.success = False
                         resp.message = f"Robot {target} is busy ({m.active_task_id}); cannot override with raw waypoint"
+                    elif not self.enable_rmf:
+                        ok_wp = self._dispatch_native_goal(m, "DIRECT_WAYPOINT", wp)
+                        if ok_wp:
+                            resp.success, resp.message = True, f"Directing {target} to {wp} via Nav2-Native"
+                        else:
+                            resp.success, resp.message = False, f"Failed to dispatch Nav2 waypoint {wp} for {target}"
                     elif not self.rmf_adapter_active or m.easy_handle is None:
                         resp.success, resp.message = False, "RMF EasyFullControl unavailable"
                     else:

@@ -18,8 +18,9 @@ TASK_SEED ?= 42
 ENABLE_PEDESTRIAN ?= true
 GUI_QUALITY ?= balanced
 CONTROLLER_TYPE ?= mppi
-PLANNER_TYPE ?= corridor_graph
-NAVIGATION_MODE ?= corridor_continuous
+PLANNER_TYPE ?= navfn
+ENABLE_RMF ?= false
+NAVIGATION_MODE ?= nav2_native
 FRESH ?= 0
 TEST_SCENARIO ?= standard
 
@@ -30,8 +31,8 @@ TEST_SCENARIO ?= standard
 
 help:
 	@echo "warehouse_amr_system Makefile targets (Default Map: warehouse_large 36m x 24m):"
-	@echo "  --- Quick Manual Operations & Testing Toolkit (Phase 7.8.1) ---"
-	@echo "  make run             - Start 5-robot GPU headless (mppi + CorridorGraphPlanner, no forced ROS rebuild)"
+	@echo "  --- Quick Manual Operations & Testing Toolkit (Phase 7.9 Nav2-Native) ---"
+	@echo "  make run             - Start 5-robot GPU headless (Nav2-native: NavFn A* + MPPI, ZERO RMF)"
 	@echo "  make gui             - Attach Gazebo 3D GUI to running simulation (no sim restart)"
 	@echo "  make gui-stop        - Close ONLY Gazebo GUI (simulation & tasks keep running)"
 	@echo "  make reset-sim       - Safely reset simulation (stop + clean restart 5-robot GPU headless)"
@@ -126,8 +127,8 @@ restart:
 
 start-sim:
 	@GUI_CFG="/workspace/config/gazebo/gui_$(GUI_QUALITY).config"; \
-	$(COMPOSE) exec -d amr_ros bash -c "mkdir -p /workspace/benchmarks/logs && source /opt/ros/jazzy/setup.bash && source /workspace/ros2_ws/install/setup.bash && ros2 launch amr_bringup warehouse_system.launch.py fleet_profile:=$(FLEET_PROFILE) warehouse_layout:=$(WAREHOUSE_LAYOUT) sim_engine:=$(SIM_ENGINE) headless:=$(SIM_HEADLESS) task_seed:=$(TASK_SEED) enable_dynamic_pedestrian:=$(ENABLE_PEDESTRIAN) gui_config:=$$GUI_CFG controller_type:=$(CONTROLLER_TYPE) planner_type:=$(PLANNER_TYPE) navigation_mode:=$(NAVIGATION_MODE) > /workspace/benchmarks/logs/sim_launch.log 2>&1"
-	@echo "Launched warehouse_system (profile=$(FLEET_PROFILE), layout=$(WAREHOUSE_LAYOUT), engine=$(SIM_ENGINE), headless=$(SIM_HEADLESS), ctrl=$(CONTROLLER_TYPE), planner=$(PLANNER_TYPE), nav=$(NAVIGATION_MODE), pedestrian=$(ENABLE_PEDESTRIAN))."
+	$(COMPOSE) exec -d amr_ros bash -c "mkdir -p /workspace/benchmarks/logs && source /opt/ros/jazzy/setup.bash && source /workspace/ros2_ws/install/setup.bash && ros2 launch amr_bringup warehouse_system.launch.py fleet_profile:=$(FLEET_PROFILE) warehouse_layout:=$(WAREHOUSE_LAYOUT) sim_engine:=$(SIM_ENGINE) headless:=$(SIM_HEADLESS) task_seed:=$(TASK_SEED) enable_rmf:=$(ENABLE_RMF) enable_dynamic_pedestrian:=$(ENABLE_PEDESTRIAN) gui_config:=$$GUI_CFG controller_type:=$(CONTROLLER_TYPE) planner_type:=$(PLANNER_TYPE) navigation_mode:=$(NAVIGATION_MODE) > /workspace/benchmarks/logs/sim_launch.log 2>&1"
+	@echo "Launched warehouse_system (profile=$(FLEET_PROFILE), layout=$(WAREHOUSE_LAYOUT), engine=$(SIM_ENGINE), headless=$(SIM_HEADLESS), rmf=$(ENABLE_RMF), ctrl=$(CONTROLLER_TYPE), planner=$(PLANNER_TYPE), nav=$(NAVIGATION_MODE), pedestrian=$(ENABLE_PEDESTRIAN))."
 
 stop-sim:
 	@if docker ps --format '{{.Names}}' | grep -qx "$${AMR_RESOURCE_PREFIX:-warehouse_amr}_ros"; then \

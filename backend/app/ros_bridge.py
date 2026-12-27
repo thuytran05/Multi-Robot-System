@@ -51,6 +51,10 @@ class FleetRosBridge:
             "profile_name": os.environ.get("FLEET_PROFILE", "standard_5"),
             "sim_engine": os.environ.get("SIM_ENGINE", "gazebo"),
             "warehouse_layout": "warehouse_large",
+            "navigation_mode": "nav2_native",
+            "planner_type": "navfn",
+            "controller_type": "mppi",
+            "rmf_enabled": False,
             "fleet_stopped": False,
             "rmf_adapter_active": False,
             "rmf_metrics": {

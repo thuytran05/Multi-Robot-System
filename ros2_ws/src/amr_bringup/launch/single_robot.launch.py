@@ -146,7 +146,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("imu_rate", default_value="40.0"),
         DeclareLaunchArgument("controller_hz", default_value="8.0"),
         DeclareLaunchArgument("controller_type", default_value="mppi"),
-        DeclareLaunchArgument("planner_type", default_value="corridor_graph"),
+        DeclareLaunchArgument("planner_type", default_value="navfn"),
         DeclareLaunchArgument(
             "layout_config",
             default_value="/workspace/config/warehouse/warehouse_large_layout.yaml",

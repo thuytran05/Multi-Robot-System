@@ -85,7 +85,7 @@
     global_costmap:
       ros__parameters:
         use_sim_time: <USE_SIM_TIME>
-        update_frequency: 1.0
+        update_frequency: 1.5
         publish_frequency: 0.5
         global_frame: map
         robot_base_frame: <ROBOT_NS>/base_footprint

@@ -109,7 +109,10 @@ _MPPI_BLOCK = """      FollowPath:
         temperature: 0.3
         gamma: 0.015
         motion_model: "DiffDrive"
-        visualize: false
+        visualize: true
+        TrajectoryVisualizer:
+          trajectory_step: 50
+          time_step: 10
         regenerate_noises: true
         critics: ["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic", "PathAlignCritic", "PathFollowCritic", "PathAngleCritic", "PreferForwardCritic"]
         ConstraintCritic:
@@ -197,14 +200,14 @@ def _render_nav2_params(
     controller_hz: str,
     use_sim_time: str,
     controller_type: str = "mppi",
-    planner_type: str = "corridor_graph",
+    planner_type: str = "navfn",
     layout_config: str = "/workspace/config/warehouse/warehouse_large_layout.yaml",
 ) -> str:
     pkg_share = get_package_share_directory("amr_navigation")
     tmpl = Path(pkg_share, "config", "nav2_params_template.yaml").read_text(encoding="utf-8")
     bt_xml_path = str(Path(pkg_share, "config", "corridor_navigate_through_poses.xml"))
     cblock = _CONTROLLER_BLOCKS.get(controller_type.strip().lower(), _MPPI_BLOCK)
-    pblock = _PLANNER_BLOCKS.get(planner_type.strip().lower(), _CORRIDOR_GRAPH_PLANNER_BLOCK)
+    pblock = _PLANNER_BLOCKS.get(planner_type.strip().lower(), _NAVFN_PLANNER_BLOCK)
     mppi_dt = f"{1.0 / max(1.0, float(controller_hz)):.4f}"
     rendered = (
         tmpl.replace("<CONTROLLER_BLOCK>", cblock)
@@ -323,7 +326,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("robot_name", default_value="robot_01"),
         DeclareLaunchArgument("controller_hz", default_value="8.0"),
         DeclareLaunchArgument("controller_type", default_value="mppi"),
-        DeclareLaunchArgument("planner_type", default_value="corridor_graph"),
+        DeclareLaunchArgument("planner_type", default_value="navfn"),
         DeclareLaunchArgument(
             "layout_config",
             default_value="/workspace/config/warehouse/warehouse_large_layout.yaml",
