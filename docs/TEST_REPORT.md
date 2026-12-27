@@ -283,3 +283,20 @@ Chi tiết đầy đủ xem [docs/PHASE_7_8_1_REPORT.md](./PHASE_7_8_1_REPORT.md
   - **`10/10` work dockings verified:** `max_pos = 0.0703 m`, `max_yaw = 3.15°`, **`max_rev_cross = 0.0713 m`**, **`max_rev_yaw = 4.07°`** (không còn lùi chéo).
   - **`0` va chạm**, **`min_obb_clearance = +0.200 m`**, **`0` deadlock**, **`0` unnecessary stops**, `16` Nav2 goals, `Host CPU 43.4%`, `Project CPU 42.1%`, **`RTF = 0.996`**.
 - **Live Browser Visual Audit (`http://127.0.0.1:15173`, `docs/assets/dashboard_phase782_mppi_3c5w.png`):** **`PASS`** (`0` console errors; `Nav2 Path` mặc định ON, `RMF Planned` mặc định OFF và bật/tắt mượt cho debug; không có `Actual Trail`; xác nhận đúng `3` trạm sạc và `5` ô chờ trên Live Map & Charging Management).
+
+---
+
+## 18. Kết quả kiểm thử Phase 7.9 — Simplified Nav2-Native Multi-Robot System (`NavFn A* + MPPI`, ZERO RMF)
+
+- **Baseline:** Phase 7.8.2 (`0295211`, tag `phase-7.8.2-baseline`, branch `phase-7.8.2-rmf-archive`)
+- **Báo cáo chi tiết:** `docs/PHASE_7_9_REPORT.md`
+- **Dữ liệu JSON gốc:** `benchmarks/results/phase79_validation.json`
+- **Automated Unit Tests (`make test`):** **`49 / 49 PASS`** (`39` Python pytest + `10` TypeScript tests) — bổ sung `test_phase79_balanced_3c5w_rows_and_nav2_native_defaults`.
+- **Live Gazebo Validation Suite (`scripts/run_phase79_validation.py` — `5/5 PASS`):**
+  - **Test A — Native Nav2 (`PASS`):** `rmf_nodes = 0`, `rmf_topics = 0`, `NavfnPlanner` + `MPPIController` xác nhận qua `ros2 param get`, `robot_01` tới `CHARGER_1` trong `62.4 s` (`118` mẫu `/plan`).
+  - **Test B — Active Obstacle Avoidance (`PASS`):** Thùng hàng vật lý `0.42×0.42 m` tại `(25.5, 11.8)` -> `robot_04` bẻ lái né lệch `0.743 m` (`min_obs_dist = 0.724 m`, `0` va chạm) tới `CHARGER_3` trong `60.6 s`.
+  - **Test C — Multi-Robot Conflict (`PASS`):** `robot_02` & `robot_05` giao cắt tâm kho đồng thời -> cả 2 tới đích trong `88.6 s`, `0` va chạm, `0` deadlock, `min_pair_dist = 0.459 m`, `min_obb = +0.002 m`.
+  - **Test D — RMF-Free Task, Charging, Docking & Direct Continuation (`PASS`):** `robot_05 -> CHARGER_3` & `robot_02 -> CHARGER_1` (2 trạm độc lập, sạc verified); `robot_03` hoàn thành `TASK-0003` & `TASK-0004` trong `312.1 s`, **`went_to_wait_between = False`**, `4/4` dockings verified (`max_rev_cross = 0.047 m`, `max_rev_yaw = 3.50°`), `574` mẫu MPPI `optimal_trajectory`.
+  - **Test E — Final E2E 5-Robot, 5-Task Integration (`PASS`):** **`5/5` trong `174.7 s`** (**`103.0 tasks/hr`**, `-16.5%` makespan so với Phase 7.8.2), `pending=0`, `active=0`, `rmf_adapter_active=False`, `314.27 m` (`62.9 m/task`), `14` goals, `0` unnecessary stops, **`10/10` work dockings verified** (`max_pos = 0.073 m`, `max_yaw = 2.15°`, `max_rev_cross = 0.114 m`, `max_rev_yaw = 5.57°`), **`0` va chạm**, **`0` deadlock**, **`min_obb_clearance = +1.307 m`**, `Host CPU 42.6%`, **`Project CPU 38.3%`**, **`Project RAM 2.63 GiB`**, **`RTF = 0.999`**.
+- **Auto-Stop Cleanup Verification:** **`post_cleanup_sim_processes = 0`** bên trong `warehouse_amr_ros` sau `make stop-sim`.
+- **Live Browser Visual Audit (`http://127.0.0.1:15173`, `docs/assets/dashboard_phase79_nav2_native.png`):** **`PASS`** (`0` console errors, `0` failed HTTP requests, bỏ hoàn toàn RMF toggles/legends/KPIs, giữ **Global Path** ON mặc định + **Local Trajectory** MPPI OFF mặc định, 3 Chargers & 5 Waiting Bays thẳng hàng cân đối, wheel zoom `0 px` scroll).

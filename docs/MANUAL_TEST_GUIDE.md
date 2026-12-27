@@ -1,6 +1,6 @@
-# Hướng dẫn Kiểm thử Thủ công — `warehouse_amr_system` (Phase 7.8.2)
+# Hướng dẫn Kiểm thử Thủ công — `warehouse_amr_system` (Phase 7.9 Nav2-Native)
 
-Tài liệu cung cấp quy trình **copy-paste trực tiếp** để vận hành, quan sát trên Dashboard/Gazebo GUI và tự kiểm thử đội xe **5 robot Gazebo full-physics + `CorridorGraphPlanner` + `MPPIController` + Straight Reverse Docking + Native Open-RMF** trên bản đồ 2 chiều **`warehouse_large` (`36 m × 24 m`, 22 trạm: 6 Inbound, 8 Sorting, 3 Chargers, 5 Waiting Bays)**.
+Tài liệu cung cấp quy trình **copy-paste trực tiếp** để vận hành, quan sát trên Dashboard/Gazebo GUI và tự kiểm thử đội xe **5 robot Gazebo full-physics chạy thuần Nav2 (`NavfnPlanner A*` + `MPPIController` + Straight Reverse Docking, KHÔNG dùng Open-RMF mặc định)** trên bản đồ **`warehouse_large` (`36 m × 24 m`, 22 trạm cân đối: 6 Inbound, 8 Sorting, 3 Chargers hàng Bắc `x=8,18,28`, 5 Waiting Bays hàng Nam `x=6,12,18,24,30`)**.
 
 > **An toàn cô lập:** Toàn bộ lệnh chỉ thao tác trên project Docker `warehouse_amr_system` (`ROS_DOMAIN_ID=77`, `GZ_PARTITION=warehouse_amr_77`, cổng `18080`/`15173`), **tuyệt đối không đụng chạm** tới `airport_guide_*` hay các dự án Docker khác.
 
@@ -34,7 +34,7 @@ git pull --ff-only origin main
 ## 2. Khởi chạy hệ thống 5 robot & Mở Dashboard
 
 ```bash
-# Khởi chạy 5 robot Gazebo GPU Headless (MPPI + CorridorGraphPlanner + Straight Docking, 3C/5W)
+# Khởi chạy 5 robot Gazebo GPU Headless (Nav2-Native: NavFn A* + MPPI, ZERO RMF, 3C/5W cân đối)
 make run
 ```
 
@@ -49,12 +49,13 @@ Mở trình duyệt Web Dashboard tại:
 - **Backend REST API / Swagger:** `http://127.0.0.1:18080/docs`
 
 ### Gợi ý quan sát nhanh trên Live Map
-1. Mặc định **Nav2 Path** (nét liền theo màu riêng của 5 robot — Global Path do từng robot tự lập bằng `CorridorGraphPlanner`) đang **BẬT** và **RMF Planned** (nét đứt) đang **TẮT** (có thể bật để debug).
-2. Bật tùy chọn **Corridors** (mặc định tắt) nếu muốn xem vùng hành lang 2 chiều keep-right và **mũi tên hướng đỗ mục tiêu** tại 22 trạm (`6` Inbound, `8` Sorting, `3` Chargers, `5` Waiting Bays).
+1. Mặc định **Global Path** (nét liền theo màu riêng của 5 robot — dữ liệu thật từ `/<ns>/plan` của `NavfnPlanner A*` kèm dấu Target) đang **BẬT**; nút **Local Trajectory** (đường MPPI né vật cản cục bộ `/<ns>/optimal_trajectory`) đang **TẮT** (bật lên khi muốn debug MPPI). Toàn bộ nút RMF Planned / Corridors / Actual Trail đã được loại bỏ khỏi chế độ mặc định.
+2. Quan sát 2 hàng trạm cân đối: **3 trạm sạc (`CHARGER_1..3`)** thẳng hàng ở cạnh Bắc (`x = 8, 18, 28 m`) và **5 ô chờ (`WAIT_1..5`)** thẳng hàng ở cạnh Nam (`x = 6, 12, 18, 24, 30 m`).
 3. Click chọn một robot bất kỳ để xem ở cột Inspector:
-   - `Global Planner: CorridorGraphPlanner`
+   - `Global Planner: NavfnPlanner (A*)` · `Controller: MPPI`
    - `Docking State`: `NAVIGATING_TO_STATION -> PRE_DOCKING -> ALIGNING -> DOCKING -> DOCKED -> UNDOCKING` kèm sai số thực đo `(Δp, Δψ)`.
 4. Cuộn chuột trực tiếp trên bản đồ để Zoom theo vị trí con trỏ (không làm cuộn trang web).
+5. Khi chạy thử xong, luôn dừng mô phỏng bằng `make stop-sim` (hoặc `make stop`) để giải phóng CPU/GPU. *(Các script test tự động như `scripts/run_phase79_validation.py` luôn tự động chạy `make stop-sim` sau khi xong, trừ khi bạn đặt `KEEP_RUNNING=1`.)*
 
 ---
 
