@@ -1,0 +1,112 @@
+{
+  "suite": "phase79_nav2_native_validation",
+  "timestamp_wall": 1798349870.15,
+  "focused_boot_time_s": 16.3,
+  "test_a_native_nav2": {
+    "verdict": "PASS",
+    "rmf_nodes_found": [],
+    "rmf_topics_found": [],
+    "planner_plugin": "String value is: nav2_navfn_planner::NavfnPlanner",
+    "controller_plugin": "String value is: nav2_mppi_controller::MPPIController",
+    "goal_dispatched": true,
+    "arrived_charger_1": true,
+    "final_pose": [
+      7.979,
+      22.759,
+      -1.595
+    ],
+    "nav2_plan_samples": 118,
+    "mppi_local_traj_samples": 0,
+    "duration_s": 62.4
+  },
+  "test_b_obstacle_avoidance": {
+    "verdict": "PASS",
+    "obstacle_xy": [
+      25.5,
+      11.8
+    ],
+    "reached_charger_3": true,
+    "min_obs_dist_m": 0.724,
+    "max_lateral_swerve_m": 0.743,
+    "new_collisions": 0,
+    "mppi_local_traj_samples": 0,
+    "duration_s": 60.6
+  },
+  "test_c_multi_robot_conflict": {
+    "verdict": "PASS",
+    "robot_02_arrived": true,
+    "robot_05_arrived": true,
+    "min_pair_dist_m": 0.459,
+    "min_obb_clearance_m": 0.002,
+    "new_collisions": 0,
+    "new_deadlocks": 0,
+    "duration_s": 88.6
+  },
+  "test_d_task_charging_continuation": {
+    "verdict": "PASS",
+    "robot_05_charger": "CHARGER_3",
+    "robot_02_charger": "CHARGER_1",
+    "distinct_chargers_allocated": true,
+    "robot_05_charging_verified": true,
+    "robot_02_charging_verified": true,
+    "task_ids": [
+      "TASK-0003",
+      "TASK-0004"
+    ],
+    "order1_completed": true,
+    "order2_completed": true,
+    "went_to_wait_between_tasks": false,
+    "transition_trace": [
+      "t=135.1s: TASK-0003 COMPLETED",
+      "direct:ASSIGNED:INBOUND_2",
+      "direct:PICKING_UP:INBOUND_2",
+      "direct:IN_TRANSIT:SORTING_B"
+    ],
+    "docking_records_count": 4,
+    "docking_all_verified": true,
+    "max_reverse_cross_track_m": 0.0469,
+    "max_reverse_yaw_err_deg": 3.5,
+    "mppi_local_traj_samples": 574,
+    "duration_s": 312.1
+  },
+  "test_e_final_e2e_5task": {
+    "verdict": "PASS",
+    "boot_time_s": 19.4,
+    "rmf_adapter_active": false,
+    "planner_type": "navfn",
+    "controller_type": "mppi",
+    "navigation_mode": "nav2_native",
+    "task_ids": [
+      "TASK-0001",
+      "TASK-0002",
+      "TASK-0003",
+      "TASK-0004",
+      "TASK-0005"
+    ],
+    "completed_count": 5,
+    "pending_end": 0,
+    "active_end": 0,
+    "makespan_sim_s": 174.7,
+    "throughput_tasks_per_hr": 103.0,
+    "total_distance_m": 314.27,
+    "total_nav2_goals_sent": 14,
+    "total_unnecessary_stops": 0,
+    "work_dockings_count": 10,
+    "work_dockings_all_verified": true,
+    "max_dock_pos_err_m": 0.0733,
+    "max_dock_yaw_err_deg": 2.15,
+    "max_reverse_cross_track_m": 0.1141,
+    "max_reverse_yaw_err_deg": 5.57,
+    "collision_count": 0,
+    "deadlock_count": 0,
+    "min_obb_clearance_m": 1.307,
+    "host_cpu_avg_pct": 42.6,
+    "project_cpu_avg_pct": 38.3,
+    "project_ram_avg_mb": null,
+    "gazebo_rtf_avg": 0.999,
+    "wall_elapsed_s": 174.7
+  },
+  "overall_verdict": "PASS",
+  "total_validation_wall_s": 330.1,
+  "post_cleanup_sim_processes": 0
+}

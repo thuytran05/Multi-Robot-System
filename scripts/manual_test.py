@@ -64,7 +64,7 @@ def cmd_status() -> int:
         return 1
 
     live = bool(fleet.get("simulation_live"))
-    rmf_ok = bool(fleet.get("rmf_adapter_active"))
+    rmf_on = bool(fleet.get("rmf_enabled") or fleet.get("rmf_adapter_active"))
     robots = sorted(fleet.get("robots", {}).values(), key=lambda r: r.get("robot_id", ""))
     tm = fleet.get("task_metrics", {})
     tr = fleet.get("traffic", {})
@@ -72,8 +72,11 @@ def cmd_status() -> int:
     dock_recs = fleet.get("docking_records", [])
 
     print("====================================================================")
-    print(f" warehouse_amr_system Status | Live={live} | Open-RMF={rmf_ok}")
-    print(f" Layout={fleet.get('warehouse_layout')} | Ctrl={fleet.get('controller_type')} | Nav={fleet.get('navigation_mode')}")
+    print(f" warehouse_amr_system Status | Live={live} | Mode={'Open-RMF' if rmf_on else 'Nav2-Native'}")
+    print(
+        f" Layout={fleet.get('warehouse_layout')} | Planner={fleet.get('planner_type', 'navfn')} | "
+        f"Ctrl={fleet.get('controller_type', 'mppi')} | Nav={fleet.get('navigation_mode')}"
+    )
     print("====================================================================")
     print(
         f" Sim Time: {fleet.get('sim_time_s', 0):.1f}s | RTF: {sm.get('gazebo_rtf', 'N/A')} | "
@@ -106,7 +109,11 @@ def _wait_sim_ready(timeout_s: float = 95.0) -> bool:
     t0 = time.monotonic()
     while time.monotonic() - t0 < timeout_s:
         fleet = _http_get("/api/fleet")
-        if fleet and fleet.get("simulation_live") and fleet.get("rmf_adapter_active"):
+        if fleet and fleet.get("simulation_live"):
+            rmf_required = bool(fleet.get("rmf_enabled", False))
+            if rmf_required and not fleet.get("rmf_adapter_active"):
+                time.sleep(2.0)
+                continue
             robots = fleet.get("robots", {})
             if len(robots) >= 1 and all(r.get("localization_ok") for r in robots.values()):
                 return True

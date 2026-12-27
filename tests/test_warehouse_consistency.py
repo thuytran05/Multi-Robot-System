@@ -100,3 +100,42 @@ def test_all_warehouse_large_stations_strongly_reachable():
         reachable = nx.descendants(g, name_to_idx[src]) | {name_to_idx[src]}
         for dst in station_names:
             assert name_to_idx[dst] in reachable, f"Station {dst} unreachable from {src} in warehouse_large!"
+
+
+def test_phase79_balanced_3c5w_rows_and_nav2_native_defaults():
+    """Verify Phase 7.9 symmetric 3C/5W row spacing, centered spawns, and pure Nav2-native defaults."""
+    layout = yaml.safe_load((ROOT / "config/warehouse/warehouse_large_layout.yaml").read_text())
+    chargers = sorted((s for s in layout["stations"] if s["type"] == "charger"), key=lambda s: s["x"])
+    waits = sorted((s for s in layout["stations"] if s["type"] == "waiting"), key=lambda s: s["x"])
+
+    assert len(chargers) == 3
+    assert len(waits) == 5
+    # All 3 chargers on same North row with exact uniform 10.0m spacing symmetric around x=18.0
+    assert len({round(c["y"], 3) for c in chargers}) == 1
+    chg_xs = [c["x"] for c in chargers]
+    assert chg_xs == [8.0, 18.0, 28.0], f"Expected balanced charger row [8, 18, 28], got {chg_xs}"
+
+    # All 5 waiting bays on same South row with exact uniform 6.0m spacing symmetric around x=18.0
+    assert len({round(w["y"], 3) for w in waits}) == 1
+    wait_xs = [w["x"] for w in waits]
+    assert wait_xs == [6.0, 12.0, 18.0, 24.0, 30.0], f"Expected balanced wait row [6, 12, 18, 24, 30], got {wait_xs}"
+
+    # Robot spawns in standard_5 must sit centered inside WAIT_1..5
+    std5 = yaml.safe_load((ROOT / "config/fleet/standard_5.yaml").read_text())
+    for rob, wbay in zip(std5["robots"], waits):
+        assert math.isclose(rob["spawn"]["x"], wbay["x"], abs_tol=1e-4)
+        assert math.isclose(rob["spawn"]["y"], wbay["y"], abs_tol=1e-4)
+
+    # Default launch files (and Makefile on host) must run pure Nav2-native (RMF OFF, NavFn A*, MPPI)
+    if (ROOT / "Makefile").exists():
+        mk = (ROOT / "Makefile").read_text()
+        assert "ENABLE_RMF ?= false" in mk
+        assert "PLANNER_TYPE ?= navfn" in mk
+        assert "CONTROLLER_TYPE ?= mppi" in mk
+    launch_txt = (ROOT / "ros2_ws/src/amr_bringup/launch/warehouse_system.launch.py").read_text()
+    assert 'DeclareLaunchArgument("enable_rmf", default_value="false")' in launch_txt
+    assert 'DeclareLaunchArgument("planner_type", default_value="navfn")' in launch_txt
+    assert 'DeclareLaunchArgument("controller_type", default_value="mppi")' in launch_txt
+    nav_launch_txt = (ROOT / "ros2_ws/src/amr_navigation/launch/navigation.launch.py").read_text()
+    assert 'DeclareLaunchArgument("planner_type", default_value="navfn")' in nav_launch_txt
+    assert 'DeclareLaunchArgument("controller_type", default_value="mppi")' in nav_launch_txt

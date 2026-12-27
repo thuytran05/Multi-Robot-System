@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import time
@@ -606,7 +608,23 @@ def run_e2e_5task_uat() -> dict:
     }
 
 
+def cleanup_simulation() -> None:
+    if os.environ.get("KEEP_RUNNING", "0") == "1":
+        print("[CLEANUP] KEEP_RUNNING=1 set -> keeping simulation alive.")
+        return
+    print("\n[CLEANUP] Stopping Gazebo GUI (if open) and simulation (`make stop-sim`)...")
+    subprocess.run(["bash", "scripts/gazebo_gui.sh", "stop"], cwd=ROOT, check=False)
+    subprocess.run(["make", "stop-sim"], cwd=ROOT, check=False)
+
+
 def main() -> int:
+    def _on_signal(signum, _frame):
+        print(f"\n[SIGNAL] Received signal {signum} -> running safe simulation cleanup...")
+        raise KeyboardInterrupt()
+
+    signal.signal(signal.SIGINT, _on_signal)
+    signal.signal(signal.SIGTERM, _on_signal)
+
     skip_e2e = "--focused-only" in sys.argv
     suite_t0 = time.monotonic()
     prior: dict = {}
@@ -620,41 +638,44 @@ def main() -> int:
         "timestamp_wall": round(time.time(), 2),
     }
 
-    # Test C (pure graph + 3C/5W check)
-    results["test_c_bidirectional_graph"] = run_test_c_bidirectional_graph()
+    try:
+        # Test C (pure graph + 3C/5W check)
+        results["test_c_bidirectional_graph"] = run_test_c_bidirectional_graph()
 
-    # Boot clean 5-robot sim once for focused Tests A, D, B, E
-    boot_focused = restart_sim_clean()
-    results["focused_boot_time_s"] = boot_focused
-    results["test_a_straight_docking"] = run_test_a_straight_docking()
-    results["test_d_active_local_avoidance"] = run_test_d_active_local_avoidance()
-    be = run_test_b_and_e_direct_continuation()
-    results["test_b_direct_task_continuation"] = be["test_b"]
-    results["test_e_route_consistency"] = be["test_e"]
+        # Boot clean 5-robot sim once for focused Tests A, D, B, E
+        boot_focused = restart_sim_clean()
+        results["focused_boot_time_s"] = boot_focused
+        results["test_a_straight_docking"] = run_test_a_straight_docking()
+        results["test_d_active_local_avoidance"] = run_test_d_active_local_avoidance()
+        be = run_test_b_and_e_direct_continuation()
+        results["test_b_direct_task_continuation"] = be["test_b"]
+        results["test_e_route_consistency"] = be["test_e"]
 
-    # Clean 5-robot, 5-task E2E integration check (reuse verified PASS when --focused-only)
-    if skip_e2e and prior.get("e2e_5task_uat", {}).get("verdict") == "PASS":
-        results["e2e_5task_uat"] = prior["e2e_5task_uat"]
-        print("\n=== E2E 5-Task UAT: Reused verified PASS from phase782_validation.json (incremental mode) ===")
-    else:
-        results["e2e_5task_uat"] = run_e2e_5task_uat()
+        # Clean 5-robot, 5-task E2E integration check (reuse verified PASS when --focused-only)
+        if skip_e2e and prior.get("e2e_5task_uat", {}).get("verdict") == "PASS":
+            results["e2e_5task_uat"] = prior["e2e_5task_uat"]
+            print("\n=== E2E 5-Task UAT: Reused verified PASS from phase782_validation.json (incremental mode) ===")
+        else:
+            results["e2e_5task_uat"] = run_e2e_5task_uat()
 
-    all_verdicts = [
-        results["test_c_bidirectional_graph"]["verdict"],
-        results["test_a_straight_docking"]["verdict"],
-        results["test_d_active_local_avoidance"]["verdict"],
-        results["test_b_direct_task_continuation"]["verdict"],
-        results["test_e_route_consistency"]["verdict"],
-        results["e2e_5task_uat"]["verdict"],
-    ]
-    results["overall_verdict"] = "PASS" if all(v == "PASS" for v in all_verdicts) else "FAIL"
-    results["total_validation_wall_s"] = round(time.monotonic() - suite_t0, 1)
+        all_verdicts = [
+            results["test_c_bidirectional_graph"]["verdict"],
+            results["test_a_straight_docking"]["verdict"],
+            results["test_d_active_local_avoidance"]["verdict"],
+            results["test_b_direct_task_continuation"]["verdict"],
+            results["test_e_route_consistency"]["verdict"],
+            results["e2e_5task_uat"]["verdict"],
+        ]
+        results["overall_verdict"] = "PASS" if all(v == "PASS" for v in all_verdicts) else "FAIL"
+        results["total_validation_wall_s"] = round(time.monotonic() - suite_t0, 1)
 
-    OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
-    OUT_JSON.write_text(json.dumps(results, indent=2), encoding="utf-8")
-    print(f"\n=== PHASE 7.8.2 OVERALL VERDICT: {results['overall_verdict']} ({results['total_validation_wall_s']}s) ===")
-    print(f"Saved evidence to {OUT_JSON}")
-    return 0 if results["overall_verdict"] == "PASS" else 1
+        OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
+        OUT_JSON.write_text(json.dumps(results, indent=2), encoding="utf-8")
+        print(f"\n=== PHASE 7.8.2 OVERALL VERDICT: {results['overall_verdict']} ({results['total_validation_wall_s']}s) ===")
+        print(f"Saved evidence to {OUT_JSON}")
+        return 0 if results["overall_verdict"] == "PASS" else 1
+    finally:
+        cleanup_simulation()
 
 
 if __name__ == "__main__":

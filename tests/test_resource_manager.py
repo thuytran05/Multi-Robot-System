@@ -71,7 +71,7 @@ def test_full_charge_robot_blocks_charger_and_second_robot_gets_other_bay() -> N
     # robot_02 is right next to East-North side (closest to CHARGER_3!)
     r2 = RobotResourceView(
         robot_id="robot_02",
-        x=29.5,
+        x=c3.x,
         y=21.6,  # on North highway right outside CHARGER_3!
         yaw=0.0,
         battery_pct=60.0,
