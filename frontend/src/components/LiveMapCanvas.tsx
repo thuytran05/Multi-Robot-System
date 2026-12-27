@@ -101,8 +101,8 @@ export const LiveMapCanvas: React.FC<Props> = ({
 
   // Two-layer operational controls (Phase 7.3+7.5+7.8): RMF Planned ON, Nav2 Path OFF, no Actual Trail
   // Optional Corridor Debug Overlay is OFF by default so the Light Theme canvas stays ultra-clean!
-  const [showRmfRoutes, setShowRmfRoutes] = useState(true);
-  const [showNav2Paths, setShowNav2Paths] = useState(false);
+  const [showRmfRoutes, setShowRmfRoutes] = useState(false);
+  const [showNav2Paths, setShowNav2Paths] = useState(true);
   const [showCorridorDebug, setShowCorridorDebug] = useState(false);
   const [selectedOnly, setSelectedOnly] = useState(false);
   const [view, setView] = useState<ViewTransform>({ zoom: 1, panX: 0, panY: 0 });

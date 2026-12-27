@@ -164,8 +164,16 @@ class RobotMissionState:
     docking_y_err_m: float | None = None
     docking_pos_err_m: float | None = None
     docking_yaw_err_deg: float | None = None
+    docking_max_reverse_cross_m: float = 0.0
+    docking_max_reverse_yaw_deg: float = 0.0
     docking_fail_reason: str = ""
     autonomous_plan_wps: list[str] = field(default_factory=list)
+    autonomous_plan_version: int = 0
+    autonomous_strategic_aligned: bool = True
+    autonomous_replan_reason: str = ""
+    leg_strategic_route_wps: list[str] = field(default_factory=list)
+    leg_strategic_leg_id: str = ""
+    _last_strategic_sync_sim_s: float = -1e9
     coop_yielding_to: str = ""
     coop_yield_since_sim_s: float = 0.0
     coop_last_scale: float = 1.0
@@ -199,7 +207,7 @@ class FleetAdapterNode(Node):
         self.declare_parameter("auto_interval_s", 12.0)
         self.declare_parameter("enable_rmf_easy_control", True)
         self.declare_parameter("navigation_mode", "corridor_continuous")
-        self.declare_parameter("controller_type", "dwb")
+        self.declare_parameter("controller_type", "mppi")
 
         fleet_path = Path(str(self.get_parameter("fleet_config").value))
         layout_path = Path(str(self.get_parameter("layout_config").value))
@@ -833,24 +841,66 @@ class FleetAdapterNode(Node):
             if not m:
                 return
             wps = [str(w) for w in data.get("waypoints", [])]
+            pver = int(data.get("plan_version", m.autonomous_plan_version))
+            aligned = bool(data.get("strategic_aligned", True))
+            reason = str(data.get("replan_reason", ""))
             m.autonomous_plan_wps = wps
+            m.autonomous_plan_version = pver
+            m.autonomous_strategic_aligned = aligned
+            m.autonomous_replan_reason = reason
             m.telemetry["autonomous_plan_wps"] = wps
+            m.telemetry["autonomous_plan_version"] = pver
+            m.telemetry["autonomous_strategic_aligned"] = aligned
             m.telemetry["global_planner"] = str(data.get("planner", "CorridorGraphPlanner"))
+            # Coherent Global Plan (Phase 7.8.2 P0): ONLY request Open-RMF replan when a REAL
+            # corridor blockage exists and invalidated RMF's strategic corridor (8.0s cooldown;
+            # NEVER interrupt MPPI or cancel Nav2 goals during normal periodic refreshes!).
+            now_sim = self._now_sim()
+            if (
+                not aligned
+                and bool(self.corridors.blockages)
+                and reason == "blockage_or_deviation_replan"
+                and m.nav_exec is not None
+                and m.easy_handle is not None
+                and (now_sim - m._last_strategic_sync_sim_s) >= 8.0
+            ):
+                m._last_strategic_sync_sim_s = now_sim
+                m.replan_count += 1
+                m.last_replan_reason = "AUTONOMOUS_CORRIDOR_SYNC"
+                try:
+                    m.easy_handle.more().replan()
+                except Exception:
+                    pass
 
     def _publish_corridor_constraints(self, force: bool = False) -> None:
         """
-        Publish live dynamic corridor constraints (blocked edges + narrow-aisle mutex owners)
-        to `/fleet/corridor_constraints` so EVERY robot's autonomous C++ CorridorGraphPlanner
-        hard-excludes blocked corridors and stays synchronized with Open-RMF!
+        Publish live dynamic corridor constraints (blocked edges, narrow-aisle mutex owners,
+        and stable per-leg RMF-accepted strategic corridor routes) to `/fleet/corridor_constraints`
+        so EVERY robot's autonomous C++ CorridorGraphPlanner stays coherent with Open-RMF!
         """
         blocked = self.corridors.get_all_blocked_directed_edges()
         narrow_owners = {
             k: v for k, v in self._rmf_mutex_owners.items() if k.startswith("large_narrow") or "narrow" in k
         }
+        strategic_routes: dict[str, list[str]] = {}
+        for rid, m in self.missions.items():
+            if m.target_wp and (m.active_task_id or m.vacating_to_wp or m.nav_exec is not None):
+                # Capture full un-shrunk strategic route once per mission leg (or when RMF plan changes)
+                # so prefix trimming NEVER causes false strategic_version churn!
+                leg_key = f"{m.mission_leg_id}:{m.rmf_plan_id}:{len(blocked)}"
+                if m.leg_strategic_leg_id != leg_key and len(m.route_preview) >= 2:
+                    m.leg_strategic_leg_id = leg_key
+                    m.leg_strategic_route_wps = list(m.route_preview)
+                if len(m.leg_strategic_route_wps) >= 2:
+                    strategic_routes[rid] = list(m.leg_strategic_route_wps)
+            else:
+                m.leg_strategic_leg_id = ""
+                m.leg_strategic_route_wps = []
         payload = json.dumps(
             {
                 "blocked_edges": blocked,
                 "narrow_mutex_owners": narrow_owners,
+                "strategic_routes": strategic_routes,
             },
             separators=(",", ":"),
         )
@@ -918,6 +968,8 @@ class FleetAdapterNode(Node):
                 m.docking_y_err_m = data.get("docking_y_err_m")
                 m.docking_pos_err_m = data.get("docking_pos_err_m")
                 m.docking_yaw_err_deg = data.get("docking_yaw_err_deg")
+                m.docking_max_reverse_cross_m = float(data.get("max_reverse_cross_track_m", m.docking_max_reverse_cross_m))
+                m.docking_max_reverse_yaw_deg = float(data.get("max_reverse_yaw_err_deg", m.docking_max_reverse_yaw_deg))
                 m.docking_fail_reason = str(data.get("docking_fail_reason", ""))
                 m.telemetry["docking_state"] = m.docking_state
                 m.telemetry["docking_station"] = m.docking_station
@@ -926,6 +978,8 @@ class FleetAdapterNode(Node):
                 m.telemetry["docking_y_err_m"] = m.docking_y_err_m
                 m.telemetry["docking_pos_err_m"] = m.docking_pos_err_m
                 m.telemetry["docking_yaw_err_deg"] = m.docking_yaw_err_deg
+                m.telemetry["max_reverse_cross_track_m"] = round(m.docking_max_reverse_cross_m, 4)
+                m.telemetry["max_reverse_yaw_err_deg"] = round(m.docking_max_reverse_yaw_deg, 2)
                 m.telemetry["docking_fail_reason"] = m.docking_fail_reason
             if not blocked or dur_s < 5.0:
                 return
@@ -1678,9 +1732,13 @@ class FleetAdapterNode(Node):
                 "docking_y_err_m": m.docking_y_err_m,
                 "docking_pos_err_m": m.docking_pos_err_m,
                 "docking_yaw_err_deg": m.docking_yaw_err_deg,
+                "max_reverse_cross_track_m": round(m.docking_max_reverse_cross_m, 4),
+                "max_reverse_yaw_err_deg": round(m.docking_max_reverse_yaw_deg, 2),
                 "docking_fail_reason": m.docking_fail_reason,
                 "global_planner": "CorridorGraphPlanner",
                 "autonomous_plan_wps": list(m.autonomous_plan_wps),
+                "autonomous_plan_version": m.autonomous_plan_version,
+                "autonomous_strategic_aligned": m.autonomous_strategic_aligned,
                 "pose_wall_ts": round(now_wall, 4),
                 "distance_traveled_m": round(msg.distance_traveled_m, 2),
                 "waiting_time_s": round(msg.waiting_time_s, 2),
@@ -2394,14 +2452,31 @@ class FleetAdapterNode(Node):
             return
 
         # Station capacity=1 guard on BOTH pickup AND dropoff bays backed by unified OBB physical
-        # occupancy in StationResourceManager (Phase 7.7 P0: NEVER dispatch a second robot into an
-        # INBOUND/SORTING bay until the departing robot's footprint has cleared >= 0.25m!).
+        # occupancy in StationResourceManager.
+        # Phase 7.8.2 P0 (Direct Task Continuation): if an eligible IDLE robot is currently sitting
+        # inside a SORTING bay `sid` that NO active task targets, allow that SAME robot to take a
+        # new pending order (even if its dropoff happens to be `sid`, since the robot immediately
+        # undocks from `sid` to go to INBOUND first!).
         phys_busy_inbounds = {
             sid for sid in self.inbound_stations if self.resources.is_work_station_physically_busy(sid)
         }
-        phys_busy_sortings = {
-            sid for sid in self.sorting_stations if self.resources.is_work_station_physically_busy(sid)
+        active_dropoffs = {
+            t.dropoff_station
+            for t in self.task_engine.tasks.values()
+            if t.source != "charging"
+            and t.status in ("DISPATCHED", "ASSIGNED", "PICKING_UP", "IN_TRANSIT", "DROPPING_OFF")
         }
+        idle_eligible_set = set(eligible_robots)
+        idle_sorting_occupant: dict[str, str] = {}
+        phys_busy_sortings: set[str] = set()
+        for sid in self.sorting_stations:
+            if self.resources.is_work_station_physically_busy(sid):
+                res_obj = self.resources.work_stations.get(sid)
+                occ = res_obj.occupied_by if res_obj else ""
+                if occ in idle_eligible_set and sid not in active_dropoffs:
+                    idle_sorting_occupant[sid] = occ
+                else:
+                    phys_busy_sortings.add(sid)
 
         busy_pickups = {
             t.pickup_station
@@ -2410,12 +2485,7 @@ class FleetAdapterNode(Node):
             and t.status in ("DISPATCHED", "ASSIGNED", "PICKING_UP")
             and t.phase in ("TO_PICKUP", "PICKING_UP")
         } | phys_busy_inbounds
-        busy_dropoffs = {
-            t.dropoff_station
-            for t in self.task_engine.tasks.values()
-            if t.source != "charging"
-            and t.status in ("DISPATCHED", "ASSIGNED", "PICKING_UP", "IN_TRANSIT", "DROPPING_OFF")
-        } | phys_busy_sortings
+        busy_dropoffs = active_dropoffs | phys_busy_sortings
         self._last_busy_pickups = set(busy_pickups)
         self._last_busy_dropoffs = set(busy_dropoffs)
 
@@ -2542,13 +2612,47 @@ class FleetAdapterNode(Node):
                             has_infeasible_bidder = True
                             break
 
+            # Phase 7.8.2 P0 (Direct Task Continuation):
+            # If the pending task's dropoff bay currently holds an IDLE eligible robot, award it
+            # directly to THAT robot so it undocks immediately toward NEXT INBOUND without going to WAIT!
+            # Also, if our chosen robot is currently mid-vacate to WAIT_*, preempt the vacate task
+            # cleanly so it goes straight to NEXT INBOUND instead of finishing a detour to WAIT!
+            forced_direct_for_self_bay = False
+            if task.dropoff_station in idle_sorting_occupant:
+                occ_rid = idle_sorting_occupant[task.dropoff_station]
+                if occ_rid in self.missions and self.missions[occ_rid].easy_handle is not None:
+                    rec_rid = occ_rid
+                    forced_direct_for_self_bay = True
+
+            rec_is_vacating = bool(
+                rec_rid in self.missions and self.missions[rec_rid].vacating_rmf_task_id
+            )
             use_direct_for_mode = (
-                (self.task_engine.coordination_mode == "agv_baseline" or has_infeasible_bidder)
+                (
+                    self.task_engine.coordination_mode == "agv_baseline"
+                    or has_infeasible_bidder
+                    or forced_direct_for_self_bay
+                    or rec_is_vacating
+                )
                 and rec_rid in self.missions
                 and self.missions[rec_rid].easy_handle is not None
             )
             if use_direct_for_mode:
                 rec_m = self.missions[rec_rid]
+                if rec_m.vacating_rmf_task_id:
+                    self._publish_rmf_cancel_task(rec_m.vacating_rmf_task_id, ["direct_continuation_preempt"])
+                if rec_m.vacating_to_wp:
+                    self.resources.release_wait_reservation(
+                        rec_m.vacating_to_wp,
+                        rec_rid,
+                        now_sim,
+                        mission_id=rec_m.wait_mission_id,
+                        robots=self._build_robot_resource_views(),
+                    )
+                    rec_m.vacating_to_wp = ""
+                    rec_m.vacating_rmf_task_id = ""
+                    rec_m.wait_mission_id = ""
+                    rec_m.waiting_for_free_wait_bay = False
                 direct_json = {
                     "category": "compose",
                     "description": compose_desc,
@@ -2625,16 +2729,24 @@ class FleetAdapterNode(Node):
         now_sim = self._now_sim()
         views = precomputed_views if precomputed_views is not None else self._reconcile_resources()
         dock_station_set = set(self.sorting_stations) | set(self.inbound_stations) | set(self.charger_stations)
-        targeted_bays = {
+        # Phase 7.8.2 P0 (Direct Task Continuation):
+        # Only ACTIVE tasks belonging to OTHER robots urgently need a bay vacated!
+        # NEVER put `PENDING` orders into `urgent_targeted_bays` — otherwise a robot finishing
+        # dropoff is immediately forced to `WAIT_*` at t=0.0s before Open-RMF awards the next order!
+        urgent_targeted_bays = {
             t.pickup_station
             for t in self.task_engine.tasks.values()
-            if t.source != "charging" and t.status in ("PENDING", "DISPATCHED", "ASSIGNED", "PICKING_UP")
+            if t.source != "charging" and t.status in ("ASSIGNED", "PICKING_UP")
         } | {
             t.dropoff_station
             for t in self.task_engine.tasks.values()
             if t.source != "charging"
-            and t.status in ("PENDING", "DISPATCHED", "ASSIGNED", "PICKING_UP", "IN_TRANSIT", "DROPPING_OFF")
+            and t.status in ("ASSIGNED", "PICKING_UP", "IN_TRANSIT", "DROPPING_OFF")
         }
+        has_waiting_wms_work = any(
+            t.source != "charging" and t.status in ("PENDING", "DISPATCHED")
+            for t in self.task_engine.tasks.values()
+        )
 
         for rid, m in self.missions.items():
             # Clear vacating marker once robot arrived at waiting bay or picked up a real task
@@ -2708,8 +2820,12 @@ class FleetAdapterNode(Node):
                     m.vacating_from_charger = phys_charger
                     m.charge_complete_pending_vacate = True
             else:
-                bay_needed_by_other = m.current_wp in targeted_bays
-                if not bay_needed_by_other and idle_elapsed < 3.0:
+                bay_needed_urgently = m.current_wp in urgent_targeted_bays
+                # If pending/dispatched WMS tasks are waiting and no other active robot needs this
+                # bay right now, give Open-RMF a clean 7.0s direct-continuation window to award
+                # `SORTING -> UNDOCKING -> NEXT INBOUND` directly without any detour to WAIT!
+                grace_s = 7.0 if has_waiting_wms_work else 2.5
+                if not bay_needed_urgently and idle_elapsed < grace_s:
                     continue
 
             # Allocate a genuinely AVAILABLE waiting bay — NEVER fall back to occupied bays!
@@ -3061,6 +3177,8 @@ class FleetAdapterNode(Node):
                                 robot_id=rid,
                                 task_id=wms_tid,
                             )
+                            # Immediately evaluate direct next-task continuation on the same tick!
+                            self._dispatch_pending_tasks_to_rmf()
 
                 elif cat == "charge":
                     charger = str(desc.get("charger", m.assigned_charger))
@@ -3255,14 +3373,17 @@ class FleetAdapterNode(Node):
                 active_nav_poses[rid] = (rx, ry)
                 active_nav_wps[rid] = m.nav_dest_name or m.current_wp
 
-                # Phase 7.8.1 P0 Asymmetric Cooperative Speed Governor (strictly AMCL+EKF poses, ZERO ground truth!):
-                # Fixes Phase 7.8's mutual-stop deadlock (`if o_vel < 0.12`) AND eliminates Nav2 goal cancel storms:
-                #   - Strict total-order priority: (has_payload, task_priority, progress, -robot_num)
-                #   - Lateral gap filter (< 0.72m) leaves 1.20m dual-lane wide passing 100% untouched
-                #   - Smooth speed scaling (`0.0..1.0`) via `set_coop_speed_scale` (NEVER cancels Nav2 goal!)
-                #   - Hysteresis (1.05m slow / 0.78m hold / 1.18m release) + 6.0s anti-starvation release
+                # Phase 7.8.2 P0 Context-Aware Cooperative Speed Governor (Active Local Avoidance!):
+                # NEVER paralyze MPPI with scale=0.0 behind a stationary/slow robot inside a wide
+                # corridor (2.2-2.6m) where local costmap bypass space exists!
+                #   - Wide corridor + stationary/slow robot ahead: gentle caution cap (0.55..0.75)
+                #     so MPPI actively swerves around via LiDAR + local costmap and rejoins Global Path!
+                #   - Head-on converging encounter: asymmetric priority slowdown; hard brake ONLY
+                #     at emergency close proximity (<= 0.56m), while angular.z & 20 Hz LiDAR safety
+                #     guard (0.46m) ALWAYS protect against physical collision!
                 ryaw_now = float(m.telemetry.get("yaw", 0.0))
                 hx, hy = math.cos(ryaw_now), math.sin(ryaw_now)
+                in_narrow_aisle = abs(rx - 10.5) < 1.25 and 4.0 <= ry <= 20.0
                 desired_scale = 1.0
                 yield_peer = ""
                 if m.docking_state not in ("PRE_DOCKING", "ALIGNING", "DOCKING", "DOCKED", "UNDOCKING"):
@@ -3272,35 +3393,45 @@ class FleetAdapterNode(Node):
                             continue
                         dx_o, dy_o = ox - rx, oy - ry
                         d_o = math.hypot(dx_o, dy_o)
-                        # Hysteresis engagement vs release radius
-                        engage_r = 1.18 if m.coop_yielding_to == other_id else 1.05
+                        engage_r = 1.15 if m.coop_yielding_to == other_id else 1.02
                         if d_o >= engage_r or d_o < 1e-3:
                             continue
-                        # Project peer onto our heading frame (forward_proj & lateral_gap)
                         fwd_proj = dx_o * hx + dy_o * hy
                         lat_gap = abs(-dx_o * hy + dy_o * hx)
-                        if fwd_proj <= 0.15 or lat_gap >= 0.72:
+                        if fwd_proj <= 0.15 or lat_gap >= 0.68:
                             continue
                         om = self.missions[other_id]
                         other_prio = self._coop_priority_key(other_id, om)
-                        # Determine if peer is also facing us (head-on) vs same-direction rear-following
                         oyaw = float(om.telemetry.get("yaw", 0.0))
                         other_fwd_cos = ((-dx_o) * math.cos(oyaw) + (-dy_o) * math.sin(oyaw)) / d_o
                         is_following_behind = other_fwd_cos < 0.15
-                        # Always throttle if following directly behind a slower/stopped robot in same lane;
-                        # for head-on / converging encounters, strictly lower-priority robot yields!
-                        should_yield = is_following_behind or (my_prio < other_prio)
+                        o_vel = abs(float(om.telemetry.get("linear_vel", 0.0)))
+
+                        # Case 1: Stationary or slow robot ahead inside a WIDE corridor -> DO NOT freeze!
+                        # Keep scale >= 0.55 so MPPI actively plans a smooth local bypass trajectory!
+                        if (not in_narrow_aisle) and (o_vel < 0.12 or is_following_behind):
+                            cand_scale = 0.55 if d_o <= 0.78 else 0.75
+                            if cand_scale < desired_scale:
+                                desired_scale = cand_scale
+                                yield_peer = other_id
+                            continue
+
+                        # Case 2: Head-on / converging moving robots -> lower-priority yields smoothly
+                        should_yield = my_prio < other_prio
                         if not should_yield:
                             continue
-                        # Anti-starvation: if peer is stationary and we yielded > 6.0s, release to let Nav2/RMF resolve
-                        o_vel = abs(float(om.telemetry.get("linear_vel", 0.0)))
                         if (
                             m.coop_yielding_to == other_id
                             and o_vel < 0.03
-                            and (now_sim - m.coop_yield_since_sim_s) > 6.0
+                            and (now_sim - m.coop_yield_since_sim_s) > 4.0
                         ):
                             continue
-                        cand_scale = 0.0 if d_o <= 0.78 else max(0.20, (d_o - 0.78) / 0.30)
+                        if d_o <= 0.56:
+                            cand_scale = 0.0
+                        elif in_narrow_aisle and d_o <= 0.80:
+                            cand_scale = 0.0
+                        else:
+                            cand_scale = max(0.35, (d_o - 0.56) / 0.45)
                         if cand_scale < desired_scale:
                             desired_scale = cand_scale
                             yield_peer = other_id
@@ -3731,6 +3862,8 @@ class FleetAdapterNode(Node):
             "angular_vel_rps": round(v_ang, 3),
             "pos_tol_m": pos_tol,
             "ang_tol_deg": ang_tol,
+            "max_reverse_cross_track_m": round(m.docking_max_reverse_cross_m, 4),
+            "max_reverse_yaw_err_deg": round(m.docking_max_reverse_yaw_deg, 2),
             "verified": verified,
         }
         self._docking_records.append(rec)
