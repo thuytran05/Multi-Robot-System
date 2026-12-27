@@ -26,7 +26,7 @@ def test_rest_endpoints():
         layout = client.get("/api/layout").json()
         assert layout["warehouse"]["width"] == 36.0
         assert layout["warehouse"]["height"] == 24.0
-        assert len(layout["stations"]) == 34
+        assert len(layout["stations"]) == 22
 
         for endpoint in ["/api/fleet", "/api/robots", "/api/tasks", "/api/traffic", "/api/charging", "/api/analytics", "/api/logs", "/api/settings"]:
             resp = client.get(endpoint)

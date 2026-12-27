@@ -49,55 +49,55 @@ def _make_manager() -> tuple[TrafficCoordinator, StationResourceManager]:
 
 
 def test_full_charge_robot_blocks_charger_and_second_robot_gets_other_bay() -> None:
-    """Reproduces the exact Phase 7.4 user bug: robot_05 finished charging at CHARGER_8,
-    robot_02 requests charging nearby -> MUST NOT be sent to CHARGER_8!"""
+    """Reproduces the exact Phase 7.4 user bug: robot_05 finished charging at CHARGER_3,
+    robot_02 requests charging nearby -> MUST NOT be sent to CHARGER_3!"""
     tc, rm = _make_manager()
-    c8 = tc.waypoints["CHARGER_8"]
-    c7 = tc.waypoints["CHARGER_7"]
+    c3 = tc.waypoints["CHARGER_3"]
+    c2 = tc.waypoints["CHARGER_2"]
 
-    # robot_05 docked and charging at CHARGER_8
+    # robot_05 docked and charging at CHARGER_3
     r5 = RobotResourceView(
         robot_id="robot_05",
-        x=c8.x,
-        y=c8.y,
-        yaw=c8.yaw,
+        x=c3.x,
+        y=c3.y,
+        yaw=c3.yaw,
         battery_pct=96.0,
-        is_charging=False,  # just finished charging, still physically parked in CHARGER_8!
+        is_charging=False,  # just finished charging, still physically parked in CHARGER_3!
         state="IDLE",
         charge_complete_pending_vacate=True,
-        vacating_from_charger="CHARGER_8",
-        current_wp="CHARGER_8",
+        vacating_from_charger="CHARGER_3",
+        current_wp="CHARGER_3",
     )
-    # robot_02 is right next to East side (closest to CHARGER_8!)
+    # robot_02 is right next to East-North side (closest to CHARGER_3!)
     r2 = RobotResourceView(
         robot_id="robot_02",
-        x=30.5,
-        y=21.3,  # on North highway right outside CHARGER_8!
+        x=29.5,
+        y=21.6,  # on North highway right outside CHARGER_3!
         yaw=0.0,
         battery_pct=60.0,
         state="IDLE",
-        current_wp="I_N_C8",
+        current_wp="I_N_C3_WB",
     )
     robots = {"robot_05": r5, "robot_02": r2}
-    rm.mark_charger_vacating("CHARGER_8", "robot_05", now_sim=100.0)
+    rm.mark_charger_vacating("CHARGER_3", "robot_05", now_sim=100.0)
     rm.reconcile(robots, now_sim=100.5)
 
-    assert rm.chargers["CHARGER_8"].status == STATUS_VACATING
-    assert rm.chargers["CHARGER_8"].occupied_by == "robot_05"
-    assert not rm.is_bay_truly_available(rm.chargers["CHARGER_8"], robots)
+    assert rm.chargers["CHARGER_3"].status == STATUS_VACATING
+    assert rm.chargers["CHARGER_3"].occupied_by == "robot_05"
+    assert not rm.is_bay_truly_available(rm.chargers["CHARGER_3"], robots)
 
-    # Now send robot_02 to charger -> MUST pick another AVAILABLE charger, NEVER CHARGER_8!
-    chosen, token = rm.allocate_charger("robot_02", "I_N_C8", robots, now_sim=101.0, preferred_charger="CHARGER_8")
+    # Now send robot_02 to charger -> MUST pick another AVAILABLE charger, NEVER CHARGER_3!
+    chosen, token = rm.allocate_charger("robot_02", "I_N_C3_WB", robots, now_sim=101.0, preferred_charger="CHARGER_3")
     assert chosen is not None
-    assert chosen != "CHARGER_8", "BUG: allocated physically occupied CHARGER_8 to robot_02!"
+    assert chosen != "CHARGER_3", "BUG: allocated physically occupied CHARGER_3 to robot_02!"
     assert token.startswith("chg-")
     assert rm.chargers[chosen].status == STATUS_RESERVED
     assert rm.chargers[chosen].reserved_by == "robot_02"
-    assert rm.chargers["CHARGER_8"].status == STATUS_VACATING
+    assert rm.chargers["CHARGER_3"].status == STATUS_VACATING
     assert rm.verify_invariants(robots) == []
-    # Also confirm highway robot r2 at y=21.3 (1.5m from CHARGER_8) does NOT falsely occupy CHARGER_7/8
-    assert not rm.is_robot_in_bay(r2.x, r2.y, r2.yaw, rm.chargers["CHARGER_7"], currently_occupying=False)
-    assert c7.x != c8.x
+    # Also confirm highway robot r2 at y=21.6 (1.2m from CHARGER_3) does NOT falsely occupy CHARGER_2
+    assert not rm.is_robot_in_bay(r2.x, r2.y, r2.yaw, rm.chargers["CHARGER_2"], currently_occupying=False)
+    assert c2.x != c3.x
 
 
 def test_footprint_verified_release_hysteresis_on_post_charge_vacate() -> None:
@@ -153,8 +153,9 @@ def test_footprint_verified_release_hysteresis_on_post_charge_vacate() -> None:
 
 
 def test_concurrent_charging_allocations_are_atomic_and_unique() -> None:
-    """5 concurrent charging requests MUST receive 5 distinct chargers with zero double-booking."""
+    """With 3 chargers and 5 robots requesting charging: 3 receive unique bays and 2 queue safely (0 double-booking!)."""
     tc, rm = _make_manager()
+    assert len(rm.charger_ids) == 3
     robots: dict[str, RobotResourceView] = {}
     for idx in range(1, 6):
         rid = f"robot_0{idx}"
@@ -165,14 +166,19 @@ def test_concurrent_charging_allocations_are_atomic_and_unique() -> None:
 
     rm.reconcile(robots, now_sim=50.0)
     assigned: list[str] = []
+    queued: list[str] = []
     for rid, rv in robots.items():
         chg, tok = rm.allocate_charger(rid, rv.current_wp, robots, now_sim=50.0)
-        assert chg is not None and tok
-        rv.assigned_charger = chg
-        rv.target_wp = chg
-        assigned.append(chg)
+        if chg is not None and tok:
+            rv.assigned_charger = chg
+            rv.target_wp = chg
+            assigned.append(chg)
+        else:
+            rm.enqueue_for_charging(rid, rv.battery_pct, now_sim=50.0, is_manual=False)
+            queued.append(rid)
 
-    assert len(set(assigned)) == 5, f"Double-booking detected: {assigned}"
+    assert len(assigned) == 3 and len(set(assigned)) == 3, f"Double-booking detected: {assigned}"
+    assert len(queued) == 2
     # Idempotency check: calling allocate_charger again for robot_01 returns the SAME bay & token!
     chg_again, _ = rm.allocate_charger("robot_01", "WAIT_1", robots, now_sim=50.5)
     assert chg_again == assigned[0]
@@ -211,10 +217,10 @@ def test_all_chargers_unavailable_and_priority_queue_with_anti_starvation() -> N
     assert ordered_aged.index("robot_01") < ordered_aged.index("robot_04")
 
     # Unblock 1 charger -> top robot (robot_03) gets allocated immediately
-    rm.set_station_disabled("CHARGER_4", False, now_sim=220.0)
+    rm.set_station_disabled("CHARGER_2", False, now_sim=220.0)
     rm.reconcile(robots, now_sim=220.0)
     chg_freed, tok_freed = rm.allocate_charger("robot_03", "WAIT_3", robots, now_sim=220.0)
-    assert chg_freed == "CHARGER_4" and tok_freed
+    assert chg_freed == "CHARGER_2" and tok_freed
     assert rm.verify_invariants(robots) == []
 
 
@@ -235,11 +241,11 @@ def test_all_waiting_bays_unavailable_never_falls_back_to_occupied_bay() -> None
     assert wait_wp is None and wait_tok == "", "BUG: fell back to occupied/blocked waiting bay!"
 
     # Re-enable one waiting bay -> allocated cleanly
-    rm.set_station_disabled("WAIT_10", False, now_sim=3.0)
+    rm.set_station_disabled("WAIT_5", False, now_sim=3.0)
     rm.reconcile(robots, now_sim=3.0)
     wait_wp2, wait_tok2 = rm.allocate_wait_bay("robot_01", "SORTING_A", robots, now_sim=3.0)
-    assert wait_wp2 == "WAIT_10" and wait_tok2.startswith("wait-")
-    assert rm.waiting_bays["WAIT_10"].status == STATUS_RESERVED
+    assert wait_wp2 == "WAIT_5" and wait_tok2.startswith("wait-")
+    assert rm.waiting_bays["WAIT_5"].status == STATUS_RESERVED
     assert rm.verify_invariants(robots) == []
 
 

@@ -25,11 +25,11 @@ def test_partial_rmf_itinerary_extends_to_full_mission_destination() -> None:
     build_mission_leg_route must extend along valid directed nav-graph lanes all the way to the
     true mission destination and tag source='rmf_itinerary_plus_graph'."""
     tc = TrafficCoordinator(LARGE_LAYOUT)
-    # Robot at WAIT_1 heading to SORTING_A, but RMF itinerary currently stops at I_W_X1_EB (3.2, 8.4)
-    partial_itinerary = [[5.0, 1.2], [5.0, 2.7], [3.2, 2.7], [3.2, 4.5], [3.2, 7.5], [3.2, 8.4]]
+    # Robot at WAIT_1 heading to SORTING_A, but RMF itinerary currently stops at I_W_X1_SE (4.1, 8.4)
+    partial_itinerary = [[6.5, 1.2], [6.5, 2.4], [4.1, 3.4], [4.1, 4.5], [4.1, 7.5], [4.1, 8.4]]
     pts, src, wps = build_mission_leg_route(
         tc,
-        robot_xy=(5.0, 1.2),
+        robot_xy=(6.5, 1.2),
         current_wp="WAIT_1",
         mission_dest_wp="SORTING_A",
         rmf_itinerary_xy=partial_itinerary,
@@ -45,11 +45,11 @@ def test_full_rmf_itinerary_reaching_destination_stays_pure_rmf() -> None:
     """When RMF itinerary already reaches the destination within tolerance, keep source='rmf_itinerary'."""
     tc = TrafficCoordinator(LARGE_LAYOUT)
     dest = tc.waypoints["INBOUND_1"]
-    full_itin = [[3.2, 2.7], [3.2, 4.5], [dest.x, dest.y]]
+    full_itin = [[4.1, 3.4], [4.1, 4.5], [3.0, 4.5], [dest.x, dest.y]]
     pts, src, _ = build_mission_leg_route(
         tc,
-        robot_xy=(3.2, 2.7),
-        current_wp="I_SW",
+        robot_xy=(4.1, 3.4),
+        current_wp="I_SW_NE",
         mission_dest_wp="INBOUND_1",
         rmf_itinerary_xy=full_itin,
     )
@@ -65,7 +65,7 @@ def test_leg_switch_pickup_to_dropoff_shows_only_active_leg() -> None:
 
     # Leg 1: TO_PICKUP (INBOUND_2)
     pts_pu, src_pu, _ = build_mission_leg_route(
-        tc, robot_xy=(5.0, 1.2), current_wp="WAIT_1", mission_dest_wp="INBOUND_2", rmf_itinerary_xy=[]
+        tc, robot_xy=(6.5, 1.2), current_wp="WAIT_1", mission_dest_wp="INBOUND_2", rmf_itinerary_xy=[]
     )
     assert src_pu == "graph_preview"
     assert math.hypot(pts_pu[-1][0] - inb2.x, pts_pu[-1][1] - inb2.y) < 0.05
@@ -203,27 +203,27 @@ def test_phase77_route_integrity_rejects_stale_trims_passed_and_eliminates_loops
     tc = TrafficCoordinator(ROOT / "config/warehouse/warehouse_large_layout.yaml")
 
     # 1. Stale itinerary from previous leg ending at INBOUND_1 while new target is SORTING_D -> MUST be rejected!
-    stale_pickup_it = [[3.2, 4.5], [1.5, 4.5]]
+    stale_pickup_it = [[3.0, 4.5], [1.5, 4.5]]
     res_stale = build_mission_leg_route_bundle(
         tc,
-        robot_xy=(3.2, 4.5),
-        current_wp="I_W_1",
+        robot_xy=(4.1, 4.5),
+        current_wp="I_W_1_NB",
         mission_dest_wp="SORTING_D",
         rmf_itinerary_xy=stale_pickup_it,
-        nav_dest_xy=(3.2, 7.5),
+        nav_dest_xy=(4.1, 7.5),
     )
     assert res_stale.route_source == "graph_preview", f"Expected graph_preview, got {res_stale.route_source}"
     assert res_stale.rmf_confirmed_xy == []
     assert "stale_itinerary" in res_stale.itinerary_rejected_reason
     # Ensure NO point goes west back into INBOUND_1 (x=1.5)
-    assert all(p[0] >= 3.0 for p in res_stale.full_route_xy), f"Stale branch leaked into route: {res_stale.full_route_xy}"
+    assert all(p[0] >= 2.8 for p in res_stale.full_route_xy), f"Stale branch leaked into route: {res_stale.full_route_xy}"
 
     # 2. Already-passed itinerary prefix behind robot MUST be trimmed cleanly
-    full_it = [[3.2, 4.5], [3.2, 7.5], [3.2, 8.4], [10.5, 8.4]]
+    full_it = [[4.1, 4.5], [4.1, 7.5], [4.1, 8.4], [10.5, 8.4]]
     res_trim = build_mission_leg_route_bundle(
         tc,
-        robot_xy=(3.2, 8.0),
-        current_wp="I_W_X1_EB",
+        robot_xy=(4.1, 8.0),
+        current_wp="I_W_X1_SE",
         mission_dest_wp="SORTING_C",
         rmf_itinerary_xy=full_it,
         nav_dest_xy=(10.5, 8.4),
@@ -249,7 +249,7 @@ def test_phase77_route_integrity_rejects_stale_trims_passed_and_eliminates_loops
         tc,
         robot_xy=(18.6, 9.6),
         current_wp="I_X1_W1_NE",
-        mission_dest_wp="CHARGER_5",
+        mission_dest_wp="CHARGER_2",
         rmf_itinerary_xy=[],
         blocked_edges=set(tc.blocked_edges.keys()),
     )
@@ -298,7 +298,7 @@ def test_phase77_work_station_obb_occupancy_and_intelligent_allocation():
 
     # robot_01 is near INBOUND_6 (high battery), robot_02 is near INBOUND_1 (high battery), robot_03 has 26% (too low for long cross-warehouse trip + charger margin)
     robots = {
-        "robot_01": {"battery_pct": 92.0, "current_waypoint": "I_W_5", "completed_count": 0},
+        "robot_01": {"battery_pct": 92.0, "current_waypoint": "I_W_5_NB", "completed_count": 0},
         "robot_02": {"battery_pct": 90.0, "current_waypoint": "WAIT_1", "completed_count": 0},
         "robot_03": {"battery_pct": 26.0, "current_waypoint": "WAIT_2", "completed_count": 0},
     }
@@ -377,7 +377,7 @@ def test_phase78_corridor_geometry_dual_lane_and_blockage_lifecycle():
 
     # ROBOT_FAULT & OPERATOR_BLOCK MUST NEVER auto-expire even after 10,000s!
     rec_f = cm.report_blockage("I_X1_W2_NE", "I_X2_W2_SE", BLOCK_ROBOT_FAULT, "Faulted", now_sim=10.0, owner_robot="robot_03")
-    rec_o = cm.report_blockage("I_S_NAR", "I_X1_NAR_EB", BLOCK_OPERATOR, "Maintenance", now_sim=10.0)
+    rec_o = cm.report_blockage("I_S_NAR_WB", "I_X1_NAR_EB", BLOCK_OPERATOR, "Maintenance", now_sim=10.0)
     assert rec_f is not None and rec_f.ttl_s is None
     assert rec_o is not None and rec_o.ttl_s is None
     assert cm.tick_blockages(10000.0) == []
@@ -395,16 +395,16 @@ def test_phase78_narrow_corridor_tier2_reroute_and_tier3_bounded_recovery():
     cm = CorridorNetworkManager(tc)
     narrow_edges = set(tc.narrow_edges)
 
-    # 1. Tier 2: High wait time (25s) at I_S_NAR heading to CHARGER_2 -> reroutes around narrow aisle via Wide/Perimeter!
+    # 1. Tier 2: High wait time (25s) at I_S_NAR_WB heading to CHARGER_2 -> reroutes around narrow aisle via Wide/Perimeter!
     should, alt, info = cm.evaluate_narrow_reroute(
-        "robot_01", "I_S_NAR", "CHARGER_2", narrow_edges, estimated_wait_s=25.0, now_sim=50.0, battery_pct=85.0
+        "robot_01", "I_S_NAR_WB", "CHARGER_2", narrow_edges, estimated_wait_s=25.0, now_sim=50.0, battery_pct=85.0
     )
     assert should is True and alt and alt[-1] == "CHARGER_2"
     assert not any((a, b) in narrow_edges for a, b in zip(alt, alt[1:]))
 
     # Immediate repeat within 15s cooldown MUST be suppressed!
     should2, _, info2 = cm.evaluate_narrow_reroute(
-        "robot_01", "I_S_NAR", "CHARGER_2", narrow_edges, estimated_wait_s=30.0, now_sim=55.0, battery_pct=85.0
+        "robot_01", "I_S_NAR_WB", "CHARGER_2", narrow_edges, estimated_wait_s=30.0, now_sim=55.0, battery_pct=85.0
     )
     assert should2 is False and "cooldown_remaining_s" in info2
 

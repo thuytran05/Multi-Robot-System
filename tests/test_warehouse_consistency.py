@@ -94,7 +94,7 @@ def test_all_warehouse_large_stations_strongly_reachable():
 
     name_to_idx = {v[2]["name"]: idx for idx, v in enumerate(verts)}
     station_names = [s["id"] for s in layout["stations"]]
-    assert len(station_names) == 34  # 6 inbound + 8 sorting + 8 charger + 12 waiting
+    assert len(station_names) == 22  # 6 inbound + 8 sorting + 3 charger + 5 waiting
 
     for src in station_names:
         reachable = nx.descendants(g, name_to_idx[src]) | {name_to_idx[src]}

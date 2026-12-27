@@ -1,0 +1,177 @@
+{
+  "suite": "phase782_incremental_validation",
+  "timestamp_wall": 1798348047.94,
+  "test_c_bidirectional_graph": {
+    "verdict": "PASS",
+    "station_count": 22,
+    "chargers": [
+      "CHARGER_1",
+      "CHARGER_2",
+      "CHARGER_3"
+    ],
+    "waiting_bays": [
+      "WAIT_1",
+      "WAIT_2",
+      "WAIT_3",
+      "WAIT_4",
+      "WAIT_5"
+    ],
+    "shortest_path_checks": [
+      {
+        "from": "INBOUND_1",
+        "to": "SORTING_A",
+        "dist_m": 36.3,
+        "max_m": 39.0,
+        "ok": true
+      },
+      {
+        "from": "SORTING_A",
+        "to": "INBOUND_1",
+        "dist_m": 34.3,
+        "max_m": 39.0,
+        "ok": true
+      },
+      {
+        "from": "INBOUND_6",
+        "to": "SORTING_H",
+        "dist_m": 34.12,
+        "max_m": 39.0,
+        "ok": true
+      },
+      {
+        "from": "SORTING_H",
+        "to": "INBOUND_6",
+        "dist_m": 36.3,
+        "max_m": 39.0,
+        "ok": true
+      },
+      {
+        "from": "INBOUND_2",
+        "to": "WAIT_1",
+        "dist_m": 11.3,
+        "max_m": 15.0,
+        "ok": true
+      },
+      {
+        "from": "SORTING_A",
+        "to": "CHARGER_3",
+        "dist_m": 24.2,
+        "max_m": 28.0,
+        "ok": true
+      },
+      {
+        "from": "CHARGER_1",
+        "to": "INBOUND_6",
+        "dist_m": 9.3,
+        "max_m": 15.0,
+        "ok": true
+      },
+      {
+        "from": "WAIT_5",
+        "to": "SORTING_A",
+        "dist_m": 5.9,
+        "max_m": 11.0,
+        "ok": true
+      }
+    ]
+  },
+  "focused_boot_time_s": 16.6,
+  "test_a_straight_docking": {
+    "verdict": "PASS",
+    "station": "INBOUND_2",
+    "initial_offset_cross_m": 0.24,
+    "initial_yaw_err_deg": 25.8,
+    "docked": true,
+    "states_seen": [
+      "PRE_DOCKING",
+      "ALIGNING",
+      "DOCKING",
+      "UNDOCKING"
+    ],
+    "reverse_samples": 50,
+    "max_reverse_cross_track_m": 0.021,
+    "max_reverse_yaw_err_deg": 1.32,
+    "final_pos_err_m": 0.044,
+    "final_yaw_err_deg": 2.41,
+    "duration_s": 22.7
+  },
+  "test_d_active_local_avoidance": {
+    "verdict": "FAIL",
+    "robot_id": "robot_04",
+    "obstacle_xy": [
+      26.1,
+      11.8
+    ],
+    "passed_obstacle": false,
+    "reached_goal": true,
+    "max_y_reached_m": 20.12,
+    "min_x_near_obstacle_m": 24.977,
+    "lateral_swerve_m": 1.123,
+    "rejoined_global_lane": false,
+    "min_center_dist_to_obstacle_m": 0.805,
+    "duration_s": 76.8
+  },
+  "test_b_direct_task_continuation": {
+    "verdict": "PASS",
+    "task_ids": [
+      "TASK-0001",
+      "TASK-0002"
+    ],
+    "order1_completed": true,
+    "order2_completed": true,
+    "went_to_wait_between_tasks": false,
+    "transition_trace": [
+      "t=123.8s: TASK-0001 COMPLETED at SORTING_A",
+      "direct:ASSIGNED:INBOUND_2",
+      "direct:PICKING_UP:INBOUND_2",
+      "direct:IN_TRANSIT:SORTING_B"
+    ],
+    "duration_s": 303.9
+  },
+  "test_e_route_consistency": {
+    "verdict": "FAIL",
+    "nav_samples": 433,
+    "strategic_aligned_ratio": 0.721,
+    "distinct_plan_versions": 8,
+    "rmf_replan_delta": 5
+  },
+  "e2e_5task_uat": {
+    "verdict": "PASS",
+    "boot_time_s": 16.77,
+    "controller_type": "mppi",
+    "global_planners_observed": [
+      "CorridorGraphPlanner"
+    ],
+    "tasks_created": 5,
+    "tasks_completed": 5,
+    "task_ids": [
+      "TASK-0001",
+      "TASK-0002",
+      "TASK-0003",
+      "TASK-0004",
+      "TASK-0005"
+    ],
+    "pending_after_drain": 0,
+    "active_after_drain": 0,
+    "makespan_sim_s": 209.2,
+    "throughput_tasks_per_hr": 86.0,
+    "total_nav2_goals_sent": 16,
+    "total_unnecessary_stops": 0,
+    "total_distance_m": 345.88,
+    "work_docking_count": 10,
+    "work_docking_all_verified": true,
+    "max_docking_pos_err_m": 0.0703,
+    "max_docking_yaw_err_deg": 3.15,
+    "max_reverse_cross_track_m": 0.0713,
+    "max_reverse_yaw_err_deg": 4.07,
+    "collision_count": 0,
+    "deadlock_count": 0,
+    "min_obb_clearance_m": 0.2,
+    "host_cpu_avg_pct": 43.4,
+    "project_cpu_avg_pct": 42.1,
+    "gazebo_rtf_avg": 0.996,
+    "wall_elapsed_s": 209.5
+  },
+  "overall_verdict": "FAIL",
+  "total_validation_wall_s": 433.1
+}

@@ -38,9 +38,9 @@ ROOT = Path(__file__).resolve().parent.parent
 LARGE_LAYOUT = ROOT / "config" / "warehouse" / "warehouse_large_layout.yaml"
 
 
-def test_all_34_stations_have_complete_docking_specs() -> None:
+def test_all_22_stations_have_complete_docking_specs() -> None:
     specs = load_station_docking_specs(LARGE_LAYOUT)
-    assert len(specs) == 34
+    assert len(specs) == 22  # 6 inbound + 8 sorting + 3 charger + 5 waiting
     with LARGE_LAYOUT.open("r", encoding="utf-8") as f:
         layout = yaml.safe_load(f)
     wh = layout["warehouse"]
@@ -62,7 +62,7 @@ def test_all_34_stations_have_complete_docking_specs() -> None:
 
 def test_precision_docking_closed_loop_converges_to_strict_pose_and_yaw() -> None:
     specs = load_station_docking_specs(LARGE_LAYOUT)
-    for sid in ("INBOUND_2", "SORTING_G", "CHARGER_5", "WAIT_3"):
+    for sid in ("INBOUND_2", "SORTING_G", "CHARGER_2", "WAIT_3"):
         sp = specs[sid]
         ctrl = PrecisionDockingController()
         # Start near approach_pose with 65-degree initial yaw error & 8cm lateral offset
@@ -237,8 +237,89 @@ def test_sensor_verified_corridor_reopening_never_blindly_clears_on_ttl() -> Non
 
     # 5. OPERATOR_BLOCK & ROBOT_FAULT NEVER clear via passive LiDAR observation or TTL!
     cm.report_blockage("I_X1_W2_NE", "I_X2_W2_SE", BLOCK_OPERATOR, "OP_LOCK", now_sim=160.0)
-    cm.report_blockage("I_S_NAR", "I_X1_NAR_EB", BLOCK_ROBOT_FAULT, "DRIVE_FAULT", now_sim=160.0, owner_robot="robot_04")
+    cm.report_blockage("I_S_NAR_WB", "I_X1_NAR_EB", BLOCK_ROBOT_FAULT, "DRIVE_FAULT", now_sim=160.0, owner_robot="robot_04")
     assert cm.tick_blockages(now_sim=500.0) == []
     ok_op, _ = cm.confirm_edge_observed_clear("I_X1_W2_NE", "I_X2_W2_SE", "robot_01", now_sim=505.0)
-    ok_flt, _ = cm.confirm_edge_observed_clear("I_S_NAR", "I_X1_NAR_EB", "robot_01", now_sim=505.0)
+    ok_flt, _ = cm.confirm_edge_observed_clear("I_S_NAR_WB", "I_X1_NAR_EB", "robot_01", now_sim=505.0)
     assert not ok_op and not ok_flt
+
+
+def test_phase782_straight_reverse_docking_trajectory_from_lateral_offset() -> None:
+    """Test A (Unit): Robot approaches off-center (+0.26m cross-track, +40 deg yaw) -> MUST capture
+    centerline in open apron, align to <=3 deg, then reverse STRAIGHT (NO diagonal backing!)."""
+    specs = load_station_docking_specs(LARGE_LAYOUT)
+    for sid in ("INBOUND_2", "SORTING_D", "CHARGER_2", "WAIT_3"):
+        sp = specs[sid]
+        ctrl = PrecisionDockingController()
+        ux, uy = math.cos(sp.dock_yaw), math.sin(sp.dock_yaw)
+        lx, ly = -uy, ux  # bay left unit vector
+        # Place robot 0.92m out, +0.26m off-center laterally, rotated +40 deg off dock_yaw
+        x = sp.dock_x + 0.92 * ux + 0.26 * lx
+        y = sp.dock_y + 0.92 * uy + 0.26 * ly
+        yaw = wrap_angle(sp.dock_yaw + math.radians(40.0))
+        v, w, t, dt = 0.0, 0.0, 0.0, 0.05
+
+        ctrl.begin_precision_docking(sp, t)
+        reverse_cross_samples: list[float] = []
+        reverse_yaw_samples: list[float] = []
+        for _ in range(600):  # up to 30s simulated
+            t += dt
+            s = DockingSensorSample(x, y, yaw, v, w, 2.0, 1.0, 0.8)
+            v_cmd, w_cmd, done = ctrl.step(s, t, dt)
+            if ctrl.state == DOCK_DOCKING and v_cmd < -0.01:
+                dx, dy = x - sp.dock_x, y - sp.dock_y
+                cross = abs(-dx * uy + dy * ux)
+                yerr = math.degrees(abs(wrap_angle(sp.dock_yaw - yaw)))
+                reverse_cross_samples.append(cross)
+                reverse_yaw_samples.append(yerr)
+            v, w = v_cmd, w_cmd
+            x += v * math.cos(yaw) * dt
+            y += v * math.sin(yaw) * dt
+            yaw = wrap_angle(yaw + w * dt)
+            if done:
+                break
+
+        assert ctrl.state == DOCK_DOCKED, f"{sid} straight dock failed: {ctrl.state} ({ctrl.fail_reason})"
+        assert len(reverse_cross_samples) >= 5
+        assert max(reverse_cross_samples) <= 0.08, (
+            f"{sid} backed diagonally! max reverse cross-track={max(reverse_cross_samples):.3f}m > 0.08m"
+        )
+        assert max(reverse_yaw_samples) <= 6.0, (
+            f"{sid} yaw drifted during reverse! max reverse yaw={max(reverse_yaw_samples):.2f}deg > 6.0deg"
+        )
+        assert ctrl.max_reverse_cross_track_m <= 0.08
+        assert ctrl.max_reverse_yaw_err_deg <= 6.0
+        assert ctrl.last_verification is not None and ctrl.last_verification.verified
+
+
+def test_phase782_bidirectional_shortest_paths_no_one_way_detours() -> None:
+    """Test C (Graph Unit): All 4 perimeter highways & interior corridors support bidirectional
+    shortest paths without forced one-way warehouse loops."""
+    tc = TrafficCoordinator(LARGE_LAYOUT)
+    st_set = {s["id"] for s in tc.layout["stations"]}
+    assert len(st_set) == 22
+
+    # Verify all 4 perimeter corridors permit both directions in corridor metadata
+    with LARGE_LAYOUT.open("r", encoding="utf-8") as f:
+        layout = yaml.safe_load(f)
+    for c in layout["corridors"]:
+        assert len(c["permitted_directions"]) == 2, f"{c['corridor_id']} must be bidirectional!"
+
+    # Verify direct shortest paths across all 4 edges (previously 65-85m loops!)
+    checks = [
+        ("INBOUND_1", "SORTING_A", 39.0),
+        ("SORTING_A", "INBOUND_1", 39.0),
+        ("INBOUND_6", "SORTING_H", 39.0),
+        ("SORTING_H", "INBOUND_6", 39.0),
+        ("INBOUND_2", "WAIT_1", 15.0),
+        ("WAIT_1", "INBOUND_2", 15.0),
+        ("SORTING_A", "CHARGER_3", 28.0),
+        ("CHARGER_3", "SORTING_H", 12.0),
+        ("CHARGER_1", "INBOUND_6", 15.0),
+        ("WAIT_5", "SORTING_A", 11.0),
+    ]
+    for a, b, max_d in checks:
+        route = tc.plan_route(a, b, avoid_waypoints=st_set - {a, b})
+        assert route and route[-1] == b, f"No route {a}->{b}"
+        d = tc.route_distance(route)
+        assert d <= max_d, f"One-way detour detected {a}->{b}: {d:.2f}m > {max_d}m ({route})"
