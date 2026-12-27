@@ -514,7 +514,7 @@
     </model>
     <model name="marker_CHARGER_1">
       <static>true</static>
-      <pose>7.500 22.800 0.002 0 0 0</pose>
+      <pose>8.000 22.800 0.002 0 0 0</pose>
       <link name="link">
         <visual name="visual">
           <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
@@ -527,7 +527,7 @@
     </model>
     <model name="marker_CHARGER_2">
       <static>true</static>
-      <pose>21.500 22.800 0.002 0 0 0</pose>
+      <pose>18.000 22.800 0.002 0 0 0</pose>
       <link name="link">
         <visual name="visual">
           <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
@@ -540,7 +540,7 @@
     </model>
     <model name="marker_CHARGER_3">
       <static>true</static>
-      <pose>29.500 22.800 0.002 0 0 0</pose>
+      <pose>28.000 22.800 0.002 0 0 0</pose>
       <link name="link">
         <visual name="visual">
           <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
@@ -553,7 +553,7 @@
     </model>
     <model name="marker_WAIT_1">
       <static>true</static>
-      <pose>6.500 1.200 0.002 0 0 0</pose>
+      <pose>6.000 1.200 0.002 0 0 0</pose>
       <link name="link">
         <visual name="visual">
           <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
@@ -566,7 +566,7 @@
     </model>
     <model name="marker_WAIT_2">
       <static>true</static>
-      <pose>13.800 1.200 0.002 0 0 0</pose>
+      <pose>12.000 1.200 0.002 0 0 0</pose>
       <link name="link">
         <visual name="visual">
           <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
@@ -579,7 +579,7 @@
     </model>
     <model name="marker_WAIT_3">
       <static>true</static>
-      <pose>21.500 1.200 0.002 0 0 0</pose>
+      <pose>18.000 1.200 0.002 0 0 0</pose>
       <link name="link">
         <visual name="visual">
           <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
@@ -592,7 +592,7 @@
     </model>
     <model name="marker_WAIT_4">
       <static>true</static>
-      <pose>28.500 1.200 0.002 0 0 0</pose>
+      <pose>24.000 1.200 0.002 0 0 0</pose>
       <link name="link">
         <visual name="visual">
           <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
@@ -605,7 +605,7 @@
     </model>
     <model name="marker_WAIT_5">
       <static>true</static>
-      <pose>31.000 1.200 0.002 0 0 0</pose>
+      <pose>30.000 1.200 0.002 0 0 0</pose>
       <link name="link">
         <visual name="visual">
           <geometry><box><size>0.750 0.750 0.004</size></box></geometry>

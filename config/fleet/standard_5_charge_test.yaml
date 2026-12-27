@@ -18,26 +18,26 @@ battery:
 robots:
   - id: robot_01
     profile: diff_drive
-    spawn: { x: 6.5, y: 1.2, yaw: 1.5708 }
+    spawn: { x: 6.0, y: 1.2, yaw: 1.5708 }
     charger: CHARGER_1
     initial_battery_pct: 100.0
   - id: robot_02
     profile: diff_drive
-    spawn: { x: 13.8, y: 1.2, yaw: 1.5708 }
+    spawn: { x: 12.0, y: 1.2, yaw: 1.5708 }
     charger: CHARGER_1
     initial_battery_pct: 94.0
   - id: robot_03
     profile: diff_drive
-    spawn: { x: 21.5, y: 1.2, yaw: 1.5708 }
+    spawn: { x: 18.0, y: 1.2, yaw: 1.5708 }
     charger: CHARGER_2
     initial_battery_pct: 88.0
   - id: robot_04
     profile: diff_drive
-    spawn: { x: 28.5, y: 1.2, yaw: 1.5708 }
+    spawn: { x: 24.0, y: 1.2, yaw: 1.5708 }
     charger: CHARGER_3
     initial_battery_pct: 82.0
   - id: robot_05
     profile: diff_drive
-    spawn: { x: 31.0, y: 1.2, yaw: 1.5708 }
+    spawn: { x: 30.0, y: 1.2, yaw: 1.5708 }
     charger: CHARGER_3
     initial_battery_pct: 96.0

@@ -16,6 +16,6 @@ battery:
 robots:
   - id: robot_01
     profile: diff_drive
-    spawn: { x: 6.5, y: 1.2, yaw: 1.5708 }
+    spawn: { x: 6.0, y: 1.2, yaw: 1.5708 }
     charger: CHARGER_1
     initial_battery_pct: 100.0

@@ -248,17 +248,17 @@ stations:
   - { id: SORTING_G, type: sorting, x: 34.5, y: 18.0, yaw: 3.14159, capacity: 1, approach_direction: EAST, departure_direction: WEST, entry_mode: reverse_in, approach_pose: [33.5, 18.0, 3.14159], docking_pose: [34.5, 18.0, 3.14159], position_tolerance_m: 0.08, angular_tolerance_deg: 4.5, docking_speed_mps: 0.14 }
   - { id: SORTING_H, type: sorting, x: 34.5, y: 20.4, yaw: 3.14159, capacity: 1, approach_direction: EAST, departure_direction: WEST, entry_mode: reverse_in, approach_pose: [33.5, 20.4, 3.14159], docking_pose: [34.5, 20.4, 3.14159], position_tolerance_m: 0.08, angular_tolerance_deg: 4.5, docking_speed_mps: 0.14 }
 
-  # 3 Charging Stations (North; evenly distributed West / Center / East, rear-contact facing South yaw=-1.5708)
-  - { id: CHARGER_1, type: charger, x: 7.5,  y: 22.8, yaw: -1.5708, capacity: 1, approach_direction: NORTH, departure_direction: SOUTH, entry_mode: reverse_in, approach_pose: [7.5,  21.9, -1.5708], docking_pose: [7.5,  22.8, -1.5708], position_tolerance_m: 0.07, angular_tolerance_deg: 4.0, docking_speed_mps: 0.13 }
-  - { id: CHARGER_2, type: charger, x: 21.5, y: 22.8, yaw: -1.5708, capacity: 1, approach_direction: NORTH, departure_direction: SOUTH, entry_mode: reverse_in, approach_pose: [21.5, 21.9, -1.5708], docking_pose: [21.5, 22.8, -1.5708], position_tolerance_m: 0.07, angular_tolerance_deg: 4.0, docking_speed_mps: 0.13 }
-  - { id: CHARGER_3, type: charger, x: 29.5, y: 22.8, yaw: -1.5708, capacity: 1, approach_direction: NORTH, departure_direction: SOUTH, entry_mode: reverse_in, approach_pose: [29.5, 21.9, -1.5708], docking_pose: [29.5, 22.8, -1.5708], position_tolerance_m: 0.07, angular_tolerance_deg: 4.0, docking_speed_mps: 0.13 }
+  # 3 Charging Stations (North row y=22.8; symmetric 10.0m uniform spacing x=8.0, 18.0, 28.0)
+  - { id: CHARGER_1, type: charger, x: 8.0,  y: 22.8, yaw: -1.5708, capacity: 1, approach_direction: NORTH, departure_direction: SOUTH, entry_mode: reverse_in, approach_pose: [8.0,  21.9, -1.5708], docking_pose: [8.0,  22.8, -1.5708], position_tolerance_m: 0.07, angular_tolerance_deg: 4.0, docking_speed_mps: 0.13 }
+  - { id: CHARGER_2, type: charger, x: 18.0, y: 22.8, yaw: -1.5708, capacity: 1, approach_direction: NORTH, departure_direction: SOUTH, entry_mode: reverse_in, approach_pose: [18.0, 21.9, -1.5708], docking_pose: [18.0, 22.8, -1.5708], position_tolerance_m: 0.07, angular_tolerance_deg: 4.0, docking_speed_mps: 0.13 }
+  - { id: CHARGER_3, type: charger, x: 28.0, y: 22.8, yaw: -1.5708, capacity: 1, approach_direction: NORTH, departure_direction: SOUTH, entry_mode: reverse_in, approach_pose: [28.0, 21.9, -1.5708], docking_pose: [28.0, 22.8, -1.5708], position_tolerance_m: 0.07, angular_tolerance_deg: 4.0, docking_speed_mps: 0.13 }
 
-  # 5 Waiting / Parking Bays (South, y=1.2, facing North yaw=1.5708 — 1 per robot, evenly distributed)
-  - { id: WAIT_1, type: waiting, x: 6.5,  y: 1.2, yaw: 1.5708, capacity: 1, approach_direction: SOUTH, departure_direction: NORTH, entry_mode: reverse_in, approach_pose: [6.5,  2.1, 1.5708], docking_pose: [6.5,  1.2, 1.5708], position_tolerance_m: 0.09, angular_tolerance_deg: 5.0, docking_speed_mps: 0.15 }
-  - { id: WAIT_2, type: waiting, x: 13.8, y: 1.2, yaw: 1.5708, capacity: 1, approach_direction: SOUTH, departure_direction: NORTH, entry_mode: reverse_in, approach_pose: [13.8, 2.1, 1.5708], docking_pose: [13.8, 1.2, 1.5708], position_tolerance_m: 0.09, angular_tolerance_deg: 5.0, docking_speed_mps: 0.15 }
-  - { id: WAIT_3, type: waiting, x: 21.5, y: 1.2, yaw: 1.5708, capacity: 1, approach_direction: SOUTH, departure_direction: NORTH, entry_mode: reverse_in, approach_pose: [21.5, 2.1, 1.5708], docking_pose: [21.5, 1.2, 1.5708], position_tolerance_m: 0.09, angular_tolerance_deg: 5.0, docking_speed_mps: 0.15 }
-  - { id: WAIT_4, type: waiting, x: 28.5, y: 1.2, yaw: 1.5708, capacity: 1, approach_direction: SOUTH, departure_direction: NORTH, entry_mode: reverse_in, approach_pose: [28.5, 2.1, 1.5708], docking_pose: [28.5, 1.2, 1.5708], position_tolerance_m: 0.09, angular_tolerance_deg: 5.0, docking_speed_mps: 0.15 }
-  - { id: WAIT_5, type: waiting, x: 31.0, y: 1.2, yaw: 1.5708, capacity: 1, approach_direction: SOUTH, departure_direction: NORTH, entry_mode: reverse_in, approach_pose: [31.0, 2.1, 1.5708], docking_pose: [31.0, 1.2, 1.5708], position_tolerance_m: 0.09, angular_tolerance_deg: 5.0, docking_speed_mps: 0.15 }
+  # 5 Waiting / Parking Bays (South row y=1.2; symmetric 6.0m uniform spacing x=6.0, 12.0, 18.0, 24.0, 30.0)
+  - { id: WAIT_1, type: waiting, x: 6.0,  y: 1.2, yaw: 1.5708, capacity: 1, approach_direction: SOUTH, departure_direction: NORTH, entry_mode: reverse_in, approach_pose: [6.0,  2.1, 1.5708], docking_pose: [6.0,  1.2, 1.5708], position_tolerance_m: 0.09, angular_tolerance_deg: 5.0, docking_speed_mps: 0.15 }
+  - { id: WAIT_2, type: waiting, x: 12.0, y: 1.2, yaw: 1.5708, capacity: 1, approach_direction: SOUTH, departure_direction: NORTH, entry_mode: reverse_in, approach_pose: [12.0, 2.1, 1.5708], docking_pose: [12.0, 1.2, 1.5708], position_tolerance_m: 0.09, angular_tolerance_deg: 5.0, docking_speed_mps: 0.15 }
+  - { id: WAIT_3, type: waiting, x: 18.0, y: 1.2, yaw: 1.5708, capacity: 1, approach_direction: SOUTH, departure_direction: NORTH, entry_mode: reverse_in, approach_pose: [18.0, 2.1, 1.5708], docking_pose: [18.0, 1.2, 1.5708], position_tolerance_m: 0.09, angular_tolerance_deg: 5.0, docking_speed_mps: 0.15 }
+  - { id: WAIT_4, type: waiting, x: 24.0, y: 1.2, yaw: 1.5708, capacity: 1, approach_direction: SOUTH, departure_direction: NORTH, entry_mode: reverse_in, approach_pose: [24.0, 2.1, 1.5708], docking_pose: [24.0, 1.2, 1.5708], position_tolerance_m: 0.09, angular_tolerance_deg: 5.0, docking_speed_mps: 0.15 }
+  - { id: WAIT_5, type: waiting, x: 30.0, y: 1.2, yaw: 1.5708, capacity: 1, approach_direction: SOUTH, departure_direction: NORTH, entry_mode: reverse_in, approach_pose: [30.0, 2.1, 1.5708], docking_pose: [30.0, 1.2, 1.5708], position_tolerance_m: 0.09, angular_tolerance_deg: 5.0, docking_speed_mps: 0.15 }
 
 waypoints:
   # --- 4 Corner 4-Node Keep-Right Intersection Boxes ---
@@ -306,22 +306,22 @@ waypoints:
   - { id: I_W_6_NB,  x: 4.1, y: 19.5, is_intersection: false }
 
   # --- North Dual-Lane Perimeter (EB y=20.6, WB y=21.6) ---
-  - { id: I_N_C1_EB,  x: 7.5,  y: 20.6, is_intersection: false }
-  - { id: I_N_C1_WB,  x: 7.5,  y: 21.6, is_intersection: false }
+  - { id: I_N_C1_EB,  x: 8.0,  y: 20.6, is_intersection: false }
+  - { id: I_N_C1_WB,  x: 8.0,  y: 21.6, is_intersection: false }
   - { id: I_N_NAR_EB, x: 10.5, y: 20.6, is_intersection: true }
   - { id: I_N_NAR_WB, x: 10.5, y: 21.6, is_intersection: true }
   - { id: I_N_W1_SW,  x: 17.4, y: 20.6, is_intersection: true }
+  - { id: I_N_C2_EB,  x: 18.0, y: 20.6, is_intersection: false }
   - { id: I_N_W1_SE,  x: 18.6, y: 20.6, is_intersection: true }
   - { id: I_N_W1_NE,  x: 18.6, y: 21.6, is_intersection: true }
+  - { id: I_N_C2_WB,  x: 18.0, y: 21.6, is_intersection: false }
   - { id: I_N_W1_NW,  x: 17.4, y: 21.6, is_intersection: true }
-  - { id: I_N_C2_EB,  x: 21.5, y: 20.6, is_intersection: false }
-  - { id: I_N_C2_WB,  x: 21.5, y: 21.6, is_intersection: false }
   - { id: I_N_W2_SW,  x: 24.9, y: 20.6, is_intersection: true }
   - { id: I_N_W2_SE,  x: 26.1, y: 20.6, is_intersection: true }
   - { id: I_N_W2_NE,  x: 26.1, y: 21.6, is_intersection: true }
   - { id: I_N_W2_NW,  x: 24.9, y: 21.6, is_intersection: true }
-  - { id: I_N_C3_EB,  x: 29.5, y: 20.6, is_intersection: false }
-  - { id: I_N_C3_WB,  x: 29.5, y: 21.6, is_intersection: false }
+  - { id: I_N_C3_EB,  x: 28.0, y: 20.6, is_intersection: false }
+  - { id: I_N_C3_WB,  x: 28.0, y: 21.6, is_intersection: false }
 
   # --- East Dual-Lane Perimeter (SB x=31.9, NB x=33.0) ---
   - { id: I_E_A_SB,  x: 31.9, y: 3.6,  is_intersection: false }
@@ -345,26 +345,26 @@ waypoints:
   - { id: I_E_H_NB,  x: 33.0, y: 20.4, is_intersection: false }
 
   # --- South Dual-Lane Perimeter (EB y=2.4, WB y=3.4) ---
-  - { id: I_S_W1_EB,  x: 6.5,  y: 2.4, is_intersection: false }
-  - { id: I_S_W1_WB,  x: 6.5,  y: 3.4, is_intersection: false }
+  - { id: I_S_W1_EB,  x: 6.0,  y: 2.4, is_intersection: false }
+  - { id: I_S_W1_WB,  x: 6.0,  y: 3.4, is_intersection: false }
   - { id: I_S_NAR_EB, x: 10.5, y: 2.4, is_intersection: true }
   - { id: I_S_NAR_WB, x: 10.5, y: 3.4, is_intersection: true }
-  - { id: I_S_W2_EB,  x: 13.8, y: 2.4, is_intersection: false }
-  - { id: I_S_W2_WB,  x: 13.8, y: 3.4, is_intersection: false }
+  - { id: I_S_W2_EB,  x: 12.0, y: 2.4, is_intersection: false }
+  - { id: I_S_W2_WB,  x: 12.0, y: 3.4, is_intersection: false }
   - { id: I_S_WA1_SW, x: 17.4, y: 2.4, is_intersection: true }
+  - { id: I_S_W3_EB,  x: 18.0, y: 2.4, is_intersection: false }
   - { id: I_S_WA1_SE, x: 18.6, y: 2.4, is_intersection: true }
   - { id: I_S_WA1_NE, x: 18.6, y: 3.4, is_intersection: true }
+  - { id: I_S_W3_WB,  x: 18.0, y: 3.4, is_intersection: false }
   - { id: I_S_WA1_NW, x: 17.4, y: 3.4, is_intersection: true }
-  - { id: I_S_W3_EB,  x: 21.5, y: 2.4, is_intersection: false }
-  - { id: I_S_W3_WB,  x: 21.5, y: 3.4, is_intersection: false }
+  - { id: I_S_W4_EB,  x: 24.0, y: 2.4, is_intersection: false }
+  - { id: I_S_W4_WB,  x: 24.0, y: 3.4, is_intersection: false }
   - { id: I_S_WA2_SW, x: 24.9, y: 2.4, is_intersection: true }
   - { id: I_S_WA2_SE, x: 26.1, y: 2.4, is_intersection: true }
   - { id: I_S_WA2_NE, x: 26.1, y: 3.4, is_intersection: true }
   - { id: I_S_WA2_NW, x: 24.9, y: 3.4, is_intersection: true }
-  - { id: I_S_W4_EB,  x: 28.5, y: 2.4, is_intersection: false }
-  - { id: I_S_W4_WB,  x: 28.5, y: 3.4, is_intersection: false }
-  - { id: I_S_W5_EB,  x: 31.0, y: 2.4, is_intersection: false }
-  - { id: I_S_W5_WB,  x: 31.0, y: 3.4, is_intersection: false }
+  - { id: I_S_W5_EB,  x: 30.0, y: 2.4, is_intersection: false }
+  - { id: I_S_W5_WB,  x: 30.0, y: 3.4, is_intersection: false }
 
   # --- Narrow Aisle Exterior Holding Junctions (OUTSIDE 1.4m rack slots!) ---
   - { id: I_X1_NAR_EB, x: 10.5, y: 8.4,  is_intersection: true, is_narrow_aisle: false }
@@ -423,15 +423,13 @@ lanes:
   - { from: I_NW_SE,    to: I_N_C1_EB,  bidirectional: false, width: 2.2 }
   - { from: I_N_C1_EB,  to: I_N_NAR_EB, bidirectional: false, width: 2.2 }
   - { from: I_N_NAR_EB, to: I_N_W1_SW,  bidirectional: false, width: 2.2 }
-  - { from: I_N_W1_SE,  to: I_N_C2_EB,  bidirectional: false, width: 2.2 }
-  - { from: I_N_C2_EB,  to: I_N_W2_SW,  bidirectional: false, width: 2.2 }
+  - { from: I_N_W1_SE,  to: I_N_W2_SW,  bidirectional: false, width: 2.2 }
   - { from: I_N_W2_SE,  to: I_N_C3_EB,  bidirectional: false, width: 2.2 }
   - { from: I_N_C3_EB,  to: I_NE_SW,    bidirectional: false, width: 2.2 }
   # Westbound (y=21.6)
   - { from: I_NE_NW,    to: I_N_C3_WB,  bidirectional: false, width: 2.2 }
   - { from: I_N_C3_WB,  to: I_N_W2_NE,  bidirectional: false, width: 2.2 }
-  - { from: I_N_W2_NW,  to: I_N_C2_WB,  bidirectional: false, width: 2.2 }
-  - { from: I_N_C2_WB,  to: I_N_W1_NE,  bidirectional: false, width: 2.2 }
+  - { from: I_N_W2_NW,  to: I_N_W1_NE,  bidirectional: false, width: 2.2 }
   - { from: I_N_W1_NW,  to: I_N_NAR_WB, bidirectional: false, width: 2.2 }
   - { from: I_N_NAR_WB, to: I_N_C1_WB,  bidirectional: false, width: 2.2 }
   - { from: I_N_C1_WB,  to: I_NW_NE,    bidirectional: false, width: 2.2 }
@@ -467,17 +465,15 @@ lanes:
   - { from: I_S_W1_EB,  to: I_S_NAR_EB, bidirectional: false, width: 2.2 }
   - { from: I_S_NAR_EB, to: I_S_W2_EB,  bidirectional: false, width: 2.2 }
   - { from: I_S_W2_EB,  to: I_S_WA1_SW, bidirectional: false, width: 2.2 }
-  - { from: I_S_WA1_SE, to: I_S_W3_EB,  bidirectional: false, width: 2.2 }
-  - { from: I_S_W3_EB,  to: I_S_WA2_SW, bidirectional: false, width: 2.2 }
-  - { from: I_S_WA2_SE, to: I_S_W4_EB,  bidirectional: false, width: 2.2 }
-  - { from: I_S_W4_EB,  to: I_S_W5_EB,  bidirectional: false, width: 2.2 }
+  - { from: I_S_WA1_SE, to: I_S_W4_EB,  bidirectional: false, width: 2.2 }
+  - { from: I_S_W4_EB,  to: I_S_WA2_SW, bidirectional: false, width: 2.2 }
+  - { from: I_S_WA2_SE, to: I_S_W5_EB,  bidirectional: false, width: 2.2 }
   - { from: I_S_W5_EB,  to: I_SE_SW,    bidirectional: false, width: 2.2 }
   # Westbound (y=3.4)
   - { from: I_SE_NW,    to: I_S_W5_WB,  bidirectional: false, width: 2.2 }
-  - { from: I_S_W5_WB,  to: I_S_W4_WB,  bidirectional: false, width: 2.2 }
-  - { from: I_S_W4_WB,  to: I_S_WA2_NE, bidirectional: false, width: 2.2 }
-  - { from: I_S_WA2_NW, to: I_S_W3_WB,  bidirectional: false, width: 2.2 }
-  - { from: I_S_W3_WB,  to: I_S_WA1_NE, bidirectional: false, width: 2.2 }
+  - { from: I_S_W5_WB,  to: I_S_WA2_NE, bidirectional: false, width: 2.2 }
+  - { from: I_S_WA2_NW, to: I_S_W4_WB,  bidirectional: false, width: 2.2 }
+  - { from: I_S_W4_WB,  to: I_S_WA1_NE, bidirectional: false, width: 2.2 }
   - { from: I_S_WA1_NW, to: I_S_W2_WB,  bidirectional: false, width: 2.2 }
   - { from: I_S_W2_WB,  to: I_S_NAR_WB, bidirectional: false, width: 2.2 }
   - { from: I_S_NAR_WB, to: I_S_W1_WB,  bidirectional: false, width: 2.2 }
@@ -568,10 +564,12 @@ lanes:
   - { from: I_E_F_NB,  to: I_E_F_SB,  bidirectional: false, width: 2.6 }
   - { from: I_E_F_SB,  to: I_E_X2_SW, bidirectional: false, width: 2.6 }
 
-  # North x Wide 1 & 2
-  - { from: I_N_W1_SW, to: I_N_W1_SE, bidirectional: false, width: 2.2 }
+  # North x Wide 1 & 2 (CHARGER_2 centered cleanly at x=18.0 midpoint of N_W1 box)
+  - { from: I_N_W1_SW, to: I_N_C2_EB, bidirectional: false, width: 2.2 }
+  - { from: I_N_C2_EB, to: I_N_W1_SE, bidirectional: false, width: 2.2 }
   - { from: I_N_W1_SE, to: I_N_W1_NE, bidirectional: false, width: 2.2 }
-  - { from: I_N_W1_NE, to: I_N_W1_NW, bidirectional: false, width: 2.2 }
+  - { from: I_N_W1_NE, to: I_N_C2_WB, bidirectional: false, width: 2.2 }
+  - { from: I_N_C2_WB, to: I_N_W1_NW, bidirectional: false, width: 2.2 }
   - { from: I_N_W1_NW, to: I_N_W1_SW, bidirectional: false, width: 2.2 }
 
   - { from: I_N_W2_SW, to: I_N_W2_SE, bidirectional: false, width: 2.2 }
@@ -579,10 +577,12 @@ lanes:
   - { from: I_N_W2_NE, to: I_N_W2_NW, bidirectional: false, width: 2.2 }
   - { from: I_N_W2_NW, to: I_N_W2_SW, bidirectional: false, width: 2.2 }
 
-  # South x Wide 1 & 2
-  - { from: I_S_WA1_SW, to: I_S_WA1_SE, bidirectional: false, width: 2.2 }
+  # South x Wide 1 & 2 (WAIT_3 centered cleanly at x=18.0 midpoint of S_WA1 box)
+  - { from: I_S_WA1_SW, to: I_S_W3_EB,  bidirectional: false, width: 2.2 }
+  - { from: I_S_W3_EB,  to: I_S_WA1_SE, bidirectional: false, width: 2.2 }
   - { from: I_S_WA1_SE, to: I_S_WA1_NE, bidirectional: false, width: 2.2 }
-  - { from: I_S_WA1_NE, to: I_S_WA1_NW, bidirectional: false, width: 2.2 }
+  - { from: I_S_WA1_NE, to: I_S_W3_WB,  bidirectional: false, width: 2.2 }
+  - { from: I_S_W3_WB,  to: I_S_WA1_NW, bidirectional: false, width: 2.2 }
   - { from: I_S_WA1_NW, to: I_S_WA1_SW, bidirectional: false, width: 2.2 }
 
   - { from: I_S_WA2_SW, to: I_S_WA2_SE, bidirectional: false, width: 2.2 }

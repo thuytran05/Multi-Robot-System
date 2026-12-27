@@ -1,6 +1,6 @@
 # Standard Operational Profile: 5 Robots on warehouse_large (36m x 24m)
-# Full physics Gazebo Harmonic + Nav2 (MPPI + CorridorGraphPlanner) + AMCL + EKF + Native Open-RMF
-# All 5 robots spawn cleanly in the 5 dedicated South Waiting Bays (WAIT_1..WAIT_5)
+# Phase 7.9 Default: Pure Nav2-Native (NavFn A* + MPPI + AMCL + EKF, ZERO Open-RMF overhead)
+# All 5 robots spawn centered in the 5 evenly spaced South Waiting Bays (WAIT_1..5: x=6,12,18,24,30)
 profile_name: standard_5
 warehouse_layout: warehouse_large
 fleet_name: warehouse_amr_fleet
@@ -18,26 +18,26 @@ battery:
 robots:
   - id: robot_01
     profile: diff_drive
-    spawn: { x: 6.5, y: 1.2, yaw: 1.5708 }
+    spawn: { x: 6.0, y: 1.2, yaw: 1.5708 }
     charger: CHARGER_1
     initial_battery_pct: 100.0
   - id: robot_02
     profile: diff_drive
-    spawn: { x: 13.8, y: 1.2, yaw: 1.5708 }
+    spawn: { x: 12.0, y: 1.2, yaw: 1.5708 }
     charger: CHARGER_1
     initial_battery_pct: 94.0
   - id: robot_03
     profile: diff_drive
-    spawn: { x: 21.5, y: 1.2, yaw: 1.5708 }
+    spawn: { x: 18.0, y: 1.2, yaw: 1.5708 }
     charger: CHARGER_2
     initial_battery_pct: 88.0
   - id: robot_04
     profile: diff_drive
-    spawn: { x: 28.5, y: 1.2, yaw: 1.5708 }
+    spawn: { x: 24.0, y: 1.2, yaw: 1.5708 }
     charger: CHARGER_3
     initial_battery_pct: 82.0
   - id: robot_05
     profile: diff_drive
-    spawn: { x: 31.0, y: 1.2, yaw: 1.5708 }
+    spawn: { x: 30.0, y: 1.2, yaw: 1.5708 }
     charger: CHARGER_3
     initial_battery_pct: 96.0

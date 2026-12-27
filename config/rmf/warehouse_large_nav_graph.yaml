@@ -58,45 +58,45 @@ levels:
       - 20.4
       - name: SORTING_H
         mutex: station_SORTING_H
-    - - 7.5
+    - - 8.0
       - 22.8
       - name: CHARGER_1
         is_charger: true
         is_parking_spot: true
         mutex: station_CHARGER_1
-    - - 21.5
+    - - 18.0
       - 22.8
       - name: CHARGER_2
         is_charger: true
         is_parking_spot: true
         mutex: station_CHARGER_2
-    - - 29.5
+    - - 28.0
       - 22.8
       - name: CHARGER_3
         is_charger: true
         is_parking_spot: true
         mutex: station_CHARGER_3
-    - - 6.5
+    - - 6.0
       - 1.2
       - name: WAIT_1
         is_parking_spot: true
         is_holding_point: true
-    - - 13.8
+    - - 12.0
       - 1.2
       - name: WAIT_2
         is_parking_spot: true
         is_holding_point: true
-    - - 21.5
+    - - 18.0
       - 1.2
       - name: WAIT_3
         is_parking_spot: true
         is_holding_point: true
-    - - 28.5
+    - - 24.0
       - 1.2
       - name: WAIT_4
         is_parking_spot: true
         is_holding_point: true
-    - - 31.0
+    - - 30.0
       - 1.2
       - name: WAIT_5
         is_parking_spot: true
@@ -233,10 +233,10 @@ levels:
     - - 4.1
       - 19.5
       - name: I_W_6_NB
-    - - 7.5
+    - - 8.0
       - 20.6
       - name: I_N_C1_EB
-    - - 7.5
+    - - 8.0
       - 21.6
       - name: I_N_C1_WB
     - - 10.5
@@ -251,6 +251,9 @@ levels:
       - 20.6
       - name: I_N_W1_SW
         is_holding_point: true
+    - - 18.0
+      - 20.6
+      - name: I_N_C2_EB
     - - 18.6
       - 20.6
       - name: I_N_W1_SE
@@ -259,16 +262,13 @@ levels:
       - 21.6
       - name: I_N_W1_NE
         is_holding_point: true
+    - - 18.0
+      - 21.6
+      - name: I_N_C2_WB
     - - 17.4
       - 21.6
       - name: I_N_W1_NW
         is_holding_point: true
-    - - 21.5
-      - 20.6
-      - name: I_N_C2_EB
-    - - 21.5
-      - 21.6
-      - name: I_N_C2_WB
     - - 24.9
       - 20.6
       - name: I_N_W2_SW
@@ -285,10 +285,10 @@ levels:
       - 21.6
       - name: I_N_W2_NW
         is_holding_point: true
-    - - 29.5
+    - - 28.0
       - 20.6
       - name: I_N_C3_EB
-    - - 29.5
+    - - 28.0
       - 21.6
       - name: I_N_C3_WB
     - - 31.9
@@ -356,10 +356,10 @@ levels:
     - - 33.0
       - 20.4
       - name: I_E_H_NB
-    - - 6.5
+    - - 6.0
       - 2.4
       - name: I_S_W1_EB
-    - - 6.5
+    - - 6.0
       - 3.4
       - name: I_S_W1_WB
     - - 10.5
@@ -370,16 +370,19 @@ levels:
       - 3.4
       - name: I_S_NAR_WB
         is_holding_point: true
-    - - 13.8
+    - - 12.0
       - 2.4
       - name: I_S_W2_EB
-    - - 13.8
+    - - 12.0
       - 3.4
       - name: I_S_W2_WB
     - - 17.4
       - 2.4
       - name: I_S_WA1_SW
         is_holding_point: true
+    - - 18.0
+      - 2.4
+      - name: I_S_W3_EB
     - - 18.6
       - 2.4
       - name: I_S_WA1_SE
@@ -388,16 +391,19 @@ levels:
       - 3.4
       - name: I_S_WA1_NE
         is_holding_point: true
+    - - 18.0
+      - 3.4
+      - name: I_S_W3_WB
     - - 17.4
       - 3.4
       - name: I_S_WA1_NW
         is_holding_point: true
-    - - 21.5
+    - - 24.0
       - 2.4
-      - name: I_S_W3_EB
-    - - 21.5
+      - name: I_S_W4_EB
+    - - 24.0
       - 3.4
-      - name: I_S_W3_WB
+      - name: I_S_W4_WB
     - - 24.9
       - 2.4
       - name: I_S_WA2_SW
@@ -414,16 +420,10 @@ levels:
       - 3.4
       - name: I_S_WA2_NW
         is_holding_point: true
-    - - 28.5
-      - 2.4
-      - name: I_S_W4_EB
-    - - 28.5
-      - 3.4
-      - name: I_S_W4_WB
-    - - 31.0
+    - - 30.0
       - 2.4
       - name: I_S_W5_EB
-    - - 31.0
+    - - 30.0
       - 3.4
       - name: I_S_W5_WB
     - - 10.5
@@ -570,10 +570,7 @@ levels:
     - - 60
       - 62
       - {}
-    - - 63
-      - 66
-      - {}
-    - - 66
+    - - 64
       - 68
       - {}
     - - 69
@@ -589,12 +586,9 @@ levels:
       - 70
       - {}
     - - 71
-      - 67
+      - 65
       - {}
     - - 67
-      - 64
-      - {}
-    - - 65
       - 61
       - {}
     - - 61
@@ -666,16 +660,13 @@ levels:
     - - 97
       - 99
       - {}
-    - - 100
-      - 103
-      - {}
-    - - 103
+    - - 101
       - 105
       - {}
-    - - 106
-      - 109
+    - - 105
+      - 107
       - {}
-    - - 109
+    - - 108
       - 111
       - {}
     - - 111
@@ -685,18 +676,15 @@ levels:
       - 112
       - {}
     - - 112
-      - 110
+      - 109
       - {}
     - - 110
-      - 107
+      - 106
       - {}
-    - - 108
-      - 104
+    - - 106
+      - 102
       - {}
     - - 104
-      - 101
-      - {}
-    - - 102
       - 98
       - {}
     - - 98
@@ -756,14 +744,14 @@ levels:
     - - 116
       - 52
       - {}
-    - - 101
+    - - 102
       - 118
       - {}
     - - 119
       - 122
       - {}
     - - 123
-      - 63
+      - 64
       - {}
     - - 62
       - 124
@@ -772,9 +760,9 @@ levels:
       - 120
       - {}
     - - 117
-      - 102
+      - 104
       - {}
-    - - 107
+    - - 109
       - 126
       - {}
     - - 127
@@ -790,7 +778,7 @@ levels:
       - 128
       - {}
     - - 125
-      - 108
+      - 110
       - {}
     - - 22
       - 23
@@ -898,6 +886,12 @@ levels:
       - 65
       - {}
     - - 65
+      - 66
+      - {}
+    - - 66
+      - 67
+      - {}
+    - - 67
       - 62
       - {}
     - - 68
@@ -922,19 +916,25 @@ levels:
       - 102
       - {}
     - - 102
+      - 103
+      - {}
+    - - 103
+      - 104
+      - {}
+    - - 104
       - 99
-      - {}
-    - - 105
-      - 106
-      - {}
-    - - 106
-      - 107
       - {}
     - - 107
       - 108
       - {}
     - - 108
-      - 105
+      - 109
+      - {}
+    - - 109
+      - 110
+      - {}
+    - - 110
+      - 107
       - {}
     - - 117
       - 118
@@ -1204,17 +1204,17 @@ levels:
     - - 58
       - 59
       - {}
-    - - 67
+    - - 66
       - 15
       - speed_limit: 0.35
     - - 15
-      - 67
-      - speed_limit: 0.35
-    - - 67
       - 66
-      - {}
+      - speed_limit: 0.35
     - - 66
-      - 67
+      - 63
+      - {}
+    - - 63
+      - 66
       - {}
     - - 73
       - 16
@@ -1252,29 +1252,29 @@ levels:
     - - 98
       - 97
       - {}
-    - - 103
+    - - 100
       - 19
       - {}
     - - 19
+      - 100
+      - {}
+    - - 100
       - 103
       - {}
     - - 103
-      - 104
+      - 100
       - {}
-    - - 104
-      - 103
-      - {}
-    - - 109
+    - - 105
       - 20
       - {}
     - - 20
-      - 109
+      - 105
       - {}
-    - - 109
-      - 110
+    - - 105
+      - 106
       - {}
-    - - 110
-      - 109
+    - - 106
+      - 105
       - {}
     - - 111
       - 21
