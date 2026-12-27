@@ -1,0 +1,86 @@
+{
+  "timestamp": "2026-12-27T07:17:42Z",
+  "suite": "keep_right_mppi_validation",
+  "tests": {
+    "test_a_wide_corridor": {
+      "verdict": "PASS",
+      "all_arrived": true,
+      "duration_s": 22.18,
+      "conflict_resolution_time_s": 8.4,
+      "min_pair_center_m": 1.067,
+      "min_pair_obb_clearance_m": 0.643,
+      "collisions": 0,
+      "robot_01_eastbound_min_y": 8.341,
+      "robot_02_westbound_max_y": 9.698,
+      "both_shifted_ego_right": true,
+      "r1_keep_right_events": 10,
+      "r2_keep_right_events": 10,
+      "side_flips": 0,
+      "unnecessary_stops": {
+        "robot_01": 0,
+        "robot_02": 0
+      }
+    },
+    "test_c_right_side_blocked": {
+      "verdict": "PASS",
+      "all_arrived": true,
+      "duration_s": 34.89,
+      "conflict_resolution_time_s": 16.3,
+      "min_pair_obb_clearance_m": 0.25,
+      "min_crate_obb_clearance_m": 0.437,
+      "collisions": 0,
+      "crate_collisions": 0,
+      "robot_01_y_passing_crate": 10.306,
+      "kr_reasons_r1": [
+        "COMMIT_RIGHT",
+        "HOLD_LEFT",
+        "NARROW_CORRIDOR_YIELD",
+        "RIGHT_BLOCKED_FALLBACK_LEFT"
+      ],
+      "unnecessary_stops": {
+        "robot_01": 0,
+        "robot_02": 0
+      }
+    },
+    "test_b_narrow_corridor": {
+      "verdict": "PASS",
+      "all_arrived": true,
+      "duration_s": 37.42,
+      "conflict_resolution_time_s": 34.62,
+      "min_pair_obb_clearance_m": 0.159,
+      "collisions": 0,
+      "deadlocks": 0,
+      "narrow_corridor_detected_by_critic": true,
+      "kr_reasons": [
+        "NARROW_CORRIDOR_YIELD"
+      ]
+    },
+    "test_d_5robot_5tasks": {
+      "verdict": "PASS",
+      "completed": 5,
+      "total": 5,
+      "failed": 0,
+      "duration_s": 191.68,
+      "collisions": 0,
+      "min_obb_clearance_m": 0.019,
+      "deadlocks": 0,
+      "keep_right_activations": 9,
+      "side_flips_during_test": 0,
+      "unnecessary_stops_ge_3s": 0,
+      "host_cpu_pct_avg": 42.4,
+      "project_cpu_pct_avg": 37.6,
+      "rtf_avg": 1.0
+    }
+  },
+  "keep_right_critic_loaded_robots": 5,
+  "keep_right_topics": [
+    "/robot_01/keep_right_status",
+    "/robot_02/keep_right_status",
+    "/robot_03/keep_right_status",
+    "/robot_04/keep_right_status",
+    "/robot_05/keep_right_status"
+  ],
+  "robot_01_critics": "String values are: ['ConstraintCritic', 'CostCritic', 'GoalCritic', 'GoalAngleCritic', 'PathAlignCritic', 'PathFollowCritic', 'PathAngleCritic', 'PreferForwardCritic', 'KeepRightCritic']",
+  "overall_verdict": "PASS",
+  "remaining_sim_processes": 0
+}

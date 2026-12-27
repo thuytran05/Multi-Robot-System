@@ -114,7 +114,8 @@ _MPPI_BLOCK = """      FollowPath:
           trajectory_step: 50
           time_step: 10
         regenerate_noises: true
-        critics: ["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic", "PathAlignCritic", "PathFollowCritic", "PathAngleCritic", "PreferForwardCritic"]
+        critics: ["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic", "PathAlignCritic", "PathFollowCritic", "PathAngleCritic", "PreferForwardCritic", "KeepRightCritic"]
+<KEEP_RIGHT_CRITIC_BLOCK>
         ConstraintCritic:
           enabled: true
           cost_power: 1
@@ -195,6 +196,27 @@ _PLANNER_BLOCKS = {
 }
 
 
+def _load_keep_right_block(pkg_share: str, ns: str) -> str:
+    kr_path = Path(pkg_share, "config", "keep_right_params.yaml")
+    lines = ["        KeepRightCritic:"]
+    if kr_path.exists():
+        raw_lines = kr_path.read_text(encoding="utf-8").splitlines()
+        in_section = False
+        for line in raw_lines:
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if stripped == "KeepRightCritic:":
+                in_section = True
+                continue
+            if in_section:
+                if not line.startswith(" "):
+                    break
+                lines.append(f"          {stripped}")
+    lines.append(f'          robot_id: "{ns}"')
+    return "\n".join(lines)
+
+
 def _render_nav2_params(
     ns: str,
     controller_hz: str,
@@ -206,7 +228,10 @@ def _render_nav2_params(
     pkg_share = get_package_share_directory("amr_navigation")
     tmpl = Path(pkg_share, "config", "nav2_params_template.yaml").read_text(encoding="utf-8")
     bt_xml_path = str(Path(pkg_share, "config", "corridor_navigate_through_poses.xml"))
+    nav_to_pose_bt_xml_path = str(Path(pkg_share, "config", "nav2_to_pose_keep_right.xml"))
     cblock = _CONTROLLER_BLOCKS.get(controller_type.strip().lower(), _MPPI_BLOCK)
+    kr_block = _load_keep_right_block(pkg_share, ns)
+    cblock = cblock.replace("<KEEP_RIGHT_CRITIC_BLOCK>", kr_block)
     pblock = _PLANNER_BLOCKS.get(planner_type.strip().lower(), _NAVFN_PLANNER_BLOCK)
     mppi_dt = f"{1.0 / max(1.0, float(controller_hz)):.4f}"
     rendered = (
@@ -218,6 +243,7 @@ def _render_nav2_params(
         .replace("<CONTROLLER_HZ>", controller_hz)
         .replace("<USE_SIM_TIME>", use_sim_time)
         .replace("<BT_XML_PATH>", bt_xml_path)
+        .replace("<NAV_TO_POSE_BT_XML_PATH>", nav_to_pose_bt_xml_path)
     )
     out_dir = Path(tempfile.gettempdir()) / "warehouse_amr_nav2"
     out_dir.mkdir(parents=True, exist_ok=True)

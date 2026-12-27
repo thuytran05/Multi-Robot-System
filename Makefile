@@ -27,7 +27,7 @@ TEST_SCENARIO ?= standard
 .PHONY: help check-env check-gpu init build build-ros build-frontend up up-gpu up-gui down restart logs \
         run gui gui-stop reset-sim stop status test-3 test-5 test-10 test-summary \
         demo-1 demo-5 demo-1-gpu demo-5-gpu demo-1-gui demo-5-gui gazebo-gui gazebo-gui-stop \
-        start-sim stop-sim validate-tf test validate benchmark clean-project
+        start-sim stop-sim validate-tf test validate validate-keep-right benchmark clean-project
 
 help:
 	@echo "warehouse_amr_system Makefile targets (Default Map: warehouse_large 36m x 24m):"
@@ -65,6 +65,7 @@ help:
 	@echo "  make validate-tf     - Run TF consistency validator inside container"
 	@echo "  make test            - Run automated ROS 2, backend, and frontend unit test suites"
 	@echo "  make validate        - Run Phase 7.9 Nav2-Native live validation suite (Tests A-E, auto-stops sim)"
+	@echo "  make validate-keep-right - Run focused Keep-Right MPPI validation (Tests A-D, auto-stops sim)"
 	@echo "  make benchmark       - Run reproducible multi-robot benchmark script"
 	@echo "  make logs            - Tail container logs"
 	@echo "  make clean-project   - Remove ONLY warehouse_amr_system containers, network & volumes"
@@ -210,6 +211,9 @@ test:
 
 validate:
 	python3 -u scripts/run_phase79_validation.py
+
+validate-keep-right:
+	python3 -u scripts/run_keep_right_validation.py
 
 benchmark:
 	$(COMPOSE) exec -T amr_ros bash -c "source /opt/ros/jazzy/setup.bash && source /workspace/ros2_ws/install/setup.bash && python3 /workspace/scripts/run_benchmark.py --seed $(TASK_SEED)"

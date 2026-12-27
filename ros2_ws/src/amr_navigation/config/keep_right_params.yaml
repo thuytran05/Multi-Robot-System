@@ -1,0 +1,29 @@
+# ==============================================================================
+# Ego-Centric Keep-Right MPPI Critic Configuration (Nav2-Native)
+# Tuned for 0.44m x 0.38m differential-drive AMR (0.62 m/s max) in 36m x 24m warehouse:
+#   - Wide corridors (2.20-2.60 m): both opposing AMRs bias smoothly to ego RIGHT
+#   - Narrow corridors (1.40 m < minimum_passing_clearance): disables push, lets yield resolve
+#   - Right blocked by obstacle: CostCritic + clearance probe smoothly select safe alternative
+#   - Docking / undocking / near goal (< goal_disable_distance): automatically disabled
+# ==============================================================================
+KeepRightCritic:
+  enabled: true
+  keep_right_enabled: true
+  telemetry_topic: "/fleet/robot_telemetry"
+  detection_distance: 4.5
+  head_on_angle_threshold: 120.0
+  time_to_collision_threshold: 8.0
+  right_side_preference_weight: 14.0
+  peer_repulsion_weight: 18.0
+  peer_safety_radius: 0.82
+  minimum_passing_clearance: 1.65
+  min_side_clearance_m: 0.42
+  unsafe_flip_clearance_m: 0.30
+  max_lateral_offset_m: 0.55
+  lateral_conflict_band: 1.45
+  avoidance_release_distance: 0.65
+  commit_hysteresis_s: 0.35
+  goal_disable_distance: 0.75
+  telemetry_timeout_s: 1.5
+  robot_half_width: 0.19
+  cost_power: 1

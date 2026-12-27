@@ -13,11 +13,15 @@ find_package(rclcpp REQUIRED)
 find_package(rclcpp_lifecycle REQUIRED)
 find_package(nav2_core REQUIRED)
 find_package(nav2_costmap_2d REQUIRED)
+find_package(nav2_mppi_controller REQUIRED)
 find_package(nav2_util REQUIRED)
+find_package(amr_interfaces REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(pluginlib REQUIRED)
+find_package(tf2 REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(yaml-cpp REQUIRED)
 
@@ -42,9 +46,32 @@ ament_target_dependencies(amr_corridor_graph_planner
 )
 target_link_libraries(amr_corridor_graph_planner yaml-cpp)
 
-pluginlib_export_plugin_description_file(nav2_core corridor_graph_planner_plugin.xml)
+add_library(amr_keep_right_critic SHARED
+  src/keep_right_critic.cpp
+)
+target_include_directories(amr_keep_right_critic PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+ament_target_dependencies(amr_keep_right_critic
+  rclcpp
+  rclcpp_lifecycle
+  nav2_costmap_2d
+  nav2_mppi_controller
+  nav2_util
+  amr_interfaces
+  geometry_msgs
+  std_msgs
+  pluginlib
+  tf2
+  tf2_geometry_msgs
+  tf2_ros
+)
 
-install(TARGETS amr_corridor_graph_planner
+pluginlib_export_plugin_description_file(nav2_core corridor_graph_planner_plugin.xml)
+pluginlib_export_plugin_description_file(nav2_mppi_controller mppi_critics_plugin.xml)
+
+install(TARGETS amr_corridor_graph_planner amr_keep_right_critic
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION bin
@@ -59,17 +86,21 @@ install(DIRECTORY config launch
 )
 
 ament_export_include_directories(include)
-ament_export_libraries(amr_corridor_graph_planner)
+ament_export_libraries(amr_corridor_graph_planner amr_keep_right_critic)
 ament_export_dependencies(
   rclcpp
   rclcpp_lifecycle
   nav2_core
   nav2_costmap_2d
+  nav2_mppi_controller
   nav2_util
+  amr_interfaces
   nav_msgs
   geometry_msgs
   std_msgs
   pluginlib
+  tf2
+  tf2_geometry_msgs
   tf2_ros
 )
 

@@ -4730,12 +4730,29 @@ class FleetAdapterNode(Node):
                     if m.nav_dest_xyyaw
                     else 0.0
                 )
-                if d_goal <= 0.45 or nav_st == "SUCCEEDED" or now_sim >= m.native_yield_until_s:
-                    saved = m.native_yield_resume
+                saved = m.native_yield_resume
+                winner_blocking = False
+                if saved is not None and len(saved) >= 6:
+                    w_id = saved[5]
+                    mw = self.missions.get(w_id)
+                    if mw is not None:
+                        dw = math.hypot(
+                            float(t["x"]) - float(mw.telemetry["x"]),
+                            float(t["y"]) - float(mw.telemetry["y"]),
+                        )
+                        winner_blocking = dw < 2.6 and str(mw.telemetry.get("state", "")) == "NAVIGATING"
+                arrived_pocket = d_goal <= 0.45 or nav_st == "SUCCEEDED"
+                if (arrived_pocket and not winner_blocking) or now_sim >= m.native_yield_until_s:
                     m.native_yield_resume = None
                     if saved is not None:
-                        s_leg, s_wp, s_tid, s_prog = saved
-                        self._dispatch_native_goal(m, s_leg, s_wp, task_id=s_tid, progress=s_prog)
+                        s_leg, s_wp, s_tid, s_prog = saved[:4]
+                        s_xyyaw = saved[4] if len(saved) >= 5 else None
+                        if s_wp not in self.traffic.waypoints and s_xyyaw is not None:
+                            self._dispatch_native_goal(
+                                m, s_leg, s_wp, task_id=s_tid, progress=s_prog, custom_xyyaw=s_xyyaw
+                            )
+                        else:
+                            self._dispatch_native_goal(m, s_leg, s_wp, task_id=s_tid, progress=s_prog)
                         self._log_event(
                             "INFO",
                             "TRAFFIC",
@@ -4927,14 +4944,19 @@ class FleetAdapterNode(Node):
                 m.last_replan_reason = f"NAV2_RETRY_{nav_st}"
                 if m.native_nav_retries <= 5:
                     wp = self.traffic.waypoints.get(target)
-                    if wp is not None:
+                    retry_xyyaw = (
+                        (float(wp.x), float(wp.y), float(wp.yaw))
+                        if wp is not None
+                        else m.nav_dest_xyyaw
+                    )
+                    if retry_xyyaw is not None:
                         self._send_agent_cmd(
                             rid,
                             {
                                 "action": "navigate_to",
-                                "x": float(wp.x),
-                                "y": float(wp.y),
-                                "yaw": float(wp.yaw),
+                                "x": float(retry_xyyaw[0]),
+                                "y": float(retry_xyyaw[1]),
+                                "yaw": float(retry_xyyaw[2]),
                                 "task_id": m.active_task_id,
                                 "destination": target,
                                 "waypoint": target,
@@ -5005,12 +5027,15 @@ class FleetAdapterNode(Node):
                 ma, mb = self.missions[ra], self.missions[rb]
                 xa, ya = float(ma.telemetry["x"]), float(ma.telemetry["y"])
                 xb, yb = float(mb.telemetry["x"]), float(mb.telemetry["y"])
+                yawa, yawb = float(ma.telemetry["yaw"]), float(mb.telemetry["yaw"])
                 dist = math.hypot(xa - xb, ya - yb)
-                if dist > 1.55:
+                opposing = math.cos(yawa - yawb) < -0.35
+                max_stall_dist = 2.35 if opposing else 1.60
+                if dist > max_stall_dist:
                     continue
                 stall_a = (now_sim - ma.native_stall_since_s) if ma.native_stall_since_s > 0.0 else 0.0
                 stall_b = (now_sim - mb.native_stall_since_s) if mb.native_stall_since_s > 0.0 else 0.0
-                if stall_a < 2.5 or stall_b < 2.5:
+                if stall_a < 2.0 or stall_b < 2.0:
                     continue
 
                 # Deterministic anti-starvation priority (longer wait/loaded/higher task prio wins)
@@ -5021,41 +5046,56 @@ class FleetAdapterNode(Node):
                 active_pairs.add(ra)
                 active_pairs.add(rb)
 
-                # Stage 2 (>= 6.0s mutual stall): execute bounded yield pull-back to open space!
-                if min(stall_a, stall_b) >= 6.0:
+                # Stage 2 (>= 4.0s mutual stall): execute bounded yield pull-back to off-axis open pocket!
+                if min(stall_a, stall_b) >= 4.0:
                     xl, yl = float(ml.telemetry["x"]), float(ml.telemetry["y"])
                     xw, yw = float(mw.telemetry["x"]), float(mw.telemetry["y"])
                     dx, dy = xl - xw, yl - yw
                     nrm = max(0.05, math.hypot(dx, dy))
                     ux, uy = dx / nrm, dy / nrm
-                    # Pick nearest open holding point (cross-avenue y=9.0/15.0 or apron y=2.9/21.1) away from winner
+                    # Perpendicular right vector relative to loser retreating direction
+                    px_perp, py_perp = -uy, ux
+                    # Dynamic geometric pull-out candidates + off-axis cross-avenue / apron pockets
                     cand_pts = [
-                        (xl + ux * 2.4, yl + uy * 2.4),
-                        (10.5, 2.9),
-                        (10.5, 9.0),
-                        (10.5, 15.0),
-                        (10.5, 21.1),
-                        (18.0, 9.0),
-                        (18.0, 15.0),
-                        (25.5, 9.0),
-                        (25.5, 15.0),
+                        (xl + ux * 2.4 + px_perp * 1.4, yl + uy * 2.4 + py_perp * 1.4),
+                        (xl + ux * 2.4 - px_perp * 1.4, yl + uy * 2.4 - py_perp * 1.4),
+                        (xl + ux * 3.0, yl + uy * 3.0),
+                        (8.2, 2.9),
+                        (12.8, 2.9),
+                        (8.2, 9.0),
+                        (12.8, 9.0),
+                        (8.2, 15.0),
+                        (12.8, 15.0),
+                        (8.2, 21.1),
+                        (12.8, 21.1),
+                        (15.5, 9.0),
+                        (20.5, 9.0),
+                        (15.5, 15.0),
+                        (20.5, 15.0),
+                        (23.0, 9.0),
+                        (28.0, 9.0),
+                        (23.0, 15.0),
+                        (28.0, 15.0),
                     ]
                     best_pt = None
                     best_score = 1e9
                     for cx, cy in cand_pts:
                         if not (2.5 <= cx <= 33.5 and 2.2 <= cy <= 21.8):
                             continue
-                        # Reject points inside any storage rack (+0.45m margin)
+                        # Reject points inside any storage rack (+0.52m margin)
                         in_rack = any(
-                            (rk["x_min"] - 0.45) <= cx <= (rk["x_max"] + 0.45)
-                            and (rk["y_min"] - 0.45) <= cy <= (rk["y_max"] + 0.45)
+                            (rk["x_min"] - 0.52) <= cx <= (rk["x_max"] + 0.52)
+                            and (rk["y_min"] - 0.52) <= cy <= (rk["y_max"] + 0.52)
                             for rk in self.traffic.layout.get("racks", [])
                         )
                         if in_rack:
                             continue
-                        if math.hypot(cx - xw, cy - yw) < 1.8:
+                        if math.hypot(cx - xw, cy - yw) < 2.2:
                             continue
-                        d_l = math.hypot(cx - xl, cy - yl)
+                        # Prefer pockets that step laterally off the winner's forward conflict axis
+                        lat_off = abs((cx - xw) * px_perp + (cy - yw) * py_perp)
+                        axis_pen = 3.0 if lat_off < 1.1 else 0.0
+                        d_l = math.hypot(cx - xl, cy - yl) + axis_pen
                         if d_l < best_score:
                             best_score = d_l
                             best_pt = (cx, cy)
@@ -5066,8 +5106,10 @@ class FleetAdapterNode(Node):
                             ml.native_leg_target,
                             ml.active_task_id,
                             atask_l.progress if atask_l else 0.0,
+                            ml.nav_dest_xyyaw,
+                            winner,
                         )
-                        ml.native_yield_until_s = now_sim + 7.0
+                        ml.native_yield_until_s = now_sim + 14.0
                         ml.replan_count += 1
                         ml.last_replan_reason = f"DEADLOCK_YIELD_TO_{winner}"
                         yaw_away = math.atan2(best_pt[1] - yl, best_pt[0] - xl)
@@ -5577,6 +5619,26 @@ class FleetAdapterNode(Node):
                         self._send_agent_cmd(target, {"action": "set_battery", "battery_pct": pct})
                         self.missions[target].telemetry["battery_pct"] = pct
                         resp.success, resp.message = True, f"Set {target} battery to {pct}%"
+
+                elif cmd == "send_pose":
+                    m = self.missions.get(target)
+                    if not m or self.enable_rmf:
+                        resp.success, resp.message = False, f"Invalid robot ({target}) or RMF mode active"
+                    elif m.active_task_id or m.telemetry.get("has_payload"):
+                        resp.success = False
+                        resp.message = f"Robot {target} is busy ({m.active_task_id}); cannot override with raw pose"
+                    else:
+                        gx = float(payload.get("x", 0.0))
+                        gy = float(payload.get("y", 0.0))
+                        gyaw = float(payload.get("yaw", 0.0))
+                        label = str(payload.get("label", f"POSE_{gx:.1f}_{gy:.1f}"))
+                        ok_p = self._dispatch_native_goal(
+                            m, "DIRECT_WAYPOINT", label, custom_xyyaw=(gx, gy, gyaw)
+                        )
+                        if ok_p:
+                            resp.success, resp.message = True, f"Directing {target} to ({gx:.2f},{gy:.2f},{gyaw:.2f})"
+                        else:
+                            resp.success, resp.message = False, f"Failed to dispatch pose for {target}"
 
                 elif cmd == "send_waypoint":
                     m = self.missions.get(target)

@@ -1,0 +1,9 @@
+<class_libraries>
+  <library path="amr_keep_right_critic">
+    <class name="mppi::critics::KeepRightCritic"
+           type="amr_navigation::KeepRightCritic"
+           base_class_type="mppi::critics::CriticFunction">
+      <description>Ego-centric Keep-Right soft preference critic for multi-robot opposing avoidance in Nav2 MPPI.</description>
+    </class>
+  </library>
+</class_libraries>

@@ -11,11 +11,15 @@
   <depend>rclcpp_lifecycle</depend>
   <depend>nav2_core</depend>
   <depend>nav2_costmap_2d</depend>
+  <depend>nav2_mppi_controller</depend>
   <depend>nav2_util</depend>
+  <depend>amr_interfaces</depend>
   <depend>nav_msgs</depend>
   <depend>geometry_msgs</depend>
   <depend>std_msgs</depend>
   <depend>pluginlib</depend>
+  <depend>tf2</depend>
+  <depend>tf2_geometry_msgs</depend>
   <depend>tf2_ros</depend>
   <depend>yaml_cpp_vendor</depend>
   <exec_depend>nav2_bringup</exec_depend>
@@ -31,5 +35,6 @@
   <export>
     <build_type>ament_cmake</build_type>
     <nav2_core plugin="${prefix}/corridor_graph_planner_plugin.xml" />
+    <nav2_mppi_controller plugin="${prefix}/mppi_critics_plugin.xml" />
   </export>
 </package>

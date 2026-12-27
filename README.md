@@ -463,7 +463,8 @@ Truy cập **`http://127.0.0.1:15173`** (giao diện **Industrial Light Theme**,
 make test
 
 # 2. Chạy kiểm thử chức năng trực tiếp trên mô phỏng (Scripts tự động dừng mô phỏng `make stop-sim` khi xong!)
-make validate                                        # Chạy đủ Tests A, B, C, D, E
+make validate                                        # Chạy đủ Phase 7.9 Tests A–E
+make validate-keep-right                             # Chạy kiểm thử né tránh Keep-Right MPPI (Tests A–D)
 python3 -u scripts/run_phase79_validation.py A       # Chỉ chạy Test A (Native Nav2 & 0 RMF)
 python3 -u scripts/run_phase79_validation.py B       # Chỉ chạy Test B (Né vật cản vật lý)
 python3 -u scripts/run_phase79_validation.py C       # Chỉ chạy Test C (Tránh xung đột 2 robot)
@@ -486,7 +487,7 @@ Nguồn dữ liệu đo gốc: **`benchmarks/results/phase79_validation.json`** 
 
 | Hạng mục kiểm thử | Kết quả | Chỉ số thực đo từ `phase79_validation.json` |
 | --- | --- | --- |
-| **Unit Tests (`make test`)** | **`PASS`** | **`49 / 49 PASS`** (`39` Python pytest + `10` TypeScript path projection tests) |
+| **Unit Tests (`make test`)** | **`PASS`** | **`53 / 53 PASS`** (`43` Python pytest gồm `test_keep_right.py` + `10` TypeScript path projection tests) |
 | **Test A — Native Nav2** | **`PASS`** | **`rmf_nodes = 0`**, **`rmf_topics = 0`**, `NavfnPlanner (A*)` + `MPPIController`, tới `CHARGER_1` trong `62.4 s` (`118` mẫu `/plan`) |
 | **Test B — Obstacle Avoidance** | **`PASS`** | Thùng hàng vật lý `0.42×0.42 m` ngoài static map tại `(25.5, 11.8)`: né lệch **`0.743 m`**, `min_obs_dist = 0.724 m`, **`0` va chạm**, tới `CHARGER_3` trong `60.6 s` |
 | **Test C — Multi-Robot Conflict** | **`PASS`** | 2 robot giao cắt tâm kho đồng thời: cả 2 tới đích trong `88.6 s`, **`0` va chạm**, **`0` deadlock**, `min_pair_dist = 0.459 m`, `min_obb = +0.002 m` |
@@ -495,9 +496,28 @@ Nguồn dữ liệu đo gốc: **`benchmarks/results/phase79_validation.json`** 
 | **Dashboard Visual Audit (`15173`)** | **`PASS`** | `0` JS console errors, `0` failed HTTP requests, wheel zoom `0 px` page scroll |
 | **Tự động dừng mô phỏng (`make stop-sim`)** | **`PASS`** | `post_cleanup_sim_processes = 0` trong `warehouse_amr_ros` |
 
-### 9.3. Giới hạn cần lưu ý (Trung thực)
+### 9.3. Cơ chế né tránh ngược chiều Keep-Right trong Nav2 MPPI (`KeepRightCritic`)
 
-- **Không tuyên bố an toàn tuyệt đối:** Kết quả `0` va chạm và `0` deadlock là kết quả ghi nhận trong các bài kiểm thử mô phỏng hiện tại (không bảo đảm tuyệt đối cho mọi tình huống biên hay môi trường thực tế). Ví dụ trong Test C (giao cắt tự do không dùng lane 1 chiều), khoảng cách OBB tối thiểu đạt `+0.002 m` (`0.459 m` giữa 2 tâm).
+Hệ thống tích hợp trực tiếp plugin C++ **`amr_navigation::KeepRightCritic`** (`mppi::critics::CriticFunction`) vào `FollowPath` của Nav2 MPPI trên từng robot, kết hợp Behavior Tree `nav2_to_pose_keep_right.xml` (`RateController hz=0.25`) để tránh replan Global Path giật cục khi đang né cục bộ:
+
+- **Ego-centric Keep Right (không dùng ground truth Gazebo):** Đọc pose/vận tốc đã định vị (AMCL + EKF) từ `/fleet/robot_telemetry`, biến đổi về frame `local_costmap` qua TF, tính vector bên phải theo hướng di chuyển của chính từng robot (`Đông -> Nam`, `Tây -> Bắc`, `Bắc -> Đông`, `Nam -> Tây`).
+- **Ưu tiên mềm trong MPPI + Hysteresis chống dao động:** Chỉ áp dụng chi phí mềm (`right_side_preference_weight`, `peer_repulsion_weight`) khi phát hiện robot ngược chiều trong `detection_distance` và `time_to_collision_threshold`; giữ hướng né đã chọn (`commit_hysteresis_s`) tới khi vượt qua `avoidance_release_distance`. Ràng buộc an toàn (`CostCritic`, `ConstraintCritic`) luôn có độ ưu tiên cao hơn.
+- **Xử lý tình huống biên:** Tự động đo độ rộng hành lang & vật cản bên phải từ `local_costmap` — trong hành lang hẹp `1.4 m` (`< minimum_passing_clearance`) tắt ép né phải và để cơ chế nhường đường `YIELD_RECOVERY` giải quyết; nếu bên phải bị chắn vật cản sẽ tự động chuyển hướng né an toàn khác; tự động vô hiệu hóa khi đang docking/undocking hoặc vào gần đích (`< goal_disable_distance`).
+- **Cấu hình YAML:** Toàn bộ tham số nằm trong `ros2_ws/src/amr_navigation/config/keep_right_params.yaml` (`keep_right_enabled`, `detection_distance`, `head_on_angle_threshold`, `time_to_collision_threshold`, `right_side_preference_weight`, `minimum_passing_clearance`, `avoidance_release_distance`, `commit_hysteresis_s`, `goal_disable_distance`).
+
+**Kết quả kiểm thử thực đo (`make validate-keep-right` -> `benchmarks/results/keep_right_validation.json`):**
+
+| Bài kiểm thử | Kết quả | Chỉ số thực đo |
+| --- | --- | --- |
+| **Plugin load** | **`PASS`** | `KeepRightCritic` nạp trên cả `5/5` robot (`/<ns>/keep_right_status`) |
+| **Test A — Hành lang rộng `2.6 m` ngược chiều** | **`PASS`** | `robot_01` (Đông) né Nam `y=8.341 m`, `robot_02` (Tây) né Bắc `y=9.698 m`, `min_obb_clearance = 0.643 m`, **`0` va chạm**, **`0` side flips**, **`0` dừng thừa**, giải quyết trong `8.4 s` |
+| **Test B — Hành lang hẹp `1.4 m` ngược chiều** | **`PASS`** | Critic nhận diện `NARROW_CORRIDOR_YIELD`, nhường đường sạch không deadlock, `min_obb_clearance = 0.159 m`, **`0` va chạm**, **`0` deadlock** |
+| **Test C — Hành lang rộng, bên phải bị chắn thùng hàng** | **`PASS`** | `robot_01` phát hiện vật cản phải (`RIGHT_BLOCKED_FALLBACK_LEFT`), tránh sang trái an toàn (`min_crate_obb = 0.437 m`, `min_pair_obb = 0.250 m`), **`0` va chạm**, **`0` dừng thừa** |
+| **Test D — Tích hợp 5 robot / 5 đơn hàng** | **`PASS`** | **`5/5` hoàn thành** (`191.7 s`), **`0` va chạm**, **`0` deadlock**, **`0` side flips**, **`0` dừng thừa >=3s**, `9` kích hoạt Keep-Right, `Host CPU 42.4%`, `Project CPU 37.6%`, **`RTF = 1.000`**, `remaining_sim_processes = 0` |
+
+### 9.4. Giới hạn cần lưu ý (Trung thực)
+
+- **Không tuyên bố an toàn tuyệt đối:** Kết quả `0` va chạm và `0` deadlock là kết quả ghi nhận trong các bài kiểm thử mô phỏng hiện tại (không bảo đảm tuyệt đối cho mọi tình huống biên hay môi trường thực tế). Trong Test D (5 robot đa tuyến) và Test C Phase 7.9 (giao cắt tự do), khoảng cách OBB tối thiểu có lúc xuống sát `0.019 m` (Test D) / `0.002 m` (Phase 7.9 Test C) tại điểm rẽ chật dù không xảy ra va chạm.
 - Trường `project_ram_mb` từ endpoint `/api/resources` có thể trả `null` trong container tùy cấu hình cgroup; mức RAM thực tế đo qua `docker stats --no-stream` là `2.63 GiB`.
 - Kiểm thử clean checkout được xác minh trên cùng máy phát triển (có tái sử dụng Docker image cache), chưa kiểm thử vật lý trên một máy tính thứ hai hoàn toàn tách biệt.
 
@@ -514,7 +534,7 @@ Nguồn dữ liệu đo gốc: **`benchmarks/results/phase79_validation.json`** 
 | 5 | **Gazebo GUI không hiển thị cửa sổ** | `cannot connect to X server` trong log | Biến `DISPLAY` / `XAUTHORITY` chưa đúng hoặc chưa cấp `xhost` | `echo "$DISPLAY" "$XAUTHORITY"` | Chạy `xhost +local:docker` rồi `make gui`; nếu vẫn lỗi kiểm tra `benchmarks/logs/gazebo_gui.log` |
 | 6 | **Dashboard không kết nối / `STANDBY`** | Web hiển thị `Simulation Offline` hoặc `RECONNECTING` | Container backend tắt hoặc chưa chạy `make run` | `curl -s http://127.0.0.1:18080/api/health` & `make status` | Chạy `make up-gpu` rồi `make run`, đợi ~20 giây và kiểm tra `make status` |
 | 7 | **Robot không nhận đơn** | Đơn ở trạng thái `PENDING` kéo dài | Robot đang bị `SOFTWARE_STOP`, pin `< 25%`, trạm đích/lấy hàng đang có robot khác chiếm OBB, hoặc chưa có TF | `make status` & xem mục `Diagnostic Reason` trên Dashboard | Bấm **Resume Fleet** nếu đang stop; đợi trạm trống; kiểm tra `make validate-tf` |
-| 8 | **Robot bị kẹt giữa đường** | Robot dừng lâu trước vật cản hoặc robot khác | Vật cản chắn toàn bộ hành lang hoặc kẹt đối đầu | `make status` & xem `benchmarks/logs/sim_launch.log` | Hệ thống tự kích hoạt `YIELD_RECOVERY` sau `6 s` kẹt đối đầu; nếu kẹt do vật cản cố định/lỗi, có thể dùng **Stop / Resume Robot** hoặc `make reset-sim` |
+| 8 | **Robot bị kẹt giữa đường** | Robot dừng lâu trước vật cản hoặc robot khác | Vật cản chắn toàn bộ hành lang hoặc kẹt đối đầu | `make status` & xem `benchmarks/logs/sim_launch.log` | Hệ thống tự kích hoạt `YIELD_RECOVERY` sau `4 s` kẹt đối đầu; nếu kẹt do vật cản cố định/lỗi, có thể dùng **Stop / Resume Robot** hoặc `make reset-sim` |
 | 9 | **Nav2 không hoạt động** | Robot `IDLE`, gửi đơn không chạy, `NAV2_UNAVAILABLE` | `ros2_ws` chưa build hoặc node Nav2 đang khởi động (mất ~15–20 s sau `make run`) | `docker exec warehouse_amr_ros bash -c "source /opt/ros/jazzy/setup.bash && ros2 node list \| grep bt_navigator"` | Đợi 20 s sau `make run`; nếu vẫn thiếu chạy `make stop-sim && make build-ros && make run` |
 | 10 | **ROS TF lỗi** | `NO TF` trên Dashboard hoặc `validate-tf` FAIL | Gazebo/AMCL chưa khởi động xong hoặc xung đột `ROS_DOMAIN_ID` | `make validate-tf FLEET_PROFILE=standard_5` | Đợi 15–20 s sau `make run` rồi chạy lại `make validate-tf`; xác nhận không trùng `ROS_DOMAIN_ID` trong `.env` |
 | 11 | **Port bị trùng** | `Bind for 127.0.0.1:18080 failed: port is already allocated` | Ứng dụng khác trên máy đang dùng `18080` hoặc `15173` | `ss -tulpn \| grep -E '18080\|15173'` | Sửa `BACKEND_PORT` / `FRONTEND_PORT` trong `.env` sang cổng trống rồi chạy `make restart` |
