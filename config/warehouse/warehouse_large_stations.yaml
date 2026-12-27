@@ -23,7 +23,7 @@ stations:
     - 0.0
     position_tolerance_m: 0.08
     angular_tolerance_deg: 4.5
-    docking_speed_mps: 0.12
+    docking_speed_mps: 0.14
   INBOUND_2:
     type: inbound
     x: 1.5
@@ -44,7 +44,7 @@ stations:
     - 0.0
     position_tolerance_m: 0.08
     angular_tolerance_deg: 4.5
-    docking_speed_mps: 0.12
+    docking_speed_mps: 0.14
   INBOUND_3:
     type: inbound
     x: 1.5
@@ -65,7 +65,7 @@ stations:
     - 0.0
     position_tolerance_m: 0.08
     angular_tolerance_deg: 4.5
-    docking_speed_mps: 0.12
+    docking_speed_mps: 0.14
   INBOUND_4:
     type: inbound
     x: 1.5
@@ -86,7 +86,7 @@ stations:
     - 0.0
     position_tolerance_m: 0.08
     angular_tolerance_deg: 4.5
-    docking_speed_mps: 0.12
+    docking_speed_mps: 0.14
   INBOUND_5:
     type: inbound
     x: 1.5
@@ -107,7 +107,7 @@ stations:
     - 0.0
     position_tolerance_m: 0.08
     angular_tolerance_deg: 4.5
-    docking_speed_mps: 0.12
+    docking_speed_mps: 0.14
   INBOUND_6:
     type: inbound
     x: 1.5
@@ -128,7 +128,7 @@ stations:
     - 0.0
     position_tolerance_m: 0.08
     angular_tolerance_deg: 4.5
-    docking_speed_mps: 0.12
+    docking_speed_mps: 0.14
   SORTING_A:
     type: sorting
     x: 34.5
@@ -149,7 +149,7 @@ stations:
     - 3.14159
     position_tolerance_m: 0.08
     angular_tolerance_deg: 4.5
-    docking_speed_mps: 0.12
+    docking_speed_mps: 0.14
   SORTING_B:
     type: sorting
     x: 34.5
@@ -170,7 +170,7 @@ stations:
     - 3.14159
     position_tolerance_m: 0.08
     angular_tolerance_deg: 4.5
-    docking_speed_mps: 0.12
+    docking_speed_mps: 0.14
   SORTING_C:
     type: sorting
     x: 34.5
@@ -191,7 +191,7 @@ stations:
     - 3.14159
     position_tolerance_m: 0.08
     angular_tolerance_deg: 4.5
-    docking_speed_mps: 0.12
+    docking_speed_mps: 0.14
   SORTING_D:
     type: sorting
     x: 34.5
@@ -212,7 +212,7 @@ stations:
     - 3.14159
     position_tolerance_m: 0.08
     angular_tolerance_deg: 4.5
-    docking_speed_mps: 0.12
+    docking_speed_mps: 0.14
   SORTING_E:
     type: sorting
     x: 34.5
@@ -233,7 +233,7 @@ stations:
     - 3.14159
     position_tolerance_m: 0.08
     angular_tolerance_deg: 4.5
-    docking_speed_mps: 0.12
+    docking_speed_mps: 0.14
   SORTING_F:
     type: sorting
     x: 34.5
@@ -254,7 +254,7 @@ stations:
     - 3.14159
     position_tolerance_m: 0.08
     angular_tolerance_deg: 4.5
-    docking_speed_mps: 0.12
+    docking_speed_mps: 0.14
   SORTING_G:
     type: sorting
     x: 34.5
@@ -275,7 +275,7 @@ stations:
     - 3.14159
     position_tolerance_m: 0.08
     angular_tolerance_deg: 4.5
-    docking_speed_mps: 0.12
+    docking_speed_mps: 0.14
   SORTING_H:
     type: sorting
     x: 34.5
@@ -296,10 +296,10 @@ stations:
     - 3.14159
     position_tolerance_m: 0.08
     angular_tolerance_deg: 4.5
-    docking_speed_mps: 0.12
+    docking_speed_mps: 0.14
   CHARGER_1:
     type: charger
-    x: 5.5
+    x: 7.5
     y: 22.8
     yaw: -1.5708
     capacity: 1
@@ -308,19 +308,19 @@ stations:
     departure_direction: SOUTH
     entry_mode: reverse_in
     approach_pose:
-    - 5.5
+    - 7.5
     - 21.9
     - -1.5708
     docking_pose:
-    - 5.5
+    - 7.5
     - 22.8
     - -1.5708
     position_tolerance_m: 0.07
     angular_tolerance_deg: 4.0
-    docking_speed_mps: 0.11
+    docking_speed_mps: 0.13
   CHARGER_2:
     type: charger
-    x: 8.5
+    x: 21.5
     y: 22.8
     yaw: -1.5708
     capacity: 1
@@ -329,19 +329,19 @@ stations:
     departure_direction: SOUTH
     entry_mode: reverse_in
     approach_pose:
-    - 8.5
+    - 21.5
     - 21.9
     - -1.5708
     docking_pose:
-    - 8.5
+    - 21.5
     - 22.8
     - -1.5708
     position_tolerance_m: 0.07
     angular_tolerance_deg: 4.0
-    docking_speed_mps: 0.11
+    docking_speed_mps: 0.13
   CHARGER_3:
     type: charger
-    x: 12.5
+    x: 29.5
     y: 22.8
     yaw: -1.5708
     capacity: 1
@@ -350,370 +350,118 @@ stations:
     departure_direction: SOUTH
     entry_mode: reverse_in
     approach_pose:
-    - 12.5
+    - 29.5
     - 21.9
     - -1.5708
     docking_pose:
-    - 12.5
+    - 29.5
     - 22.8
     - -1.5708
     position_tolerance_m: 0.07
     angular_tolerance_deg: 4.0
-    docking_speed_mps: 0.11
-  CHARGER_4:
-    type: charger
-    x: 16.0
-    y: 22.8
-    yaw: -1.5708
-    capacity: 1
-    nav_vertex: 17
-    approach_direction: NORTH
-    departure_direction: SOUTH
-    entry_mode: reverse_in
-    approach_pose:
-    - 16.0
-    - 21.9
-    - -1.5708
-    docking_pose:
-    - 16.0
-    - 22.8
-    - -1.5708
-    position_tolerance_m: 0.07
-    angular_tolerance_deg: 4.0
-    docking_speed_mps: 0.11
-  CHARGER_5:
-    type: charger
-    x: 20.0
-    y: 22.8
-    yaw: -1.5708
-    capacity: 1
-    nav_vertex: 18
-    approach_direction: NORTH
-    departure_direction: SOUTH
-    entry_mode: reverse_in
-    approach_pose:
-    - 20.0
-    - 21.9
-    - -1.5708
-    docking_pose:
-    - 20.0
-    - 22.8
-    - -1.5708
-    position_tolerance_m: 0.07
-    angular_tolerance_deg: 4.0
-    docking_speed_mps: 0.11
-  CHARGER_6:
-    type: charger
-    x: 23.5
-    y: 22.8
-    yaw: -1.5708
-    capacity: 1
-    nav_vertex: 19
-    approach_direction: NORTH
-    departure_direction: SOUTH
-    entry_mode: reverse_in
-    approach_pose:
-    - 23.5
-    - 21.9
-    - -1.5708
-    docking_pose:
-    - 23.5
-    - 22.8
-    - -1.5708
-    position_tolerance_m: 0.07
-    angular_tolerance_deg: 4.0
-    docking_speed_mps: 0.11
-  CHARGER_7:
-    type: charger
-    x: 27.5
-    y: 22.8
-    yaw: -1.5708
-    capacity: 1
-    nav_vertex: 20
-    approach_direction: NORTH
-    departure_direction: SOUTH
-    entry_mode: reverse_in
-    approach_pose:
-    - 27.5
-    - 21.9
-    - -1.5708
-    docking_pose:
-    - 27.5
-    - 22.8
-    - -1.5708
-    position_tolerance_m: 0.07
-    angular_tolerance_deg: 4.0
-    docking_speed_mps: 0.11
-  CHARGER_8:
-    type: charger
-    x: 30.5
-    y: 22.8
-    yaw: -1.5708
-    capacity: 1
-    nav_vertex: 21
-    approach_direction: NORTH
-    departure_direction: SOUTH
-    entry_mode: reverse_in
-    approach_pose:
-    - 30.5
-    - 21.9
-    - -1.5708
-    docking_pose:
-    - 30.5
-    - 22.8
-    - -1.5708
-    position_tolerance_m: 0.07
-    angular_tolerance_deg: 4.0
-    docking_speed_mps: 0.11
+    docking_speed_mps: 0.13
   WAIT_1:
     type: waiting
-    x: 5.0
+    x: 6.5
     y: 1.2
     yaw: 1.5708
     capacity: 1
-    nav_vertex: 22
+    nav_vertex: 17
     approach_direction: SOUTH
     departure_direction: NORTH
     entry_mode: reverse_in
     approach_pose:
-    - 5.0
+    - 6.5
     - 2.1
     - 1.5708
     docking_pose:
-    - 5.0
+    - 6.5
     - 1.2
     - 1.5708
     position_tolerance_m: 0.09
     angular_tolerance_deg: 5.0
-    docking_speed_mps: 0.13
+    docking_speed_mps: 0.15
   WAIT_2:
     type: waiting
-    x: 7.2
+    x: 13.8
     y: 1.2
     yaw: 1.5708
     capacity: 1
-    nav_vertex: 23
+    nav_vertex: 18
     approach_direction: SOUTH
     departure_direction: NORTH
     entry_mode: reverse_in
     approach_pose:
-    - 7.2
+    - 13.8
     - 2.1
     - 1.5708
     docking_pose:
-    - 7.2
+    - 13.8
     - 1.2
     - 1.5708
     position_tolerance_m: 0.09
     angular_tolerance_deg: 5.0
-    docking_speed_mps: 0.13
+    docking_speed_mps: 0.15
   WAIT_3:
     type: waiting
-    x: 9.2
+    x: 21.5
     y: 1.2
     yaw: 1.5708
     capacity: 1
-    nav_vertex: 24
+    nav_vertex: 19
     approach_direction: SOUTH
     departure_direction: NORTH
     entry_mode: reverse_in
     approach_pose:
-    - 9.2
+    - 21.5
     - 2.1
     - 1.5708
     docking_pose:
-    - 9.2
+    - 21.5
     - 1.2
     - 1.5708
     position_tolerance_m: 0.09
     angular_tolerance_deg: 5.0
-    docking_speed_mps: 0.13
+    docking_speed_mps: 0.15
   WAIT_4:
     type: waiting
-    x: 12.2
+    x: 28.5
     y: 1.2
     yaw: 1.5708
     capacity: 1
-    nav_vertex: 25
+    nav_vertex: 20
     approach_direction: SOUTH
     departure_direction: NORTH
     entry_mode: reverse_in
     approach_pose:
-    - 12.2
+    - 28.5
     - 2.1
     - 1.5708
     docking_pose:
-    - 12.2
+    - 28.5
     - 1.2
     - 1.5708
     position_tolerance_m: 0.09
     angular_tolerance_deg: 5.0
-    docking_speed_mps: 0.13
+    docking_speed_mps: 0.15
   WAIT_5:
     type: waiting
-    x: 14.4
+    x: 31.0
     y: 1.2
     yaw: 1.5708
     capacity: 1
-    nav_vertex: 26
+    nav_vertex: 21
     approach_direction: SOUTH
     departure_direction: NORTH
     entry_mode: reverse_in
     approach_pose:
-    - 14.4
+    - 31.0
     - 2.1
     - 1.5708
     docking_pose:
-    - 14.4
+    - 31.0
     - 1.2
     - 1.5708
     position_tolerance_m: 0.09
     angular_tolerance_deg: 5.0
-    docking_speed_mps: 0.13
-  WAIT_6:
-    type: waiting
-    x: 16.4
-    y: 1.2
-    yaw: 1.5708
-    capacity: 1
-    nav_vertex: 27
-    approach_direction: SOUTH
-    departure_direction: NORTH
-    entry_mode: reverse_in
-    approach_pose:
-    - 16.4
-    - 2.1
-    - 1.5708
-    docking_pose:
-    - 16.4
-    - 1.2
-    - 1.5708
-    position_tolerance_m: 0.09
-    angular_tolerance_deg: 5.0
-    docking_speed_mps: 0.13
-  WAIT_7:
-    type: waiting
-    x: 19.6
-    y: 1.2
-    yaw: 1.5708
-    capacity: 1
-    nav_vertex: 28
-    approach_direction: SOUTH
-    departure_direction: NORTH
-    entry_mode: reverse_in
-    approach_pose:
-    - 19.6
-    - 2.1
-    - 1.5708
-    docking_pose:
-    - 19.6
-    - 1.2
-    - 1.5708
-    position_tolerance_m: 0.09
-    angular_tolerance_deg: 5.0
-    docking_speed_mps: 0.13
-  WAIT_8:
-    type: waiting
-    x: 21.8
-    y: 1.2
-    yaw: 1.5708
-    capacity: 1
-    nav_vertex: 29
-    approach_direction: SOUTH
-    departure_direction: NORTH
-    entry_mode: reverse_in
-    approach_pose:
-    - 21.8
-    - 2.1
-    - 1.5708
-    docking_pose:
-    - 21.8
-    - 1.2
-    - 1.5708
-    position_tolerance_m: 0.09
-    angular_tolerance_deg: 5.0
-    docking_speed_mps: 0.13
-  WAIT_9:
-    type: waiting
-    x: 23.8
-    y: 1.2
-    yaw: 1.5708
-    capacity: 1
-    nav_vertex: 30
-    approach_direction: SOUTH
-    departure_direction: NORTH
-    entry_mode: reverse_in
-    approach_pose:
-    - 23.8
-    - 2.1
-    - 1.5708
-    docking_pose:
-    - 23.8
-    - 1.2
-    - 1.5708
-    position_tolerance_m: 0.09
-    angular_tolerance_deg: 5.0
-    docking_speed_mps: 0.13
-  WAIT_10:
-    type: waiting
-    x: 27.2
-    y: 1.2
-    yaw: 1.5708
-    capacity: 1
-    nav_vertex: 31
-    approach_direction: SOUTH
-    departure_direction: NORTH
-    entry_mode: reverse_in
-    approach_pose:
-    - 27.2
-    - 2.1
-    - 1.5708
-    docking_pose:
-    - 27.2
-    - 1.2
-    - 1.5708
-    position_tolerance_m: 0.09
-    angular_tolerance_deg: 5.0
-    docking_speed_mps: 0.13
-  WAIT_11:
-    type: waiting
-    x: 29.4
-    y: 1.2
-    yaw: 1.5708
-    capacity: 1
-    nav_vertex: 32
-    approach_direction: SOUTH
-    departure_direction: NORTH
-    entry_mode: reverse_in
-    approach_pose:
-    - 29.4
-    - 2.1
-    - 1.5708
-    docking_pose:
-    - 29.4
-    - 1.2
-    - 1.5708
-    position_tolerance_m: 0.09
-    angular_tolerance_deg: 5.0
-    docking_speed_mps: 0.13
-  WAIT_12:
-    type: waiting
-    x: 31.4
-    y: 1.2
-    yaw: 1.5708
-    capacity: 1
-    nav_vertex: 33
-    approach_direction: SOUTH
-    departure_direction: NORTH
-    entry_mode: reverse_in
-    approach_pose:
-    - 31.4
-    - 2.1
-    - 1.5708
-    docking_pose:
-    - 31.4
-    - 1.2
-    - 1.5708
-    position_tolerance_m: 0.09
-    angular_tolerance_deg: 5.0
-    docking_speed_mps: 0.13
+    docking_speed_mps: 0.15

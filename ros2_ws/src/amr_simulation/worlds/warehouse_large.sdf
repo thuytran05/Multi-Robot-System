@@ -316,13 +316,13 @@
     </model>
     <model name="pallet_large_01">
       <static>true</static>
-      <pose>14.000 3.700 0.325 0 0 0</pose>
+      <pose>14.800 4.020 0.325 0 0 0</pose>
       <link name="link">
         <collision name="collision">
-          <geometry><box><size>0.450 0.450 0.650</size></box></geometry>
+          <geometry><box><size>0.400 0.400 0.650</size></box></geometry>
         </collision>
         <visual name="visual">
-          <geometry><box><size>0.450 0.450 0.650</size></box></geometry>
+          <geometry><box><size>0.400 0.400 0.650</size></box></geometry>
           <material>
             <ambient>0.78 0.52 0.18 1</ambient>
             <diffuse>0.78 0.52 0.18 1</diffuse>
@@ -514,7 +514,7 @@
     </model>
     <model name="marker_CHARGER_1">
       <static>true</static>
-      <pose>5.500 22.800 0.002 0 0 0</pose>
+      <pose>7.500 22.800 0.002 0 0 0</pose>
       <link name="link">
         <visual name="visual">
           <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
@@ -527,7 +527,7 @@
     </model>
     <model name="marker_CHARGER_2">
       <static>true</static>
-      <pose>8.500 22.800 0.002 0 0 0</pose>
+      <pose>21.500 22.800 0.002 0 0 0</pose>
       <link name="link">
         <visual name="visual">
           <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
@@ -540,72 +540,7 @@
     </model>
     <model name="marker_CHARGER_3">
       <static>true</static>
-      <pose>12.500 22.800 0.002 0 0 0</pose>
-      <link name="link">
-        <visual name="visual">
-          <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
-          <material>
-            <ambient>0.95 0.78 0.10 0.85</ambient>
-            <diffuse>0.95 0.78 0.10 0.85</diffuse>
-          </material>
-        </visual>
-      </link>
-    </model>
-    <model name="marker_CHARGER_4">
-      <static>true</static>
-      <pose>16.000 22.800 0.002 0 0 0</pose>
-      <link name="link">
-        <visual name="visual">
-          <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
-          <material>
-            <ambient>0.95 0.78 0.10 0.85</ambient>
-            <diffuse>0.95 0.78 0.10 0.85</diffuse>
-          </material>
-        </visual>
-      </link>
-    </model>
-    <model name="marker_CHARGER_5">
-      <static>true</static>
-      <pose>20.000 22.800 0.002 0 0 0</pose>
-      <link name="link">
-        <visual name="visual">
-          <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
-          <material>
-            <ambient>0.95 0.78 0.10 0.85</ambient>
-            <diffuse>0.95 0.78 0.10 0.85</diffuse>
-          </material>
-        </visual>
-      </link>
-    </model>
-    <model name="marker_CHARGER_6">
-      <static>true</static>
-      <pose>23.500 22.800 0.002 0 0 0</pose>
-      <link name="link">
-        <visual name="visual">
-          <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
-          <material>
-            <ambient>0.95 0.78 0.10 0.85</ambient>
-            <diffuse>0.95 0.78 0.10 0.85</diffuse>
-          </material>
-        </visual>
-      </link>
-    </model>
-    <model name="marker_CHARGER_7">
-      <static>true</static>
-      <pose>27.500 22.800 0.002 0 0 0</pose>
-      <link name="link">
-        <visual name="visual">
-          <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
-          <material>
-            <ambient>0.95 0.78 0.10 0.85</ambient>
-            <diffuse>0.95 0.78 0.10 0.85</diffuse>
-          </material>
-        </visual>
-      </link>
-    </model>
-    <model name="marker_CHARGER_8">
-      <static>true</static>
-      <pose>30.500 22.800 0.002 0 0 0</pose>
+      <pose>29.500 22.800 0.002 0 0 0</pose>
       <link name="link">
         <visual name="visual">
           <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
@@ -618,7 +553,7 @@
     </model>
     <model name="marker_WAIT_1">
       <static>true</static>
-      <pose>5.000 1.200 0.002 0 0 0</pose>
+      <pose>6.500 1.200 0.002 0 0 0</pose>
       <link name="link">
         <visual name="visual">
           <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
@@ -631,7 +566,7 @@
     </model>
     <model name="marker_WAIT_2">
       <static>true</static>
-      <pose>7.200 1.200 0.002 0 0 0</pose>
+      <pose>13.800 1.200 0.002 0 0 0</pose>
       <link name="link">
         <visual name="visual">
           <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
@@ -644,7 +579,7 @@
     </model>
     <model name="marker_WAIT_3">
       <static>true</static>
-      <pose>9.200 1.200 0.002 0 0 0</pose>
+      <pose>21.500 1.200 0.002 0 0 0</pose>
       <link name="link">
         <visual name="visual">
           <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
@@ -657,7 +592,7 @@
     </model>
     <model name="marker_WAIT_4">
       <static>true</static>
-      <pose>12.200 1.200 0.002 0 0 0</pose>
+      <pose>28.500 1.200 0.002 0 0 0</pose>
       <link name="link">
         <visual name="visual">
           <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
@@ -670,98 +605,7 @@
     </model>
     <model name="marker_WAIT_5">
       <static>true</static>
-      <pose>14.400 1.200 0.002 0 0 0</pose>
-      <link name="link">
-        <visual name="visual">
-          <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
-          <material>
-            <ambient>0.55 0.55 0.65 0.75</ambient>
-            <diffuse>0.55 0.55 0.65 0.75</diffuse>
-          </material>
-        </visual>
-      </link>
-    </model>
-    <model name="marker_WAIT_6">
-      <static>true</static>
-      <pose>16.400 1.200 0.002 0 0 0</pose>
-      <link name="link">
-        <visual name="visual">
-          <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
-          <material>
-            <ambient>0.55 0.55 0.65 0.75</ambient>
-            <diffuse>0.55 0.55 0.65 0.75</diffuse>
-          </material>
-        </visual>
-      </link>
-    </model>
-    <model name="marker_WAIT_7">
-      <static>true</static>
-      <pose>19.600 1.200 0.002 0 0 0</pose>
-      <link name="link">
-        <visual name="visual">
-          <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
-          <material>
-            <ambient>0.55 0.55 0.65 0.75</ambient>
-            <diffuse>0.55 0.55 0.65 0.75</diffuse>
-          </material>
-        </visual>
-      </link>
-    </model>
-    <model name="marker_WAIT_8">
-      <static>true</static>
-      <pose>21.800 1.200 0.002 0 0 0</pose>
-      <link name="link">
-        <visual name="visual">
-          <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
-          <material>
-            <ambient>0.55 0.55 0.65 0.75</ambient>
-            <diffuse>0.55 0.55 0.65 0.75</diffuse>
-          </material>
-        </visual>
-      </link>
-    </model>
-    <model name="marker_WAIT_9">
-      <static>true</static>
-      <pose>23.800 1.200 0.002 0 0 0</pose>
-      <link name="link">
-        <visual name="visual">
-          <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
-          <material>
-            <ambient>0.55 0.55 0.65 0.75</ambient>
-            <diffuse>0.55 0.55 0.65 0.75</diffuse>
-          </material>
-        </visual>
-      </link>
-    </model>
-    <model name="marker_WAIT_10">
-      <static>true</static>
-      <pose>27.200 1.200 0.002 0 0 0</pose>
-      <link name="link">
-        <visual name="visual">
-          <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
-          <material>
-            <ambient>0.55 0.55 0.65 0.75</ambient>
-            <diffuse>0.55 0.55 0.65 0.75</diffuse>
-          </material>
-        </visual>
-      </link>
-    </model>
-    <model name="marker_WAIT_11">
-      <static>true</static>
-      <pose>29.400 1.200 0.002 0 0 0</pose>
-      <link name="link">
-        <visual name="visual">
-          <geometry><box><size>0.750 0.750 0.004</size></box></geometry>
-          <material>
-            <ambient>0.55 0.55 0.65 0.75</ambient>
-            <diffuse>0.55 0.55 0.65 0.75</diffuse>
-          </material>
-        </visual>
-      </link>
-    </model>
-    <model name="marker_WAIT_12">
-      <static>true</static>
-      <pose>31.400 1.200 0.002 0 0 0</pose>
+      <pose>31.000 1.200 0.002 0 0 0</pose>
       <link name="link">
         <visual name="visual">
           <geometry><box><size>0.750 0.750 0.004</size></box></geometry>

@@ -1,6 +1,6 @@
 # Accelerated Charging-Cycle UAT Profile (TEST ONLY — Separate from physical default standard_5.yaml)
 # Uses charge_rate_multiplier=18.0 so full 21% -> 95% charge & return-to-fleet lifecycle
-# can be verified end-to-end within a ~15-minute UAT window without altering default physical parameters.
+# can be verified end-to-end without altering default physical parameters.
 profile_name: standard_5_charge_test
 warehouse_layout: warehouse_large
 fleet_name: warehouse_amr_fleet
@@ -18,26 +18,26 @@ battery:
 robots:
   - id: robot_01
     profile: diff_drive
-    spawn: { x: 5.0, y: 1.2, yaw: 1.5708 }
+    spawn: { x: 6.5, y: 1.2, yaw: 1.5708 }
     charger: CHARGER_1
     initial_battery_pct: 100.0
   - id: robot_02
     profile: diff_drive
-    spawn: { x: 12.2, y: 1.2, yaw: 1.5708 }
-    charger: CHARGER_3
+    spawn: { x: 13.8, y: 1.2, yaw: 1.5708 }
+    charger: CHARGER_1
     initial_battery_pct: 94.0
   - id: robot_03
     profile: diff_drive
-    spawn: { x: 19.6, y: 1.2, yaw: 1.5708 }
-    charger: CHARGER_5
+    spawn: { x: 21.5, y: 1.2, yaw: 1.5708 }
+    charger: CHARGER_2
     initial_battery_pct: 88.0
   - id: robot_04
     profile: diff_drive
-    spawn: { x: 23.8, y: 1.2, yaw: 1.5708 }
-    charger: CHARGER_6
+    spawn: { x: 28.5, y: 1.2, yaw: 1.5708 }
+    charger: CHARGER_3
     initial_battery_pct: 82.0
   - id: robot_05
     profile: diff_drive
-    spawn: { x: 29.4, y: 1.2, yaw: 1.5708 }
-    charger: CHARGER_8
+    spawn: { x: 31.0, y: 1.2, yaw: 1.5708 }
+    charger: CHARGER_3
     initial_battery_pct: 96.0
